@@ -112,6 +112,7 @@ const Register = () => {
     const [error, setError] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [turnstileToken, setTurnstileToken] = useState('');
+    const turnstileRef = useRef(null);
     const [termsAccepted, setTermsAccepted] = useState(false);
     const TURNSTILE_SITE_KEY = import.meta.env.VITE_TURNSTILE_SITE_KEY || '';
     const [selectedPlan, setSelectedPlan] = useState(null);
@@ -415,6 +416,8 @@ const Register = () => {
         setIsSubmitting(true);
         const res = await register(name, email, password, selectedPlan?.id, referralCode, partnerCode, phone, isTrial, turnstileToken, phoneVerifiedToken, ['privacy', 'terms'], company.trim());
         setIsSubmitting(false);
+        // Turnstile tokens are single-use — fetch a fresh one so a retry isn't rejected.
+        if (TURNSTILE_SITE_KEY) { setTurnstileToken(''); turnstileRef.current?.reset(); }
 
         if (res.success) {
             trackSignUp({ method: 'Email', planName: selectedPlan?.name || 'Default' });
@@ -920,6 +923,7 @@ const Register = () => {
                         {TURNSTILE_SITE_KEY && (
                             <div className="flex justify-center mt-4">
                                 <Turnstile
+                                    ref={turnstileRef}
                                     siteKey={TURNSTILE_SITE_KEY}
                                     onSuccess={(token) => setTurnstileToken(token)}
                                     onError={() => setError('Captcha verification failed. Please refresh.')}

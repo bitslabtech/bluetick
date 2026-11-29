@@ -62,6 +62,7 @@ const ForgotPassword = () => {
     const { publicSettings } = useUI();
     const navigate = useNavigate();
     const [turnstileToken, setTurnstileToken] = useState('');
+    const turnstileRef = useRef(null);
     const TURNSTILE_SITE_KEY = import.meta.env.VITE_TURNSTILE_SITE_KEY || '';
 
     const [step, setStep] = useState('phone'); // phone, input, success
@@ -159,6 +160,8 @@ const ForgotPassword = () => {
             setTimeout(() => navigate('/login'), 3000);
         } catch (err) {
             setError(err.response?.data?.error || 'Verification failed. Try again.');
+            // Turnstile tokens are single-use — fetch a fresh one for the retry.
+            if (TURNSTILE_SITE_KEY) { setTurnstileToken(''); turnstileRef.current?.reset(); }
         } finally {
             setIsSubmitting(false);
         }
@@ -337,6 +340,7 @@ const ForgotPassword = () => {
                         {TURNSTILE_SITE_KEY && (
                             <div className="flex justify-center mt-4">
                                 <Turnstile 
+                                    ref={turnstileRef}
                                     siteKey={TURNSTILE_SITE_KEY} 
                                     onSuccess={(token) => setTurnstileToken(token)}
                                     onError={() => setError('Captcha verification failed. Please refresh.')}

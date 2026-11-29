@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import PublicLayout from '../components/landing/PublicLayout';
 import { Mail, MessageSquare, Phone, MapPin, Send, Loader2 } from 'lucide-react';
@@ -12,6 +12,7 @@ const ContactUs = () => {
     const [loading, setLoading] = useState(false);
     const [config, setConfig] = useState(null);
     const [turnstileToken, setTurnstileToken] = useState('');
+    const turnstileRef = useRef(null);
     const TURNSTILE_SITE_KEY = import.meta.env.VITE_TURNSTILE_SITE_KEY || '';
 
     useEffect(() => {
@@ -51,6 +52,8 @@ const ContactUs = () => {
             setError(err.response?.data?.error || 'Failed to send message.');
         } finally {
             setLoading(false);
+            // Turnstile tokens are single-use — fetch a fresh one for the next submit.
+            if (TURNSTILE_SITE_KEY) { setTurnstileToken(''); turnstileRef.current?.reset(); }
         }
     };
 
@@ -144,6 +147,7 @@ const ContactUs = () => {
                         {TURNSTILE_SITE_KEY && (
                             <div className="flex justify-center mt-4">
                                 <Turnstile 
+                                    ref={turnstileRef}
                                     siteKey={TURNSTILE_SITE_KEY} 
                                     onSuccess={(token) => setTurnstileToken(token)}
                                     onError={() => setError('Captcha verification failed. Please refresh.')}

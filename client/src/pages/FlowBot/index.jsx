@@ -372,7 +372,7 @@ const FlowBotBuilder = () => {
                     <div className="w-px h-6 bg-slate-200 dark:bg-slate-700 hidden sm:block" />
                     <h1 className="hidden sm:flex text-base font-bold text-slate-800 dark:text-white items-center gap-2">
                         <span className="w-7 h-7 rounded-lg bg-indigo-500 flex items-center justify-center text-white text-sm">🤖</span>
-                        BlueTick
+                        FlowBot
                     </h1>
                     <input
                         type="text"

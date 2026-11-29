@@ -47,6 +47,12 @@ const Login = () => {
         setIsSubmitting(true);
         const res = await login(email, password, turnstileToken);
         setIsSubmitting(false);
+        // Turnstile tokens are single-use: the server already redeemed this one, so a
+        // retry with the same token fails ("timeout-or-duplicate"). Get a fresh one.
+        if (TURNSTILE_SITE_KEY) {
+            setTurnstileToken('');
+            turnstileRef.current?.reset();
+        }
         if (res.success) {
             const isAdmin = res.user?.isAdmin || (res.token && JSON.parse(atob(res.token.split('.')[1])).user.isAdmin);
             const defaultDest = isAdmin ? '/superadmin' : '/dashboard';
