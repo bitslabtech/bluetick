@@ -177,7 +177,9 @@ async function withStoreSeo(response, request, env, kind, key, apiBase, path) {
     if (env.SEO_REWRITE === 'off') return response;
     const url = new URL(request.url);
     if (url.searchParams.get('editor') === 'true') return response; // store visual editor iframe
-    if (request.method !== 'GET' || response.status !== 200) return response;
+    // HEAD gets the same status and redirects as GET (crawlers and uptime checkers use it)
+    const isHead = request.method === 'HEAD';
+    if ((request.method !== 'GET' && !isHead) || response.status !== 200) return response;
     const type = response.headers.get('Content-Type') || '';
     if (!type.toLowerCase().includes('text/html')) return response;
 
@@ -192,6 +194,13 @@ async function withStoreSeo(response, request, env, kind, key, apiBase, path) {
     }
 
     const status = seo.status === 404 ? 404 : 200;
+    if (isHead) {
+      if (status === 200) return response;
+      const headHeaders = new Headers(response.headers);
+      headHeaders.delete('Content-Length');
+      headHeaders.set('Cache-Control', 'no-cache');
+      return new Response(null, { status: 404, statusText: 'Not Found', headers: headHeaders });
+    }
     const rewritten = applyPageSeo(response, seo, status);
     const headers = new Headers(rewritten.headers);
     headers.delete('Content-Length'); // body size changes

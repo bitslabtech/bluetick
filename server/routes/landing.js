@@ -719,20 +719,28 @@ router.post('/reset', [auth, admin], async (req, res) => {
 // BLOG API ROUTES
 // ==========================================
 
+// Drafts are only for a logged-in Superadmin. Checked from the login cookie, not from ?admin=true,
+// which anyone could add (it used to show every unpublished post to the public).
+async function requestIsAdmin(req) {
+    const token = req.cookies?.bt_token || req.header('x-auth-token') || req.header('Authorization')?.replace('Bearer ', '');
+    if (!token) return false;
+    try {
+        const decoded = require('jsonwebtoken').verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+        const user = decoded?.user?.id ? await require('../models/User').findByPk(decoded.user.id, { attributes: ['isAdmin'] }) : null;
+        return !!user?.isAdmin;
+    } catch {
+        return false;
+    }
+}
+
 // @route   GET /api/landing/blogs
 // @desc    Get all blogs (Admin sees all, Public sees published)
 router.get('/blogs', async (req, res) => {
     try {
         // Simple check if user is admin (requires sending token from frontend even for public, or we just use a query param for admin)
         // For public pages, we just want published blogs. For admin dashboard, we want all.
-        const isAdminRequest = req.query.admin === 'true'; // A loose check, but we verify via token if we wanted. For now, we trust the admin boolean for fetching lists, or better:
-        
-        let where = { isPublished: true };
-        
-        // If it's the admin dashboard requesting, return all
-        if (isAdminRequest) {
-            where = {};
-        }
+        const isAdminRequest = req.query.admin === 'true' && await requestIsAdmin(req);
+        const where = isAdminRequest ? {} : { isPublished: true };
 
         const blogs = await Blog.findAll({
             where,
@@ -760,12 +768,15 @@ router.get('/blogs/:identifier', async (req, res) => {
             }
         });
         
-        if (!blog) return res.status(404).json({ msg: 'Blog not found' });
-        
-        // Optionally increment views if requested by public
+        if (!blog || (!blog.isPublished && !(await requestIsAdmin(req)))) {
+            return res.status(404).json({ msg: 'Blog not found' });
+        }
+
+        // Count the view without touching updatedAt: it is the post's "last modified" date for
+        // Google (sitemap lastmod, dateModified), and every visit was changing it
         if (req.query.view === 'true') {
+            await blog.increment('views', { silent: true });
             blog.views += 1;
-            await blog.save();
         }
 
         res.json(blog);

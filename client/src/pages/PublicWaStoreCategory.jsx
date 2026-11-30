@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { useParams, useNavigate, useLocation } from 'react-router-dom';
+import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
 import axios from 'axios';
 import { ShoppingBag, ShoppingCart, X, Plus, Minus, Search, Home, ChevronRight, Menu, Filter, MessageCircle, Check } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -537,7 +537,7 @@ export default function PublicWaStoreCategory({ customSlug }) {
                                         <div className={`p-3 md:p-4 flex flex-col flex-1 ${theme.cardBodyStyle}`}>
                                             <div className="flex-1">
                                                 <p className={`text-[9px] md:text-[11px] font-medium tracking-wider uppercase mb-1 md:mb-1.5 leading-none ${theme.textMuted}`}>{product.category}</p>
-                                                <h3 className={`font-bold text-base md:text-[17px] leading-tight mb-1.5 md:mb-2 ${theme.text} line-clamp-2 capitalize`}>{product.name}</h3>
+                                                <h3 className={`font-bold text-base md:text-[17px] leading-tight mb-1.5 md:mb-2 ${theme.text} line-clamp-2 capitalize`}><Link to={getStoreRoute(slug, `/product/${slugifyProduct(product)}`)} onClick={e => e.stopPropagation()}>{product.name}</Link></h3>
                                             </div>
                                             <div className="mt-auto">
                                                 <div className="flex items-end gap-1.5 md:gap-2 mb-2 md:mb-3">

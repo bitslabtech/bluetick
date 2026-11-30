@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 import {
     HelpCircle,
     Search,
@@ -264,6 +264,7 @@ const FAQ = () => {
                                             onClick={() => toggleAccordion(index)}
                                             className="w-full flex items-center justify-between gap-4 p-4 sm:p-5 md:p-6 text-left focus:outline-none"
                                             aria-expanded={isOpen}
+                                            aria-controls={`faq-answer-${index}`}
                                         >
                                             <div className="flex items-start gap-3 sm:gap-4 pr-2">
                                                 <div className={`mt-0.5 shrink-0 w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold transition-colors ${isOpen
@@ -287,23 +288,20 @@ const FAQ = () => {
                                             </div>
                                         </button>
 
-                                        <AnimatePresence initial={false}>
-                                            {isOpen && (
-                                                <motion.div
-                                                    initial={{ height: 0, opacity: 0 }}
-                                                    animate={{ height: 'auto', opacity: 1 }}
-                                                    exit={{ height: 0, opacity: 0 }}
-                                                    transition={{ duration: 0.22, ease: 'easeOut' }}
-                                                    className="overflow-hidden"
-                                                >
-                                                    <div className="px-4 pb-5 sm:px-6 sm:pb-6 pt-1 text-xs sm:text-sm md:text-base text-slate-600 dark:text-slate-300 leading-relaxed pl-13 sm:pl-16 border-t border-slate-100 dark:border-white/5 mt-1">
-                                                        <p className="whitespace-pre-line">
-                                                            {faq.answer}
-                                                        </p>
-                                                    </div>
-                                                </motion.div>
-                                            )}
-                                        </AnimatePresence>
+                                        {/* Answer stays in the page when closed (only collapsed), so search engines
+                                            and AI crawlers can read every answer */}
+                                        <div
+                                            id={`faq-answer-${index}`}
+                                            className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${isOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}
+                                        >
+                                            <div className="overflow-hidden" inert={!isOpen}>
+                                                <div className="px-4 pb-5 sm:px-6 sm:pb-6 pt-1 text-xs sm:text-sm md:text-base text-slate-600 dark:text-slate-300 leading-relaxed pl-13 sm:pl-16 border-t border-slate-100 dark:border-white/5 mt-1">
+                                                    <p className="whitespace-pre-line">
+                                                        {faq.answer}
+                                                    </p>
+                                                </div>
+                                            </div>
+                                        </div>
                                     </motion.div>
                                 );
                             })}

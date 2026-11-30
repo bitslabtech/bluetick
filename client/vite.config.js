@@ -38,11 +38,60 @@ function appIconFiles() {
 const APP_ICONS = appIconFiles()
 
 // The frontend is served as static files by nginx, so every URL gets the same index.html and Google
-// saw the homepage title and canonical on /about, /faq, /blog … After the build, write one copy of
-// index.html per public page with that page's own tags. nginx serves /about from about.html.
+// saw the homepage title and canonical on /about, /faq, /blog … and an empty page (the text only
+// appears after JavaScript runs). After the build, write one HTML file per public page with that
+// page's own tags AND its text inside <div id="root">. nginx serves /about from about.html.
+//
+// Page text comes from two places (see client/nginx.conf, "server-side includes"):
+//  - nginx asks the API (/api/seo-render/body) while serving the page, so Superadmin edits and blog
+//    posts show up straight away;
+//  - if the API has nothing to add (or is down), nginx uses the copy rendered here at build time
+//    (src/seo/prerender.jsx renders the real React page).
+// React replaces all of it as soon as the app starts.
 function publicPageHeads() {
   let outDir = 'dist'
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const stripHead = (html) => html
+    .replace(/<title>[\s\S]*?<\/title>/i, '')
+    .replace(/<meta\s+name=["'](?:description|robots)["'][^>]*>/gi, '')
+    .replace(/<link\s+rel=["']canonical["'][^>]*>/gi, '')
+    .replace(/<meta\s+(?:property|name)=["'](?:og|twitter):[^"']*["'][^>]*>/gi, '')
+
+  // Plain links every page carries, so crawlers can move around the site without JavaScript
+  const nav = [['/', 'Home'], ['/blog', 'Blog'], ['/faq', 'FAQ'], ['/about', 'About Us'], ['/contact', 'Contact'], ['/partner', 'Partner with Us'], ['/login', 'Log in'], ['/register', 'Start Free Trial']]
+  const legal = [['/privacy', 'Privacy Policy'], ['/terms', 'Terms of Service'], ['/refund-policy', 'Refund Policy']]
+  const links = (list) => list.map(([href, label]) => `<a href="${href}" class="hover:text-indigo-600">${esc(label)}</a>`).join(' ')
+  const header = `<header class="mx-auto flex max-w-7xl flex-wrap gap-4 px-4 py-6 text-sm font-semibold text-slate-700"><a href="/" class="font-extrabold text-slate-900">OneDash</a> ${links(nav.slice(1))}</header>`
+  const footer = `<footer class="mx-auto flex max-w-7xl flex-wrap gap-4 border-t border-slate-200 px-4 py-8 text-sm text-slate-500">${links([...nav.slice(1, 6), ...legal])} <span>© ${new Date().getFullYear()} OneDash by Bitslab Technologies</span></footer>`
+
+  // <div id="root"> with nginx SSI: API copy if it has one, else `fallback`
+  const rootWith = (fallback) => `<div id="root">${header}<!--# block name="body" -->${fallback}<!--# endblock --><!--# include virtual="/__ssr?t=body&p=$ssr_path" stub="body" -->${footer}</div>`
+  const fillRoot = (html, fallback) => html.replace(/<div id="root">\s*<\/div>/, () => rootWith(fallback))
+
+  async function renderBuiltInPages() {
+    let server
+    try {
+      const { createServer } = await import('vite')
+      server = await createServer({
+        root, configFile: false, logLevel: 'error', appType: 'custom',
+        plugins: [react()],
+        server: { middlewareMode: true, hmr: false, watch: null },
+        optimizeDeps: { noDiscovery: true, include: [] }, // no dependency scan: this server only renders a few pages
+      })
+      const mod = await server.ssrLoadModule('/src/seo/prerender.jsx')
+      const out = {}
+      for (const route of mod.prerenderRoutes) {
+        try { out[route] = mod.render(route) } catch (e) { console.warn(`[public-page-heads] could not prerender ${route}:`, e.message) }
+      }
+      return out
+    } catch (e) {
+      console.warn('[public-page-heads] prerender skipped:', e.message) // pages still get their own tags
+      return {}
+    } finally {
+      await server?.close()
+    }
+  }
+
   return {
     name: 'public-page-heads',
     apply: 'build',
@@ -50,6 +99,9 @@ function publicPageHeads() {
     async closeBundle() {
       const { PUBLIC_PAGES, SITE_URL, SITE_NAME } = await import('./src/seo/publicPages.js')
       const base = fs.readFileSync(path.join(outDir, 'index.html'), 'utf8')
+      const bodies = await renderBuiltInPages()
+      const simple = (title, description) => `<main class="mx-auto max-w-5xl px-4 pt-28 pb-12"><h1 class="mb-4 text-4xl font-extrabold text-slate-900">${esc(title)}</h1><p class="text-lg text-slate-600">${esc(description)}</p></main>`
+
       for (const [route, page] of Object.entries(PUBLIC_PAGES)) {
         const url = `${SITE_URL}${route}`
         const tags = [
@@ -66,22 +118,30 @@ function publicPageHeads() {
           `<meta name="twitter:title" content="${esc(page.title)}" />`,
           `<meta name="twitter:description" content="${esc(page.description)}" />`,
         ].join('\n  ')
-        const html = base
-          .replace(/<title>[\s\S]*?<\/title>/i, '')
-          .replace(/<meta\s+name=["'](?:description|robots)["'][^>]*>/gi, '')
-          .replace(/<link\s+rel=["']canonical["'][^>]*>/gi, '')
-          .replace(/<meta\s+(?:property|name)=["'](?:og|twitter):[^"']*["'][^>]*>/gi, '')
-          .replace('</head>', () => `  ${tags}\n</head>`)
+        let html = stripHead(base).replace('</head>', () => `  ${tags}\n</head>`)
+        // Log in / sign up screens are forms; no text worth adding
+        if (!page.robots?.includes('noindex')) {
+          html = fillRoot(html, bodies[route] || simple(page.title.replace(/ - OneDash$/, ''), page.description))
+        }
         fs.writeFileSync(path.join(outDir, `${route.slice(1)}.html`), html)
       }
 
+      // home.html: the homepage (index.html stays the plain shell for the app's own screens)
+      fs.writeFileSync(path.join(outDir, 'home.html'), fillRoot(base, simple(
+        'WhatsApp Business API platform for marketing, sales and support',
+        'Broadcast campaigns, no-code chatbots, a shared team inbox, Click-to-WhatsApp ads and your own online store, on the official WhatsApp Cloud API.'
+      )))
+
+      // dynamic.html: blog posts and /p/ pages. Title, canonical and schema come from the API.
+      // If the API can't be reached, the page still loads (without a canonical rather than a wrong one).
+      const dynamic = stripHead(base)
+        .replace(/<script\s+type=["']application\/ld\+json["']\s*>[\s\S]*?<\/script>/gi, '')
+        .replace('</head>', () => `  <!--# block name="head" --><title>${esc(SITE_NAME)}</title><!--# endblock --><!--# include virtual="/__ssr?t=head&p=$ssr_path" stub="head" -->\n</head>`)
+      fs.writeFileSync(path.join(outDir, 'dynamic.html'), fillRoot(dynamic, ''))
+
       // 404.html: nginx serves it with HTTP 404 for unknown URLs. Same app, so the visitor still
       // gets the not-found screen, but with noindex and no canonical claiming to be the homepage.
-      const notFound = base
-        .replace(/<title>[\s\S]*?<\/title>/i, '')
-        .replace(/<meta\s+name=["'](?:description|robots)["'][^>]*>/gi, '')
-        .replace(/<link\s+rel=["']canonical["'][^>]*>/gi, '')
-        .replace(/<meta\s+(?:property|name)=["'](?:og|twitter):[^"']*["'][^>]*>/gi, '')
+      const notFound = stripHead(base)
         .replace(/<script\s+type=["']application\/ld\+json["']\s*>[\s\S]*?<\/script>/gi, '')
         .replace('</head>', () => `  <title>Page not found - ${esc(SITE_NAME)}</title>\n  <meta name="robots" content="noindex" />\n</head>`)
       fs.writeFileSync(path.join(outDir, '404.html'), notFound)

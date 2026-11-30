@@ -10,6 +10,14 @@ import DOMPurify from 'dompurify';
 import { formatDate } from '../utils/dateFormat';
 import { normalizeEditorHtml } from '../utils/richContent';
 
+// The post title is the page's only <h1>, so headings written as H1 in the editor become H2.
+// Pasted text often joins words with non-breaking spaces, which stopped long headings from
+// wrapping and made the page scroll sideways on phones.
+const articleHtml = (html) => normalizeEditorHtml(html)
+    .replace(/<h1(\s[^>]*)?>/gi, '<h2$1>')
+    .replace(/<\/h1\s*>/gi, '</h2>')
+    .replace(/&nbsp;|\u00a0/g, ' ');
+
 const BlogPost = () => {
     const { slug } = useParams();
     const { showToast } = useUI();
@@ -48,7 +56,7 @@ const BlogPost = () => {
             setMetaTag('robots', 'index, follow');
 
             // Canonical
-            const blogUrl = window.location.href;
+            const blogUrl = `${window.location.origin}${window.location.pathname}`; // no ?utm_… in the canonical
             let canonEl = document.querySelector('link[rel="canonical"]');
             if (!canonEl) { canonEl = document.createElement('link'); canonEl.rel = 'canonical'; document.head.appendChild(canonEl); }
             canonEl.href = blogUrl;
@@ -71,15 +79,15 @@ const BlogPost = () => {
             if (!ldEl) { ldEl = document.createElement('script'); ldEl.type = 'application/ld+json'; ldEl.setAttribute('data-blog-ld', 'true'); document.head.appendChild(ldEl); }
             ldEl.textContent = JSON.stringify({
                 '@context': 'https://schema.org',
-                '@type': 'Article',
+                '@type': 'BlogPosting',
                 headline: data.metaTitle || data.title,
                 description: data.metaDescription || data.excerpt || '',
                 image: data.coverImage ? [data.coverImage] : [],
                 url: blogUrl,
                 datePublished: data.createdAt,
                 dateModified: data.updatedAt,
-                author: { '@type': 'Person', name: data.authorName || 'Admin' },
-                publisher: { '@type': 'Organization', name: window.location.hostname },
+                author: data.author?.name ? { '@type': 'Person', name: data.author.name } : { '@type': 'Organization', name: 'OneDash' },
+                publisher: { '@type': 'Organization', name: 'OneDash', url: window.location.origin },
                 keywords: data.keywords ? data.keywords.join(', ') : '',
             });
 
@@ -165,10 +173,13 @@ const BlogPost = () => {
                     <style dangerouslySetInnerHTML={{__html: `
                         .blog-content-wrapper p:has(br:only-child) { min-height: 1.5rem; }
                         .blog-content-wrapper p:empty { min-height: 1.5rem; }
+                        .blog-content-wrapper { overflow-wrap: anywhere; }
+                        .blog-content-wrapper img, .blog-content-wrapper iframe, .blog-content-wrapper video { max-width: 100%; height: auto; }
+                        .blog-content-wrapper table { display: block; max-width: 100%; overflow-x: auto; }
                     `}} />
                     <div 
                         className="blog-content-wrapper custom-page-content theme-colors is-article max-w-none"
-                        dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(normalizeEditorHtml(blog.content), { ADD_TAGS: ['iframe'], ADD_ATTR: ['allow', 'allowfullscreen', 'frameborder', 'scrolling'] }) }} 
+                        dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(articleHtml(blog.content), { ADD_TAGS: ['iframe'], ADD_ATTR: ['allow', 'allowfullscreen', 'frameborder', 'scrolling'] }) }} 
                     />
 
                     {/* Tags */}

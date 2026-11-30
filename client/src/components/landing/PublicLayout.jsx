@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useContext } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import axios from 'axios';
 import { Twitter, Facebook, Linkedin, Instagram, MessageSquare, Loader2 } from 'lucide-react';
@@ -7,12 +7,14 @@ import PublicHeader from './PublicHeader';
 import { normalizeEditorHtml } from '../../utils/richContent';
 import FloatingChatbot from './FloatingChatbot';
 import { PUBLIC_PAGES, SITE_URL } from '../../seo/publicPages';
+import { PrerenderContext } from '../../seo/PrerenderContext';
 
 const PublicLayout = ({ children, title, pageKey, fullWidth = false }) => {
     const [config, setConfig] = useState(null);
     const [publicSettings, setPublicSettings] = useState(null);
     const [loading, setLoading] = useState(true);
     const location = useLocation();
+    const prerendering = useContext(PrerenderContext);
 
     useEffect(() => {
         const fetchConfig = async () => {
@@ -53,6 +55,16 @@ const PublicLayout = ({ children, title, pageKey, fullWidth = false }) => {
         setTag('meta[name="robots"]', meta('robots'), 'content', page.robots || 'index, follow');
         setTag('link[rel="canonical"]', () => { const l = document.createElement('link'); l.rel = 'canonical'; return l; }, 'href', `${SITE_URL}${location.pathname.replace(/\/+$/, '')}`);
     }, [location.pathname]);
+
+    // Build-time copy (src/seo/prerender.jsx): just the page's own text; the build adds header and footer links
+    if (prerendering) {
+        return (
+            <main className={fullWidth ? 'w-full' : 'pt-32 pb-16 px-4 sm:px-6 lg:px-8 max-w-5xl mx-auto w-full'}>
+                {title && !fullWidth && <h1 className="text-4xl md:text-5xl font-extrabold tracking-tight text-slate-900 mb-10 text-center">{title}</h1>}
+                <div className={fullWidth ? 'w-full' : 'custom-page-content'}>{children}</div>
+            </main>
+        );
+    }
 
     if (loading) {
         return (
@@ -157,7 +169,7 @@ const PublicLayout = ({ children, title, pageKey, fullWidth = false }) => {
                                 <div>
                                     <h4 className="font-bold text-slate-900 mb-6 uppercase tracking-widest text-sm">Product</h4>
                                     <ul className="space-y-4 text-slate-600 font-medium">
-                                        <li><Link to="/#platform" className="hover:text-indigo-600 transition-colors">Features</Link></li>
+                                        <li><Link to="/#capabilities-section" className="hover:text-indigo-600 transition-colors">Features</Link></li>
                                         <li><Link to="/#pricing" className="hover:text-indigo-600 transition-colors">Pricing</Link></li>
                                         <li><Link to="/blog" className="hover:text-indigo-600 transition-colors">Blog</Link></li>
                                         <li><Link to="/faq" className="hover:text-indigo-600 transition-colors">FAQ</Link></li>

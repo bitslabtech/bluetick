@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, Link } from 'react-router-dom';
 import axios from 'axios';
 import { Home, ChevronRight, LayoutGrid, Search, ArrowRight, Folder, Loader2 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -284,7 +284,7 @@ export default function PublicWaStoreCategories({ customSlug }) {
                                                         ? 'font-bold text-[#2C1810] group-hover:text-[#A86F3D]'
                                                         : 'text-gray-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400'
                                                 }`}>
-                                                    {cat}
+                                                    <Link to={getStoreRoute(slug, `/category/${encodeURIComponent(cat)}`)} onClick={e => e.stopPropagation()}>{cat}</Link>
                                                 </h3>
                                                 <ArrowRight className={`w-4 h-4 group-hover:translate-x-0.5 transition-all shrink-0 ${
                                                     theme.id === 'amber'

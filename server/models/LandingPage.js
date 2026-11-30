@@ -117,10 +117,10 @@ const LandingPage = sequelize.define('LandingPage', {
                 {
                     heading: "Product",
                     links: [
-                        { label: "Features", href: "#platform" },
+                        { label: "Features", href: "#capabilities-section" },
                         { label: "Pricing", href: "#pricing" },
                         { label: "Blog", href: "/blog" },
-                        { label: "Integrations", href: "#integrations" }
+                        { label: "Integrations", href: "#capabilities-section" }
                     ]
                 },
                 {

@@ -338,6 +338,7 @@ app.use('/api/notifications', notificationsRoute); // NEW
 app.use('/api/admin-notifications', require('./routes/adminNotifications')); // NEW
 app.use('/api/support', supportRoute); // NEW
 app.use('/api/landing', require('./routes/landing'));
+app.use('/api/seo-render', require('./routes/seoRender')); // page text for crawlers, fetched by nginx
 app.use('/api/checkout', require('./routes/checkout'));
 // Google Search Console HTML verification file — served dynamically from DB
 // Google verifies by fetching: https://yourdomain.com/<token>.html

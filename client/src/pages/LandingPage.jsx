@@ -2269,6 +2269,9 @@ export default function LandingPage() {
                     </section>
 
 
+                    {/* Footer links saved in Superadmin point to #platform and #integrations */}
+                    <span id="platform" className="block scroll-mt-12" aria-hidden="true" />
+                    <span id="integrations" className="block scroll-mt-12" aria-hidden="true" />
                     <CapabilitiesBento
                         config={config?.capabilities}
                         activeCapability={activeCapability}
@@ -3120,7 +3123,7 @@ export default function LandingPage() {
                                         <div>
                                             <h4 className="font-bold text-slate-900 dark:text-white mb-6 uppercase tracking-widest text-sm">Product</h4>
                                             <ul className="space-y-4 text-slate-600 dark:text-slate-400 font-medium">
-                                                <li><a href="#platform" className="hover:text-indigo-600 dark:hover:text-white transition-colors">Features</a></li>
+                                                <li><a href="#capabilities-section" className="hover:text-indigo-600 dark:hover:text-white transition-colors">Features</a></li>
                                                 <li><a href="#pricing" className="hover:text-indigo-600 dark:hover:text-white transition-colors">Pricing</a></li>
                                                 <li><Link to="/blog" className="hover:text-indigo-600 dark:hover:text-white transition-colors">Blog</Link></li>
                                             </ul>

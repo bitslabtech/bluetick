@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import axios from 'axios';
 import { ShoppingBag, ShoppingCart, X, Plus, Minus, Search, ArrowRight, MapPin, Mail, Phone, MessageCircle, ChevronLeft, ChevronRight, Filter, Check, Menu, Home, FileText, ChevronDown, ChevronUp, Tag, ChevronRight as Breadcrumb, Play } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -737,7 +737,10 @@ export default function PublicWaStore({ customSlug }) {
                             </span>
                         )}
                     </div>
-                    <h3 className={`text-base md:text-[17px] font-bold ${theme.text} mb-1.5 line-clamp-2 leading-tight hover:opacity-80 transition-opacity capitalize`}>{product.name}</h3>
+                    <h3 className={`text-base md:text-[17px] font-bold ${theme.text} mb-1.5 line-clamp-2 leading-tight hover:opacity-80 transition-opacity capitalize`}>
+                        {/* A real link, so search engines can find each product page (the card itself is click-only) */}
+                        <Link to={getStoreRoute(slug, `/product/${slugifyProduct(product)}`)} onClick={e => e.stopPropagation()}>{product.name}</Link>
+                    </h3>
 
                     {product.options && product.options.length > 0 && (
                         <div 
@@ -945,7 +948,7 @@ export default function PublicWaStore({ customSlug }) {
                                                         src={cdnImg(imgUrl(slide.imageUrl), { width: 800 })}
                                                         srcSet={cdnSrcSet(imgUrl(slide.imageUrl), [480, 800, 1200])}
                                                         sizes={'(max-width: 640px) 100vw, (max-width: 1024px) 100vw, 1200px'}
-                                                        alt={slide.title || ''}
+                                                        alt={slide.title || slide.subtitle || store.name || ''}
                                                         className="w-full h-full object-contain"
                                                         onError={e => e.target.style.display = 'none'}
                                                         loading={idx === 0 ? 'eager' : 'lazy'}
@@ -1153,19 +1156,19 @@ export default function PublicWaStore({ customSlug }) {
                                                 catImage = imgs[cat];
                                             } catch (e) {}
                                             return (
-                                                <button key={cat} onClick={() => navigate(getStoreRoute(slug, `/category/${encodeURIComponent(cat)}`))}
+                                                <Link key={cat} to={getStoreRoute(slug, `/category/${encodeURIComponent(cat)}`)}
                                                     className={`flex flex-col items-center gap-2 sm:gap-4 shrink-0 group ${mobileWidthClass} md:w-44 md:snap-start`}
                                                 >
                                                     <div className={`w-full aspect-square md:w-44 md:h-44 overflow-hidden ${shapeClass} flex items-center justify-center transition-all duration-300 relative border-2 border-zinc-900 dark:border-white bg-zinc-100 dark:bg-zinc-800 group-hover:shadow-md`}>
                                                         {catImage ? (
-                                                            <img src={cdnImg(imgUrl(catImage), { width: 352, fit: 'cover' })} srcSet={cdnSrcSet(imgUrl(catImage), [192, 352], { fit: 'cover' })} sizes="(max-width: 640px) 96px, 176px" alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 scale-100 group-hover:scale-105" />
+                                                            <img src={cdnImg(imgUrl(catImage), { width: 352, fit: 'cover' })} srcSet={cdnSrcSet(imgUrl(catImage), [192, 352], { fit: 'cover' })} sizes="(max-width: 640px) 96px, 176px" alt={cat} loading="lazy" className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 scale-100 group-hover:scale-105" />
                                                         ) : (
                                                             <span className="text-xl sm:text-4xl font-thin text-zinc-400 dark:text-zinc-600">{cat.substring(0, 1)}</span>
                                                         )}
                                                         <div className="absolute inset-0 transition-opacity duration-500 bg-transparent group-hover:bg-black/10"></div>
                                                     </div>
                                                     <span className="text-[11px] sm:text-sm tracking-[0.15em] uppercase text-center font-semibold text-zinc-700 dark:text-zinc-300 group-hover:text-zinc-950 dark:group-hover:text-white">{cat}</span>
-                                                </button>
+                                                </Link>
                                             );
                                         })}
                                     </div>
@@ -1200,12 +1203,12 @@ export default function PublicWaStore({ customSlug }) {
                                                 <div className="flex items-center justify-between mb-4 sm:mb-6 px-1">
                                                     <h2 className={`text-2xl sm:text-3xl font-bold ${theme.text}`}>{cat}</h2>
                                                     {showViewAllOnDesktop && (
-                                                        <span
+                                                        <Link
+                                                            to={getStoreRoute(slug, `/category/${encodeURIComponent(cat)}`)}
                                                             className={`text-[13px] font-semibold ${theme.textMuted} flex items-center gap-0.5 cursor-pointer hover:underline transition-all`}
-                                                            onClick={() => navigate(getStoreRoute(slug, `/category/${encodeURIComponent(cat)}`))}
                                                         >
                                                             View All <ChevronRight className="w-4 h-4"/>
-                                                        </span>
+                                                        </Link>
                                                     )}
                                                 </div>
                                                 <div className="flex overflow-x-auto hide-scrollbar gap-4 sm:gap-6 pb-6 snap-x">
@@ -1215,8 +1218,8 @@ export default function PublicWaStore({ customSlug }) {
                                                         - visible on desktop only   (>4 products, beyond viewport)
                                                         - hidden on desktop         (≤4 products, all cards in view) */}
                                                     {showViewAllCard && (
-                                                        <button
-                                                            onClick={() => navigate(getStoreRoute(slug, `/category/${encodeURIComponent(cat)}`))}
+                                                        <Link
+                                                            to={getStoreRoute(slug, `/category/${encodeURIComponent(cat)}`)}
                                                             className={`shrink-0 snap-start w-[160px] sm:w-[200px] rounded-2xl border-2 border-dashed ${theme.id === 'vogue' ? 'border-zinc-300 dark:border-zinc-700 hover:border-zinc-900 dark:hover:border-white' : 'border-gray-200 dark:border-white/20 hover:border-gray-400'} flex flex-col items-center justify-center gap-3 transition-all group ${!showViewAllOnDesktop ? 'md:hidden' : ''}`}
                                                         >
                                                             <div className={`w-12 h-12 rounded-full flex items-center justify-center ${theme.buttonStyle}`}>
@@ -1226,7 +1229,7 @@ export default function PublicWaStore({ customSlug }) {
                                                                 <p className={`text-sm font-bold ${theme.text}`}>View All</p>
                                                                 <p className={`text-xs ${theme.textMuted}`}>{cat}</p>
                                                             </div>
-                                                        </button>
+                                                        </Link>
                                                     )}
                                                 </div>
                                             </div>
@@ -1513,7 +1516,7 @@ export default function PublicWaStore({ customSlug }) {
                                      }}
                                 >
                                     {activeVideo.product.imageUrls?.[0] ? (
-                                        <img src={imgUrl(activeVideo.product.imageUrls[0])} alt="" className="w-14 h-14 object-cover rounded-xl bg-white" />
+                                        <img src={imgUrl(activeVideo.product.imageUrls[0])} alt={activeVideo.product.name || ""} className="w-14 h-14 object-cover rounded-xl bg-white" />
                                     ) : (
                                         <div className="w-14 h-14 rounded-xl bg-white/20 flex items-center justify-center"><ShoppingBag className="w-6 h-6 text-white" /></div>
                                     )}

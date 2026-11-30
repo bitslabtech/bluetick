@@ -463,12 +463,12 @@ export default function PublicWaProduct({ customSlug }) {
                             <>
                                 <li className={theme.textMuted}><ChevronRight className="w-3 h-3" /></li>
                                 <li>
-                                    <button
-                                        onClick={() => navigate(getStoreRoute(slug, `/category/${encodeURIComponent(product.category)}`))}
+                                    <Link
+                                        to={getStoreRoute(slug, `/category/${encodeURIComponent(product.category)}`)}
                                         className={`hover:opacity-80 transition-opacity ${theme.textMuted}`}
                                     >
                                         {product.category}
-                                    </button>
+                                    </Link>
                                 </li>
                             </>
                         )}

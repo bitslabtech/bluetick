@@ -1,6 +1,10 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { useNavigate } from 'react-router-dom';
-import * as Icons from 'lucide-react';
+import { Home, Search, ShoppingCart, MessageCircle, Menu, FileText, User, Star } from 'lucide-react';
+
+// Built-in items use the icons above; only merchant-chosen icons load the full set
+const WaStoreCustomIcon = lazy(() => import('./WaStoreCustomIcon'));
+const Icons = { Home, Search, ShoppingCart, MessageCircle, Menu, FileText, User };
 import { getStoreRoute } from '../utils/storeRouting';
 
 export default function WaStoreMobileBottomMenu({ store, theme, cartCount, setIsCartOpen, setIsSearchOpen, setIsMobileMenuOpen, authEnabled, storeCustomer }) {
@@ -65,8 +69,11 @@ export default function WaStoreMobileBottomMenu({ store, theme, cartCount, setIs
 
     const renderIcon = (item) => {
         if (item.type === 'custom') {
-            const IconComp = Icons[item.icon] || Icons.Star;
-            return <IconComp className="w-5 h-5" />;
+            return (
+                <Suspense fallback={<Star className="w-5 h-5 opacity-0" />}>
+                    <WaStoreCustomIcon name={item.icon} className="w-5 h-5" />
+                </Suspense>
+            );
         }
 
         switch (item.id) {
