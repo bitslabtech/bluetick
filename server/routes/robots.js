@@ -45,7 +45,7 @@ router.get('/', async (req, res) => {
     // Cloudflare Worker preserves the original domain in X-Forwarded-Host.
     // On direct server access (staging/dev), fall back to the Host header.
     const requestHost = (
-        req.headers['x-forwarded-host'] || req.get('host') || ''
+        req.headers['x-store-host'] || req.headers['x-forwarded-host'] || req.get('host') || ''
     ).toLowerCase().split(':')[0];
 
     res.type('text/plain; charset=utf-8');

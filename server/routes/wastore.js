@@ -287,6 +287,33 @@ router.get('/public/:slug', async (req, res) => {
     }
 });
 
+// GET /api/wastore/public-seo?slug=<slug>|domain=<host>&path=<path inside the store>
+// Head tags for one public store page, used by the Cloudflare Worker to put the right title,
+// canonical, robots and JSON-LD in the raw HTML (see utils/storeSeoMeta.js). Public, read-only.
+router.get('/public-seo', async (req, res) => {
+    try {
+        const { buildStorePageSeo } = require('../utils/storeSeoMeta');
+        const slug = typeof req.query.slug === 'string' ? req.query.slug.toLowerCase().slice(0, 120) : '';
+        const domain = typeof req.query.domain === 'string' ? req.query.domain.toLowerCase().slice(0, 253) : '';
+        const path = typeof req.query.path === 'string' ? req.query.path.slice(0, 500) : '/';
+
+        let store = null;
+        if (slug) {
+            store = await WaStore.findOne({ where: { slug, isActive: true } });
+        } else if (domain) {
+            const host = domain.startsWith('www.') ? domain.slice(4) : domain;
+            store = await WaStore.findOne({ where: { customDomain: [host, `www.${host}`], isActive: true } });
+        }
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        if (!store) return res.status(404).json({ status: 404, robots: 'noindex, follow', title: 'Store not found' });
+
+        res.json(await buildStorePageSeo(store, path, { viaPlatform: !!slug }));
+    } catch (error) {
+        console.error('Public store SEO error:', error.message);
+        res.status(500).json({ error: 'Server error' });
+    }
+});
+
 // POST /api/wastore/public/:slug/view  — Dedicated view counter (called once per session from frontend)
 // UX-7 FIX: Rate-limited to prevent view-count inflation from bots/scripts.
 router.post('/public/:slug/view', viewLimiter, async (req, res) => {

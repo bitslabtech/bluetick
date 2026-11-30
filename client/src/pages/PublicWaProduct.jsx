@@ -243,11 +243,11 @@ export default function PublicWaProduct({ customSlug }) {
                 
                 if (foundProduct) {
                     // Strict URL enforcement: if the requested URL doesn't match the expected slug (or raw ID for compat), reject it
+                    // Old or wrong address (raw UUID, renamed product): move to the current one so there
+                    // is a single URL per product (the Cloudflare Worker does the same with a 301)
                     const expectedSlug = slugifyProduct(foundProduct);
-                    if (productId !== expectedSlug && productId !== foundProduct.id) {
-                        setProduct(null);
-                        setLoading(false);
-                        return;
+                    if (productId !== expectedSlug) {
+                        navigate(getStoreRoute(slug, `/product/${expectedSlug}`), { replace: true });
                     }
 
                     setProduct(foundProduct);
@@ -464,7 +464,7 @@ export default function PublicWaProduct({ customSlug }) {
                                 <li className={theme.textMuted}><ChevronRight className="w-3 h-3" /></li>
                                 <li>
                                     <button
-                                        onClick={() => navigate(getStoreRoute(slug, `?cat=${encodeURIComponent(product.category)}`))}
+                                        onClick={() => navigate(getStoreRoute(slug, `/category/${encodeURIComponent(product.category)}`))}
                                         className={`hover:opacity-80 transition-opacity ${theme.textMuted}`}
                                     >
                                         {product.category}
@@ -908,7 +908,7 @@ export default function PublicWaProduct({ customSlug }) {
                                 ))}
                                 {/* View All Card */}
                                 <div
-                                    onClick={() => navigate(getStoreRoute(slug, `?cat=${encodeURIComponent(product.category)}`))}
+                                    onClick={() => navigate(getStoreRoute(slug, `/category/${encodeURIComponent(product.category)}`))}
                                     className="shrink-0 w-36 cursor-pointer group/cs snap-start flex flex-col"
                                 >
                                     <div className="aspect-square w-full rounded-2xl overflow-hidden bg-gray-50 dark:bg-zinc-800 hover:bg-gray-100 dark:hover:bg-zinc-700 border border-gray-100 dark:border-zinc-800 mb-3 flex flex-col items-center justify-center transition-colors">

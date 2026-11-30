@@ -52,6 +52,15 @@ export default function WaStoreHeader({
 }) {
     const navigate = useNavigate();
 
+    // Real address for a menu link, so crawlers can follow it (clicks still go through navigate below).
+    // Category links are stored as "/?cat=…", which as an href would leave the store.
+    const menuHref = (link) => {
+        if (!link) return '#';
+        if (isCategoryLink(link)) return getStoreRoute(slug, categoryLinkPath(link));
+        if (link.startsWith('/') && !link.startsWith('/store/')) return link === '/' ? getStoreRoute(slug) : getStoreRoute(slug, link);
+        return link;
+    };
+
     // Local state for header interactions
     const [isSearchOpen, setIsSearchOpen] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
@@ -301,7 +310,7 @@ export default function WaStoreHeader({
                                     {store.megaMenu.map((menuItem) => (
                                         <li key={menuItem.id} className="relative group">
                                             <a 
-                                                href={menuItem.link || '#'} 
+                                                href={menuHref(menuItem.link)} 
                                                 onClick={(e) => {
                                                     if (!menuItem.link) e.preventDefault();
                                                     else if (isCategoryLink(menuItem.link)) {
@@ -330,7 +339,7 @@ export default function WaStoreHeader({
                                                         {menuItem.children.map(child => (
                                                             <li key={child.id}>
                                                                 <a 
-                                                                    href={child.link || '#'}
+                                                                    href={menuHref(child.link)}
                                                                     onClick={(e) => {
                                                                         if (!child.link) e.preventDefault();
                                                                         else if (isCategoryLink(child.link)) {
@@ -616,7 +625,7 @@ export default function WaStoreHeader({
                                 {store.megaMenu.map((menuItem) => (
                                     <li key={menuItem.id} className="h-full relative group flex items-center">
                                         <a 
-                                            href={menuItem.link || '#'} 
+                                            href={menuHref(menuItem.link)} 
                                             onClick={(e) => {
                                                 if (!menuItem.link) e.preventDefault();
                                                 else if (isCategoryLink(menuItem.link)) {
@@ -646,7 +655,7 @@ export default function WaStoreHeader({
                                                     {menuItem.children.map(child => (
                                                         <li key={child.id}>
                                                             <a 
-                                                                href={child.link || '#'}
+                                                                href={menuHref(child.link)}
                                                                 onClick={(e) => {
                                                                     if (!child.link) e.preventDefault();
                                                                     else if (isCategoryLink(child.link)) {

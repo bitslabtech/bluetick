@@ -35,7 +35,7 @@ sell products via an integrated online store, and share digital business cards (
 
 - Blog articles: https://onedash.cloud/blog
 - Public Stores: https://onedash.cloud/store/:slug
-- Public vCards: https://onedash.cloud/vcard/:slug
+- Public vCards: https://onedash.cloud/vecards/:slug
 
 ## Sitemap & Machine Readability
 

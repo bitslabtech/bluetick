@@ -68,9 +68,10 @@ function generateStoreLlms(store, products, storeOrigin) {
         `## Store Navigation & Pages`,
         `- Storefront: ${storeOrigin}/`,
         `- All Categories: ${storeOrigin}/categories`,
-        `- Privacy Policy: ${storeOrigin}/pages/privacy`,
-        `- Terms of Service: ${storeOrigin}/pages/terms`,
-        `- Return & Refund Policy: ${storeOrigin}/pages/return`,
+        `- Privacy Policy: ${storeOrigin}/pages/privacy-policy`,
+        `- Terms & Conditions: ${storeOrigin}/pages/terms-and-conditions`,
+        `- Return Policy: ${storeOrigin}/pages/return-policy`,
+        `- Shipping Policy: ${storeOrigin}/pages/shipping-policy`,
         ``,
         `## Products & Catalog (${products.length} active products)`,
         ``,
@@ -101,7 +102,7 @@ async function handleStoreLlms(req, res, storeSlug) {
     try {
         const proto = req.headers['x-forwarded-proto'] || 'https';
         const requestHost = (
-            req.headers['x-forwarded-host'] || req.get('host') || ''
+            req.headers['x-store-host'] || req.headers['x-forwarded-host'] || req.get('host') || ''
         ).toLowerCase().split(':')[0];
 
         let store = null;
@@ -122,7 +123,8 @@ async function handleStoreLlms(req, res, storeSlug) {
         }
 
         const products = await WaProduct.findAll({
-            where: { storeId: store.id, isActive: true },
+            // WaProduct has no isActive column (filtering on it made every store llms.txt a 500)
+            where: { storeId: store.id, inStock: true },
             order: [['createdAt', 'DESC']],
             limit: 100,
         });
@@ -145,7 +147,7 @@ async function handleStoreLlms(req, res, storeSlug) {
 // GET /llms.txt
 router.get('/', async (req, res) => {
     const requestHost = (
-        req.headers['x-forwarded-host'] || req.get('host') || ''
+        req.headers['x-store-host'] || req.headers['x-forwarded-host'] || req.get('host') || ''
     ).toLowerCase().split(':')[0];
 
     // Case 1: Merchant custom domain

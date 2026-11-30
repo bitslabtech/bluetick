@@ -282,9 +282,11 @@ function withPageHeadTags(html, injections) {
 if (fs.existsSync(distIndex)) {
     app.use(express.static(distPath, {
         maxAge: '1y',
+        // /about → about.html: public pages have their own copy with page-specific SEO tags
+        extensions: ['html'],
         setHeaders: (res, filePath) => {
-            // Don't cache index.html so updates always reach the user
-            if (filePath.endsWith('index.html')) {
+            // Don't cache HTML (index.html and the per-page copies) so updates always reach the user
+            if (filePath.endsWith('.html')) {
                 res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
             }
             // Assets built by Vite have content hashes — safe to cache forever.

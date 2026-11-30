@@ -12,7 +12,7 @@ const BlogList = () => {
     const [search, setSearch] = useState('');
 
     useEffect(() => {
-        document.title = "Blog - Our Latest Updates and Insights";
+        document.title = "Blog - OneDash"; // matches src/seo/publicPages.js
         fetchBlogs();
     }, []);
 

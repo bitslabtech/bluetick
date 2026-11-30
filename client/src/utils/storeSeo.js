@@ -10,6 +10,8 @@
  * be fully cleaned up on component unmount without touching pre-existing tags.
  */
 
+import { slugifyProduct } from './productSlug';
+
 const SEO_ATTR = 'data-store-seo';
 
 // ─── Meta Tags ───────────────────────────────────────────────────────────────
@@ -181,8 +183,10 @@ export function applyStoreSeo(store, category, products, baseUrl) {
         ? `https://${store.customDomain}`
         : `${baseUrl}/store/${store.slug}`;
     const categoryUrl = isCategory
-        ? `${storeUrl}?cat=${encodeURIComponent(category)}`
+        ? `${storeUrl}/category/${encodeURIComponent(category)}`
         : storeUrl;
+    // Owner switched on "Hide store from search engines" (WaStoreSEO), e.g. demo stores
+    const robots = seo.noindex ? 'noindex, follow' : 'index, follow';
 
     // Get category specific details if available
     let catDetails = {};
@@ -208,7 +212,7 @@ export function applyStoreSeo(store, category, products, baseUrl) {
     // ── Standard Meta ────────────────────────────────────────────────────────
     injectMeta('description', description.slice(0, 160));
     injectMeta('keywords', seo.metaKeywords || '');
-    injectMeta('robots', 'index, follow');
+    injectMeta('robots', robots);
 
     // ── Open Graph ───────────────────────────────────────────────────────────
     injectMeta('og:type', isCategory ? 'website' : 'website', true);
@@ -238,15 +242,7 @@ export function applyStoreSeo(store, category, products, baseUrl) {
             '@type': 'WebSite',
             name: store.name,
             url: storeUrl,
-            description: store.description || '',
-            potentialAction: {
-                '@type': 'SearchAction',
-                target: {
-                    '@type': 'EntryPoint',
-                    urlTemplate: `${storeUrl}?search={search_term_string}`
-                },
-                'query-input': 'required name=search_term_string'
-            }
+            description: store.description || ''
         });
 
         injectJsonLd('store', {
@@ -259,15 +255,7 @@ export function applyStoreSeo(store, category, products, baseUrl) {
             paymentAccepted: 'Cash, Credit Card, UPI, WhatsApp Checkout',
             priceRange: '$$',
             ...(store.whatsappNumber ? { telephone: store.whatsappNumber } : {}),
-            ...(store.email ? { email: store.email } : {}),
-            potentialAction: {
-                '@type': 'SearchAction',
-                target: {
-                    '@type': 'EntryPoint',
-                    urlTemplate: `${storeUrl}?search={search_term_string}`
-                },
-                'query-input': 'required name=search_term_string'
-            }
+            ...(store.email ? { email: store.email } : {})
         });
     } else {
         removeJsonLd('website');
@@ -314,7 +302,7 @@ export function applyStoreSeo(store, category, products, baseUrl) {
             itemListElement: products.map((p, i) => ({
                 '@type': 'ListItem',
                 position: i + 1,
-                url: `${storeUrl}/product/${p.id}`,
+                url: `${storeUrl}/product/${slugifyProduct(p)}`,
                 name: p.name,
                 image: resolveImgUrl(p.imageUrls?.[0] || ''),
             }))
@@ -364,7 +352,7 @@ export function applyProductSeo(product, store, baseUrl) {
     const storeUrl = hasVerifiedDomain
         ? `https://${store.customDomain}`
         : `${baseUrl}/store/${store.slug}`;
-    const productUrl = `${storeUrl}/product/${product.id}`;
+    const productUrl = `${storeUrl}/product/${slugifyProduct(product)}`;
     const seo = store.seoConfig || {};
 
     const resolveImgUrl = (url) => {
@@ -375,7 +363,7 @@ export function applyProductSeo(product, store, baseUrl) {
 
     const title = product.metaTitle || `${product.name} | ${store.name}`;
     const description = (product.metaDescription || product.description || `Buy ${product.name} from ${store.name}.`).slice(0, 160);
-    const image = resolveImgUrl(product.imageUrls?.[0] || seo.ogImage || store.logo || '');
+    const image = resolveImgUrl(product.ogImage || product.imageUrls?.[0] || seo.ogImage || store.logo || '');
     const price = parseFloat(product.price).toFixed(2);
     const currency = store.currency || 'USD';
 
@@ -385,10 +373,10 @@ export function applyProductSeo(product, store, baseUrl) {
 
     // ── Standard Meta ────────────────────────────────────────────────────────
     injectMeta('description', description);
-    injectMeta('robots', 'index, follow');
+    injectMeta('robots', seo.noindex ? 'noindex, follow' : 'index, follow');
 
     // ── Open Graph (Product) ─────────────────────────────────────────────────
-    injectMeta('og:type', 'og:product', true);
+    injectMeta('og:type', 'product', true);
     injectMeta('og:site_name', store.name, true);
     injectMeta('og:title', title, true);
     injectMeta('og:description', description, true);
@@ -421,7 +409,7 @@ export function applyProductSeo(product, store, baseUrl) {
             '@type': 'ListItem',
             position: 2,
             name: product.category,
-            item: `${storeUrl}?cat=${encodeURIComponent(product.category)}`
+            item: `${storeUrl}/category/${encodeURIComponent(product.category)}`
         });
     }
     breadcrumbItems.push({
@@ -445,7 +433,7 @@ export function applyProductSeo(product, store, baseUrl) {
         description: product.description || '',
         image: (product.imageUrls || []).map(u => resolveImgUrl(u)).filter(Boolean),
         url: productUrl,
-        sku: product.id,
+        ...(product.sku ? { sku: product.sku } : {}),
         brand: {
             '@type': 'Brand',
             name: store.name
@@ -465,12 +453,7 @@ export function applyProductSeo(product, store, baseUrl) {
         }
     };
 
-    // Add compareAtPrice as priceValidUntil if discount exists
-    if (product.compareAtPrice) {
-        productSchema.offers.highPrice = parseFloat(product.compareAtPrice).toFixed(2);
-        productSchema.offers.lowPrice = price;
-        productSchema.offers['@type'] = 'AggregateOffer';
-    }
+    // compareAtPrice (MRP) is not an AggregateOffer range — the offer is the selling price only
 
     // Add variants as additionalProperty
     if (product.options && product.options.length > 0) {

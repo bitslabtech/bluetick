@@ -46,21 +46,27 @@
  */
 
 // ─────────────────────────────────────────────────────────────────────────────
-// STORE SEO (title / description / canonical / Open Graph / JSON-LD)
+// STORE SEO (title / description / canonical / robots / Open Graph / JSON-LD / status)
 // ─────────────────────────────────────────────────────────────────────────────
 // The storefront is a static React app, so the HTML every crawler (Google, WhatsApp,
 // Facebook link previews) receives carries the generic OneDash tags. This section swaps
-// them for the store's own tags on the way out, using the store's public API.
+// them for the right tags for that exact store page, worked out by the API
+// (GET /api/wastore/public-seo — see server/utils/storeSeoMeta.js):
+//   * product, category, policy and home pages each get their own title, canonical and JSON-LD
+//   * unknown products / categories / stores are served with HTTP 404
+//   * old product URLs (UUID, renamed product) and platform URLs of stores that have a verified
+//     custom domain get a 301 to the current address
+//   * account, verify and order-success pages get noindex
 //
 // Safe by design — it never makes a page worse than it was:
 //   * only GET requests whose response is a 200 HTML page are touched
-//   * any failure (API down, store not found, timeout, bad data) returns the original page
-//   * store details are cached at the edge, so the API sees ~1 request / store / 5 minutes
+//   * any failure (API down, timeout, bad data) returns the original page
+//   * answers are cached at the edge, so the API sees ~1 request / page / 5 minutes
+//   * the store visual editor (?editor=true) is never touched
 //   * kill switch: set the Worker variable SEO_REWRITE = off and redeploy
 //   * optional Worker variable API_URL overrides the API base (default https://api.<root domain>)
 
-const SEO_CACHE_TTL = 300;      // seconds a store's details are cached
-const SEO_MISS_TTL = 60;        // seconds an unknown store is remembered
+const SEO_CACHE_TTL = 300;      // seconds a page's SEO answer is cached
 const SEO_FETCH_TIMEOUT = 2500; // ms to wait for the API before serving the page untouched
 
 const escHtml = (s) => String(s ?? '')
@@ -69,105 +75,83 @@ const clip = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const safeJsonLd = (obj) => JSON.stringify(obj)
   .replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026');
 
-// kind: 'domain' (custom domain) or 'slug' (platform /store/<slug>). Returns meta or null.
-async function getStoreMeta(kind, key, apiBase) {
+// kind: 'domain' (custom domain) or 'slug' (platform /store/<slug>); path is inside the store.
+// Returns the API's answer, or null when it can't be had (then the page is served as-is).
+async function getPageSeo(kind, key, path, apiBase) {
   const cache = caches.default;
-  const cacheKey = new Request(`https://seo-cache.invalid/${kind}/${encodeURIComponent(key.toLowerCase())}`);
+  const query = `${kind}=${encodeURIComponent(key.toLowerCase())}&path=${encodeURIComponent(path || '/')}`;
+  const cacheKey = new Request(`https://seo-cache.invalid/v2?${query}`);
 
   try {
     const hit = await cache.match(cacheKey);
-    if (hit) {
-      const cached = await hit.json();
-      return cached.found ? cached.meta : null;
-    }
+    if (hit) return await hit.json();
   } catch (e) { /* cache problems must never break the page */ }
-
-  const path = kind === 'domain'
-    ? `/api/wastore/public/domain/${encodeURIComponent(key)}`
-    : `/api/wastore/public/${encodeURIComponent(key)}`;
 
   let res;
   try {
-    // limit=1 keeps the response small — only the store's own fields are needed
-    res = await fetch(`${apiBase}${path}?limit=1`, {
+    res = await fetch(`${apiBase}/api/wastore/public-seo?${query}`, {
       headers: { Accept: 'application/json' },
       signal: AbortSignal.timeout(SEO_FETCH_TIMEOUT),
     });
   } catch (e) {
     return null; // API unreachable / slow → serve the page as-is, cache nothing
   }
+  if (res.status !== 200 && res.status !== 404) return null; // 5xx etc. — don't cache failures
 
-  const remember = async (payload, ttl) => {
-    try {
-      await cache.put(cacheKey, new Response(JSON.stringify(payload), {
-        headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${ttl}` },
-      }));
-    } catch (e) { /* ignore */ }
-  };
-
-  if (res.status === 404 || res.status === 403) {
-    await remember({ found: false }, SEO_MISS_TTL);
-    return null;
-  }
-  if (!res.ok) return null; // 5xx etc. — don't cache failures
-
-  let store;
+  let seo;
   try {
-    store = (await res.json()).store;
+    seo = await res.json();
   } catch (e) {
     return null;
   }
-  if (!store || !store.name) return null;
+  if (!seo || typeof seo !== 'object') return null;
+  if (res.status === 404) seo.status = 404;
 
-  const slides = Array.isArray(store.heroSlides) ? store.heroSlides : [];
-  const image = [store.logo, store.coverImage, slides[0] && slides[0].imageUrl]
-    .find(u => typeof u === 'string' && /^https?:\/\//i.test(u)) || '';
-
-  const meta = {
-    name: clip(store.name, 120),
-    description: clip(store.description, 300),
-    image,
-    telephone: store.whatsappNumber ? String(store.whatsappNumber) : '',
-    email: store.email ? String(store.email) : '',
-    currency: store.currency || '',
-  };
-  await remember({ found: true, meta }, SEO_CACHE_TTL);
-  return meta;
+  try {
+    await cache.put(cacheKey, new Response(JSON.stringify(seo), {
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${SEO_CACHE_TTL}` },
+    }));
+  } catch (e) { /* ignore */ }
+  return seo;
 }
 
-// Replace the generic head tags of an HTML response with the store's own.
-function applyStoreSeo(response, meta, pageUrl) {
-  const title = `${meta.name} | Shop Online`;
-  const desc = meta.description || `Shop at ${meta.name} — fast checkout via WhatsApp.`;
-  const desc160 = clip(desc, 160);
-  const desc200 = clip(desc, 200);
+// Replace the generic head tags of an HTML response with the page's own.
+function applyPageSeo(response, seo, status) {
+  const title = clip(seo.title, 150);
+  const desc160 = clip(seo.description, 160);
+  const desc200 = clip(seo.description, 200);
+  const image = typeof seo.image === 'string' && /^https?:\/\//i.test(seo.image) ? seo.image : '';
+  const canonical = typeof seo.canonical === 'string' && /^https?:\/\//i.test(seo.canonical) ? seo.canonical : '';
+  const indexable = status === 200 && !/noindex/i.test(seo.robots || '');
 
   const tags = [
-    `<title>${escHtml(title)}</title>`,
-    `<meta name="description" content="${escHtml(desc160)}">`,
-    `<link rel="canonical" href="${escHtml(pageUrl)}">`,
-    `<meta property="og:type" content="website">`,
-    `<meta property="og:site_name" content="${escHtml(meta.name)}">`,
-    `<meta property="og:title" content="${escHtml(title)}">`,
-    `<meta property="og:description" content="${escHtml(desc200)}">`,
-    `<meta property="og:url" content="${escHtml(pageUrl)}">`,
-    meta.image ? `<meta property="og:image" content="${escHtml(meta.image)}">` : '',
-    `<meta name="twitter:card" content="${meta.image ? 'summary_large_image' : 'summary'}">`,
-    `<meta name="twitter:title" content="${escHtml(title)}">`,
-    `<meta name="twitter:description" content="${escHtml(desc200)}">`,
-    meta.image ? `<meta name="twitter:image" content="${escHtml(meta.image)}">` : '',
-    `<script type="application/ld+json">${safeJsonLd({
-      '@context': 'https://schema.org',
-      '@type': 'OnlineStore',
-      name: meta.name,
-      description: desc,
-      url: pageUrl,
-      ...(meta.image ? { image: meta.image } : {}),
-      ...(meta.currency ? { currenciesAccepted: meta.currency } : {}),
-      ...(meta.telephone ? { telephone: meta.telephone } : {}),
-      ...(meta.email ? { email: meta.email } : {}),
-    })}</script>`,
-  ].filter(Boolean).join('\n  ');
+    title ? `<title>${escHtml(title)}</title>` : '',
+    desc160 ? `<meta name="description" content="${escHtml(desc160)}">` : '',
+    `<meta name="robots" content="${escHtml(seo.robots || (indexable ? 'index, follow' : 'noindex, follow'))}">`,
+    indexable && canonical ? `<link rel="canonical" href="${escHtml(canonical)}">` : '',
+  ];
+  if (indexable) {
+    const pm = seo.productMeta || {};
+    tags.push(
+      `<meta property="og:type" content="${escHtml(seo.ogType === 'product' ? 'product' : 'website')}">`,
+      seo.siteName ? `<meta property="og:site_name" content="${escHtml(clip(seo.siteName, 120))}">` : '',
+      `<meta property="og:title" content="${escHtml(title)}">`,
+      desc200 ? `<meta property="og:description" content="${escHtml(desc200)}">` : '',
+      canonical ? `<meta property="og:url" content="${escHtml(canonical)}">` : '',
+      image ? `<meta property="og:image" content="${escHtml(image)}">` : '',
+      pm.price ? `<meta property="product:price:amount" content="${escHtml(pm.price)}">` : '',
+      pm.price && pm.currency ? `<meta property="product:price:currency" content="${escHtml(pm.currency)}">` : '',
+      pm.availability ? `<meta property="product:availability" content="${escHtml(pm.availability)}">` : '',
+      `<meta name="twitter:card" content="${image ? 'summary_large_image' : 'summary'}">`,
+      `<meta name="twitter:title" content="${escHtml(title)}">`,
+      desc200 ? `<meta name="twitter:description" content="${escHtml(desc200)}">` : '',
+      image ? `<meta name="twitter:image" content="${escHtml(image)}">` : '',
+      ...(Array.isArray(seo.jsonLd) ? seo.jsonLd : [])
+        .filter(b => b && typeof b === 'object')
+        .map(b => `<script type="application/ld+json">${safeJsonLd(b)}</script>`),
+    );
+  }
+  const html = tags.filter(Boolean).join('\n  ');
 
   const drop = { element(el) { el.remove(); } };
 
@@ -175,31 +159,44 @@ function applyStoreSeo(response, meta, pageUrl) {
     // remove the generic OneDash tags baked into index.html …
     .on('head > title', drop)
     .on('meta[name="description"]', drop)
+    .on('meta[name="robots"]', drop)
     .on('link[rel="canonical"]', drop)
     .on('meta[property^="og:"]', drop)
+    .on('meta[property^="product:"]', drop)
     .on('meta[name^="twitter:"]', drop)
     .on('link[type="text/markdown"]', drop)
     .on('script[type="application/ld+json"]', drop)
-    // … and put the store's own right before </head>
-    .on('head', { element(el) { el.onEndTag(end => end.before(tags, { html: true })); } })
+    // … and put the page's own right before </head>
+    .on('head', { element(el) { el.onEndTag(end => end.before(html, { html: true })); } })
     .transform(response);
 }
 
 // Returns the response with store SEO applied, or the untouched response when not applicable.
-async function withStoreSeo(response, request, env, kind, key, apiBase, pageUrl) {
+async function withStoreSeo(response, request, env, kind, key, apiBase, path) {
   try {
     if (env.SEO_REWRITE === 'off') return response;
+    const url = new URL(request.url);
+    if (url.searchParams.get('editor') === 'true') return response; // store visual editor iframe
     if (request.method !== 'GET' || response.status !== 200) return response;
     const type = response.headers.get('Content-Type') || '';
     if (!type.toLowerCase().includes('text/html')) return response;
 
-    const meta = await getStoreMeta(kind, key, apiBase);
-    if (!meta) return response;
+    const seo = await getPageSeo(kind, key, path, apiBase);
+    if (!seo) return response;
 
-    const rewritten = applyStoreSeo(response, meta, pageUrl);
+    if (typeof seo.redirect === 'string' && /^https?:\/\//i.test(seo.redirect)) {
+      return new Response(null, {
+        status: 301,
+        headers: { Location: seo.redirect + url.search, 'Cache-Control': 'public, max-age=300' },
+      });
+    }
+
+    const status = seo.status === 404 ? 404 : 200;
+    const rewritten = applyPageSeo(response, seo, status);
     const headers = new Headers(rewritten.headers);
     headers.delete('Content-Length'); // body size changes
-    return new Response(rewritten.body, { status: rewritten.status, statusText: rewritten.statusText, headers });
+    if (status === 404) headers.set('Cache-Control', 'no-cache');
+    return new Response(rewritten.body, { status, statusText: status === 404 ? 'Not Found' : rewritten.statusText, headers });
   } catch (e) {
     return response;
   }
@@ -243,14 +240,26 @@ export default {
       const passthrough = await fetch(request);
       // Platform store pages (onedash.cloud/store/<slug>) get the store's own SEO tags.
       // Only reached when a Worker route covers that path; every other platform page is untouched.
-      const storeMatch = url.pathname.match(/^\/store\/([A-Za-z0-9_-]+)(?:\/|$)/);
-      if (storeMatch) {
+      const storeMatch = url.pathname.match(/^\/store\/([A-Za-z0-9_-]+)(\/.*)?$/);
+      if (storeMatch && !/\/llms\.txt$/.test(url.pathname)) {
         return withStoreSeo(
           passthrough, request, env, 'slug', storeMatch[1].toLowerCase(), apiBase,
-          `https://${originalHost}/store/${storeMatch[1].toLowerCase()}`
+          storeMatch[2] || '/'
         );
       }
       return passthrough;
+    }
+
+    // robots.txt, sitemap.xml and llms.txt for a merchant domain are generated per store by the API
+    // (the static frontend would otherwise answer with the platform's own files)
+    if (request.method === 'GET' && /^\/(robots\.txt|sitemap\.xml|llms\.txt)$/.test(url.pathname)) {
+      try {
+        return await fetch(`${apiBase}${url.pathname}`, {
+          // X-Store-Host: proxies in front of the API may overwrite X-Forwarded-Host
+          headers: { 'X-Store-Host': originalHost, 'X-Forwarded-Host': originalHost, 'X-Forwarded-Proto': 'https' },
+          signal: AbortSignal.timeout(10000),
+        });
+      } catch (e) { /* fall through to the normal proxy */ }
     }
 
     // Rewrite the target URL
@@ -293,8 +302,7 @@ export default {
 
       // Custom-domain store pages: swap the generic OneDash tags for the store's own
       return await withStoreSeo(
-        proxied, request, env, 'domain', originalHost, apiBase,
-        `https://${originalHost}${url.pathname}`
+        proxied, request, env, 'domain', originalHost, apiBase, url.pathname
       );
     } catch (error) {
       return new Response(

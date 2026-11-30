@@ -181,6 +181,22 @@ export default function WaStoreSEO() {
                             </div>
                         </div>
 
+                        <label className="flex items-start gap-3 p-4 rounded-xl border border-slate-200 dark:border-slate-700 cursor-pointer">
+                            <input
+                                type="checkbox"
+                                checked={!!seo.noindex}
+                                onChange={e => setSeo({ ...seo, noindex: e.target.checked })}
+                                className="mt-0.5 w-4 h-4 accent-indigo-600"
+                            />
+                            <span>
+                                <span className="block text-sm font-bold text-slate-900 dark:text-white">Hide store from search engines</span>
+                                <span className="block text-xs text-slate-500 mt-0.5">
+                                    Asks Google and other search engines not to list this store (adds "noindex" and removes it from the sitemap).
+                                    Use it for test or demo stores. Visitors with the link can still open it.
+                                </span>
+                            </span>
+                        </label>
+
                         <div>
                             <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Meta Title</label>
                             <input

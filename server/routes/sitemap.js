@@ -9,6 +9,7 @@ const auth = require('../middleware/auth');
 const admin = require('../middleware/admin');
 const fs = require('fs');
 const path = require('path');
+const { storeBaseUrl, productUrl, categoryUrl, storeCategories, isStoreSearchable } = require('../utils/storeSeoMeta');
 
 // ─── Platform-host detection ──────────────────────────────────────────────────
 // Matches the same logic as server/routes/robots.js and server/index.js.
@@ -50,14 +51,59 @@ function escapeXml(str) {
 }
 
 // ─── Helper: build a URL entry ────────────────────────────────────────────────
-function urlEntry(loc, { lastmod, changefreq, priority }) {
+// Google ignores <changefreq> and <priority>, and distrusts <lastmod> that is always "now",
+// so entries carry only a real last-modified date (or none).
+function urlEntry(loc, { lastmod, imageXml = '' } = {}) {
     return `
     <url>
-        <loc>${escapeXml(loc)}</loc>
-        <lastmod>${lastmod}</lastmod>
-        <changefreq>${changefreq}</changefreq>
-        <priority>${priority}</priority>
+        <loc>${escapeXml(loc)}</loc>${lastmod ? `
+        <lastmod>${lastmod}</lastmod>` : ''}${imageXml}
     </url>`;
+}
+
+function imageEntry(url, title) {
+    if (!url) return '';
+    return `
+        <image:image>
+            <image:loc>${escapeXml(url)}</image:loc>
+            <image:title>${escapeXml(title || '')}</image:title>
+        </image:image>`;
+}
+
+function firstImage(product, base) {
+    let images = product.imageUrls || [];
+    if (typeof images === 'string') { try { images = JSON.parse(images); } catch (_) { images = []; } }
+    const img = Array.isArray(images) ? images[0] : null;
+    if (!img) return '';
+    return img.startsWith('http') ? img : `${base}${img.startsWith('/') ? '' : '/'}${img}`;
+}
+
+// Store home, its categories and its in-stock products — the same URLs those pages call canonical.
+// Skipped entirely when the store shouldn't be in search (see isStoreSearchable).
+async function storeEntries(store) {
+    if (!(await isStoreSearchable(store))) return '';
+    const products = await WaProduct.findAll({
+        where: { storeId: store.id, inStock: true },
+        attributes: ['id', 'name', 'slug', 'category', 'imageUrls', 'updatedAt']
+    });
+    if (products.length === 0) return ''; // an empty store is a thin page
+    const base = storeBaseUrl(store);
+    const iso = (d) => (d ? new Date(d).toISOString() : undefined);
+
+    let xml = urlEntry(base, { lastmod: iso(store.updatedAt) });
+    const categories = new Set([...storeCategories(store), ...products.map(p => p.category).filter(Boolean)]);
+    const withProducts = new Set(products.map(p => p.category).filter(Boolean));
+    for (const cat of categories) {
+        if (!withProducts.has(cat)) continue; // empty category pages are thin
+        xml += urlEntry(categoryUrl(store, cat), { lastmod: iso(store.updatedAt) });
+    }
+    for (const product of products) {
+        xml += urlEntry(productUrl(store, product), {
+            lastmod: iso(product.updatedAt),
+            imageXml: imageEntry(firstImage(product, base), product.name)
+        });
+    }
+    return xml;
 }
 
 // ─── Helper: resolve base URL for platform ────────────────────────────────────
@@ -92,7 +138,7 @@ async function resolveBaseUrl(req) {
     }
 
     if (req) {
-        const host = (req.headers['x-forwarded-host'] || req.get('host') || '').toLowerCase();
+        const host = (req.headers['x-store-host'] || req.headers['x-forwarded-host'] || req.get('host') || '').toLowerCase();
         if (host && !host.includes('localhost') && !host.includes('127.0.0.1')) {
             const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
             return `${proto}://${host}`;
@@ -105,190 +151,68 @@ async function resolveBaseUrl(req) {
 // ─── Builder: Merchant Store Dedicated Sitemap ────────────────────────────────
 // Served when Googlebot visits e.g. https://www.amardryfruits.in/sitemap.xml
 // Contains ONLY that specific store's pages, categories, and products.
-async function buildStoreSitemapXml(requestHost, req) {
-    const now = new Date().toISOString();
-    const proto = req?.headers['x-forwarded-proto'] || 'https';
-    const storeBaseUrl = `${proto}://${requestHost}`;
-
+async function buildStoreSitemapXml(requestHost) {
     const lookupHostname = requestHost.startsWith('www.') ? requestHost.slice(4) : requestHost;
-
     const store = await WaStore.findOne({
-        where: {
-            customDomain: [lookupHostname, `www.${lookupHostname}`],
-            isActive: true
-        }
+        where: { customDomain: [lookupHostname, `www.${lookupHostname}`], isActive: true }
     });
-
-    if (!store) {
-        return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>`;
-    }
-
-    const storeUpdated = store.updatedAt ? new Date(store.updatedAt).toISOString() : now;
 
     let xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"\n        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">`;
-
-    // 1. Store Homepage
-    xml += urlEntry(`${storeBaseUrl}/`, {
-        lastmod: storeUpdated,
-        changefreq: 'daily',
-        priority: 1.0
-    });
-
-    // 2. Categories listing page
-    xml += urlEntry(`${storeBaseUrl}/categories`, {
-        lastmod: storeUpdated,
-        changefreq: 'weekly',
-        priority: 0.8
-    });
-
-    // 3. Category pages
-    let categories = [];
-    try {
-        categories = Array.isArray(store.categories)
-            ? store.categories
-            : (typeof store.categories === 'string' ? JSON.parse(store.categories) : []);
-    } catch (_) {}
-
-    for (const cat of categories) {
-        if (!cat) continue;
-        xml += urlEntry(`${storeBaseUrl}/category/${encodeURIComponent(cat)}`, {
-            lastmod: storeUpdated,
-            changefreq: 'weekly',
-            priority: 0.8
-        });
-    }
-
-    // 4. Products
-    try {
-        const products = await WaProduct.findAll({
-            where: { storeId: store.id, inStock: true },
-            attributes: ['id', 'name', 'imageUrls', 'updatedAt']
-        });
-
-        for (const product of products) {
-            const productUrl = `${storeBaseUrl}/product/${product.id}`;
-            const productUpdated = product.updatedAt ? new Date(product.updatedAt).toISOString() : now;
-
-            let imageXml = '';
-            let images = product.imageUrls || [];
-            if (typeof images === 'string') {
-                try { images = JSON.parse(images); } catch (_) { images = []; }
-            }
-            const firstImage = Array.isArray(images) ? images[0] : null;
-            if (firstImage) {
-                const resolvedImg = firstImage.startsWith('http') ? firstImage : `${storeBaseUrl}${firstImage.startsWith('/') ? '' : '/'}${firstImage}`;
-                imageXml = `
-        <image:image>
-            <image:loc>${escapeXml(resolvedImg)}</image:loc>
-            <image:title>${escapeXml(product.name || '')}</image:title>
-        </image:image>`;
-            }
-
-            xml += `
-    <url>
-        <loc>${escapeXml(productUrl)}</loc>
-        <lastmod>${productUpdated}</lastmod>
-        <changefreq>weekly</changefreq>
-        <priority>0.9</priority>${imageXml}
-    </url>`;
+    if (store) {
+        try {
+            xml += await storeEntries(store);
+        } catch (err) {
+            console.error('[Sitemap Store] Error building store entries:', err.message);
         }
-    } catch (prodErr) {
-        console.error('[Sitemap Store] Error fetching products:', prodErr.message);
     }
-
-    // 5. Store Policy Pages (Google Merchant trust signals)
-    const storePages = [
-        '/pages/about-us',
-        '/pages/contact-us',
-        '/pages/privacy-policy',
-        '/pages/terms-and-conditions',
-        '/pages/return-policy',
-        '/pages/shipping-policy'
-    ];
-
-    for (const pagePath of storePages) {
-        xml += urlEntry(`${storeBaseUrl}${pagePath}`, {
-            lastmod: storeUpdated,
-            changefreq: 'monthly',
-            priority: 0.5
-        });
-    }
-
-    xml += `\n</urlset>`;
-    return xml;
+    return `${xml}\n</urlset>`;
 }
 
 // ─── Builder: OneDash Platform Sitemap ────────────────────────────────────────
 // Served when Googlebot visits https://onedash.cloud/sitemap.xml
 // Excludes any store that has a verified custom domain to prevent duplicate content.
 async function buildPlatformSitemapXml(baseUrl) {
-    const now = new Date().toISOString();
-
-    const staticRoutes = [
-        { url: '/',               changefreq: 'daily',   priority: 1.0 },
-        { url: '/login',          changefreq: 'weekly',  priority: 0.8 },
-        { url: '/register',       changefreq: 'weekly',  priority: 0.9 },
-        { url: '/blog',           changefreq: 'weekly',  priority: 0.7 },
-        { url: '/about',          changefreq: 'monthly', priority: 0.5 },
-        { url: '/contact',        changefreq: 'monthly', priority: 0.5 },
-        { url: '/partner',        changefreq: 'monthly', priority: 0.5 },
-        { url: '/privacy',        changefreq: 'monthly', priority: 0.3 },
-        { url: '/terms',          changefreq: 'monthly', priority: 0.3 },
-        { url: '/refund-policy',  changefreq: 'monthly', priority: 0.3 },
-    ];
+    // /login and /register are left out on purpose: they are app screens, not content pages,
+    // and Google was showing /login as the main result for "onedash"
+    const staticRoutes = ['/', '/blog', '/faq', '/about', '/contact', '/partner', '/privacy', '/terms', '/refund-policy'];
 
     let xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"\n        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">`;
 
-    // 1. Static SaaS routes
-    staticRoutes.forEach(r => {
-        xml += urlEntry(`${baseUrl}${r.url}`, { lastmod: now, changefreq: r.changefreq, priority: r.priority });
-    });
+    // 1. Static pages (no lastmod: we don't track when they change)
+    staticRoutes.forEach(r => { xml += urlEntry(`${baseUrl}${r}`); });
 
     // 1b. Superadmin-created custom pages (/p/:slug)
     try {
         const landing = await LandingPage.getSettings();
         for (const page of (Array.isArray(landing.customPages) ? landing.customPages : [])) {
             if (!page.slug) continue;
-            xml += urlEntry(`${baseUrl}/p/${page.slug}`, { lastmod: now, changefreq: 'monthly', priority: 0.4 });
+            xml += urlEntry(`${baseUrl}/p/${page.slug}`);
         }
     } catch (pagesErr) {
         console.error('[Sitemap] Error fetching custom pages:', pagesErr.message);
     }
 
-    // 2. Dynamic blog routes
+    // 2. Blog posts
     try {
         const blogs = await Blog.findAll({
             where: { isPublished: true },
             attributes: ['id', 'slug', 'title', 'coverImage', 'updatedAt']
         });
-
         for (const blog of blogs) {
             if (!blog.slug) continue;
-            const blogUpdated = blog.updatedAt ? new Date(blog.updatedAt).toISOString() : now;
-            let imageXml = '';
-            if (blog.coverImage) {
-                const resolvedImg = blog.coverImage.startsWith('http') ? blog.coverImage : `${baseUrl}${blog.coverImage}`;
-                imageXml = `
-        <image:image>
-            <image:loc>${escapeXml(resolvedImg)}</image:loc>
-            <image:title>${escapeXml(blog.title || '')}</image:title>
-        </image:image>`;
-            }
-
-            xml += `
-    <url>
-        <loc>${escapeXml(`${baseUrl}/blog/${blog.slug}`)}</loc>
-        <lastmod>${blogUpdated}</lastmod>
-        <changefreq>weekly</changefreq>
-        <priority>0.7</priority>${imageXml}
-    </url>`;
+            const img = blog.coverImage
+                ? (blog.coverImage.startsWith('http') ? blog.coverImage : `${baseUrl}${blog.coverImage}`)
+                : '';
+            xml += urlEntry(`${baseUrl}/blog/${blog.slug}`, {
+                lastmod: blog.updatedAt ? new Date(blog.updatedAt).toISOString() : undefined,
+                imageXml: imageEntry(img, blog.title)
+            });
         }
     } catch (err) {
         console.error('[Sitemap Platform] Error fetching blog data:', err.message);
     }
 
-    // 3. Dynamic stores: ONLY stores WITHOUT a verified custom domain.
-    // Stores with verified custom domains are indexed on their own domain sitemaps.
+    // 3. Stores without a verified custom domain (those are listed in their own domain's sitemap)
     try {
         const stores = await WaStore.findAll({
             where: {
@@ -299,86 +223,28 @@ async function buildPlatformSitemapXml(baseUrl) {
                     { domainStatus: { [Op.ne]: 'verified' } },
                     { domainStatus: null }
                 ]
-            },
-            attributes: ['id', 'slug', 'categories', 'categoryImages', 'logo', 'updatedAt']
+            }
         });
-
         for (const store of stores) {
             if (!store.slug) continue;
-            const storeUpdated = store.updatedAt ? new Date(store.updatedAt).toISOString() : now;
-            const storeUrl = `${baseUrl}/store/${store.slug}`;
-
-            // Store home
-            xml += urlEntry(storeUrl, {
-                lastmod: storeUpdated,
-                changefreq: 'weekly',
-                priority: 0.9
-            });
-
-            // Category pages
-            let categories = [];
             try {
-                categories = Array.isArray(store.categories)
-                    ? store.categories
-                    : (typeof store.categories === 'string' ? JSON.parse(store.categories) : []);
-            } catch (_) {}
-
-            for (const cat of categories) {
-                if (!cat) continue;
-                xml += urlEntry(`${storeUrl}?cat=${encodeURIComponent(cat)}`, {
-                    lastmod: storeUpdated,
-                    changefreq: 'weekly',
-                    priority: 0.7
-                });
-            }
-
-            // Products
-            const products = await WaProduct.findAll({
-                where: { storeId: store.id, inStock: true },
-                attributes: ['id', 'name', 'imageUrls', 'updatedAt']
-            });
-
-            for (const product of products) {
-                const productUrl = `${storeUrl}/product/${product.id}`;
-                const productUpdated = product.updatedAt ? new Date(product.updatedAt).toISOString() : now;
-
-                let imageXml = '';
-                let images = product.imageUrls || [];
-                if (typeof images === 'string') {
-                    try { images = JSON.parse(images); } catch (_) { images = []; }
-                }
-                const firstImage = Array.isArray(images) ? images[0] : null;
-                if (firstImage) {
-                    const resolvedImg = firstImage.startsWith('http') ? firstImage : `${baseUrl}${firstImage.startsWith('/') ? '' : '/'}${firstImage}`;
-                    imageXml = `
-        <image:image>
-            <image:loc>${escapeXml(resolvedImg)}</image:loc>
-            <image:title>${escapeXml(product.name || '')}</image:title>
-        </image:image>`;
-                }
-
-                xml += `
-    <url>
-        <loc>${escapeXml(productUrl)}</loc>
-        <lastmod>${productUpdated}</lastmod>
-        <changefreq>monthly</changefreq>
-        <priority>0.8</priority>${imageXml}
-    </url>`;
+                xml += await storeEntries(store);
+            } catch (storeErr) {
+                console.error(`[Sitemap Platform] Store ${store.slug}:`, storeErr.message);
             }
         }
     } catch (err) {
         console.error('[Sitemap Platform] Error fetching store data:', err.message);
     }
 
-    xml += `\n</urlset>`;
-    return xml;
+    return `${xml}\n</urlset>`;
 }
 
 // ─── Main Route: GET /sitemap.xml ─────────────────────────────────────────────
 router.get('/', async (req, res) => {
     try {
         const requestHost = (
-            req.headers['x-forwarded-host'] || req.get('host') || ''
+            req.headers['x-store-host'] || req.headers['x-forwarded-host'] || req.get('host') || ''
         ).toLowerCase().split(':')[0];
 
         res.header('Content-Type', 'application/xml; charset=utf-8');
@@ -386,7 +252,7 @@ router.get('/', async (req, res) => {
 
         // If request is from a merchant custom domain, serve their isolated store sitemap
         if (!isPlatformHost(requestHost) && requestHost) {
-            const xml = await buildStoreSitemapXml(requestHost, req);
+            const xml = await buildStoreSitemapXml(requestHost);
             return res.send(xml);
         }
 

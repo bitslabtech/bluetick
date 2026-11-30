@@ -570,55 +570,8 @@ export default function PublicWaStore({ customSlug }) {
         return n % 1 === 0 ? n.toLocaleString() : n.toFixed(2);
     }, []);
 
-    // Advanced SEO: Dynamic Title and Meta Tags based on category
-    useEffect(() => {
-        if (!store) return;
-
-        let pageTitle = store.name;
-        let pageDesc = store.description || `Welcome to ${store.name}`;
-
-        document.title = pageTitle;
-
-        // Update meta description
-        let metaDesc = document.querySelector('meta[name="description"]');
-        if (!metaDesc) {
-            metaDesc = document.createElement('meta');
-            metaDesc.name = 'description';
-            document.head.appendChild(metaDesc);
-        }
-        metaDesc.content = pageDesc;
-
-        // Open Graph tags
-        let ogTitle = document.querySelector('meta[property="og:title"]');
-        if (!ogTitle) {
-            ogTitle = document.createElement('meta');
-            ogTitle.setAttribute('property', 'og:title');
-            document.head.appendChild(ogTitle);
-        }
-        ogTitle.content = pageTitle;
-
-        // Advanced SEO: JSON-LD Structured Data
-        let schemaScript = document.querySelector('script[id="schema-jsonld"]');
-        if (!schemaScript) {
-            schemaScript = document.createElement('script');
-            schemaScript.id = 'schema-jsonld';
-            schemaScript.type = 'application/ld+json';
-            document.head.appendChild(schemaScript);
-        }
-
-        const schemaData = {
-            "@context": "https://schema.org",
-            "@type": "Store",
-            "name": store.name,
-            "description": store.description,
-            "image": store.logo ? `${import.meta.env.VITE_API_URL}${store.logo}` : undefined,
-            "@id": window.location.href,
-            "url": window.location.href
-        };
-
-        schemaScript.textContent = JSON.stringify(schemaData);
-
-    }, [store]);
+    // Title, description, Open Graph and JSON-LD come from applyStoreSeo() above (it uses the
+    // owner's SEO settings). A second effect here used to overwrite them with the bare store name.
 
     const filteredAndSortedProducts = useMemo(() => {
         let result = [...products];

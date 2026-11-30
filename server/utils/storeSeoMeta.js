@@ -1,0 +1,252 @@
+// Search-engine tags for public store pages, worked out on the server.
+//
+// The storefront is a static React app, so crawlers that don't run JavaScript (and Google's first
+// pass) only see what the Cloudflare Worker puts in the HTML. The Worker asks
+// GET /api/wastore/public-seo for each store URL and applies the answer:
+//   status 404  → the page is served with HTTP 404 (unknown product, category or page)
+//   redirect    → HTTP 301 (old product URL → current one, platform URL → verified custom domain)
+//   otherwise   → title, description, canonical, robots, Open Graph and JSON-LD for that exact page
+//
+// The sitemap uses the same helpers so the URLs it lists are the URLs these pages call canonical.
+
+const { Op } = require('sequelize');
+const { sequelize } = require('../config/database');
+const WaProduct = require('../models/WaProduct');
+const User = require('../models/User');
+const Plan = require('../models/Plan');
+
+const PLATFORM_ORIGIN = (process.env.FRONTEND_URL && !process.env.FRONTEND_URL.includes('localhost')
+    ? process.env.FRONTEND_URL
+    : 'https://onedash.cloud').replace(/\/+$/, '');
+
+// Must match slugifyProduct() in the client (client/src/utils/productSlug.js)
+function slugifyProduct(product) {
+    if (product.slug) return product.slug;
+    const nameSlug = (product.name || '')
+        .toLowerCase()
+        .trim()
+        .replace(/[^\w\s-]/g, '')
+        .replace(/[\s_]+/g, '-')
+        .replace(/-+/g, '-')
+        .slice(0, 60);
+    const shortId = product.id ? String(product.id).replace(/-/g, '').slice(0, 8) : '';
+    return shortId ? `${nameSlug}--${shortId}` : nameSlug;
+}
+
+const parseJson = (v, fallback) => {
+    if (v == null) return fallback;
+    if (typeof v !== 'string') return v;
+    try { return JSON.parse(v); } catch { return fallback; }
+};
+
+const hasVerifiedDomain = (store) => !!(store.customDomain && store.domainStatus === 'verified');
+
+// Where the store's pages live: its verified custom domain, otherwise onedash.cloud/store/<slug>
+function storeBaseUrl(store) {
+    return hasVerifiedDomain(store)
+        ? `https://${store.customDomain.replace(/^https?:\/\//, '').replace(/\/+$/, '')}`
+        : `${PLATFORM_ORIGIN}/store/${store.slug}`;
+}
+
+const productUrl = (store, product) => `${storeBaseUrl(store)}/product/${slugifyProduct(product)}`;
+const categoryUrl = (store, name) => `${storeBaseUrl(store)}/category/${encodeURIComponent(name)}`;
+
+function absoluteImage(url) {
+    if (!url || typeof url !== 'string') return '';
+    if (/^https?:\/\//i.test(url)) return url;
+    const api = (process.env.VITE_API_URL || process.env.APP_URL || '').replace(/\/+$/, '');
+    return api ? `${api}${url.startsWith('/') ? '' : '/'}${url}` : '';
+}
+
+// A store may appear in search when it is live (owner on an active plan that includes the store)
+// and the owner has not switched on "Hide store from search engines".
+async function isStoreSearchable(store) {
+    if (!store || !store.isActive) return false;
+    if (parseJson(store.seoConfig, {})?.noindex === true) return false;
+    const owner = await User.findByPk(store.userId, { attributes: ['plan', 'planStatus'] });
+    if (!owner || (owner.planStatus !== 'Active' && owner.planStatus !== 'Trial')) return false;
+    const plan = await Plan.findOne({ where: { name: owner.plan }, attributes: ['allowWaStore'] });
+    return !!plan?.allowWaStore;
+}
+
+// Product named by a URL segment: "<name>--<first 8 hex of id>", a custom slug, or the full UUID
+async function findProductByUrlKey(storeId, key) {
+    const k = String(key || '').toLowerCase();
+    const or = [{ slug: key }];
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(k)) or.push({ id: k });
+    const shortId = k.includes('--') ? k.split('--').pop() : '';
+    if (/^[0-9a-f]{8}$/.test(shortId)) {
+        or.push(sequelize.where(sequelize.cast(sequelize.col('id'), 'TEXT'), { [Op.like]: `${shortId}-%` }));
+    }
+    return WaProduct.findOne({ where: { storeId, [Op.or]: or } });
+}
+
+function storeCategories(store) {
+    const list = parseJson(store.categories, []);
+    return Array.isArray(list) ? list.filter(Boolean) : [];
+}
+
+function organizationFor(store, base) {
+    return {
+        '@type': 'Organization',
+        name: store.name,
+        url: base,
+        ...(absoluteImage(store.logo) ? { logo: absoluteImage(store.logo) } : {}),
+    };
+}
+
+/**
+ * Work out the head tags for one store page.
+ * @param {object} store  WaStore instance
+ * @param {string} path   path inside the store: "/", "/product/x", "/category/y", "/pages/z", ...
+ * @param {boolean} viaPlatform  true when the request came in on onedash.cloud/store/<slug>
+ */
+async function buildStorePageSeo(store, path, { viaPlatform = false } = {}) {
+    const base = storeBaseUrl(store);
+    const clean = ('/' + String(path || '/').replace(/^\/+/, '')).replace(/\/+$/, '') || '/';
+
+    // A store with a verified custom domain lives there; the platform copy redirects
+    if (viaPlatform && hasVerifiedDomain(store)) {
+        return { redirect: `${base}${clean === '/' ? '/' : clean}` };
+    }
+
+    const seo = parseJson(store.seoConfig, {}) || {};
+    const searchable = await isStoreSearchable(store);
+    const robotsIndex = searchable ? 'index, follow' : 'noindex, follow';
+    const storeImage = absoluteImage(seo.ogImage) || absoluteImage(store.logo) || absoluteImage(store.coverImage);
+    const page = {
+        status: 200,
+        siteName: store.name,
+        robots: robotsIndex,
+        image: storeImage,
+        ogType: 'website',
+        jsonLd: [],
+    };
+    const segs = clean.split('/').filter(Boolean).map(s => { try { return decodeURIComponent(s); } catch { return s; } });
+
+    // ── Store home ────────────────────────────────────────────────────────────
+    if (segs.length === 0) {
+        page.title = seo.metaTitle || `${store.name} | Online Store`;
+        page.description = seo.metaDescription || store.description || `Shop online at ${store.name}.`;
+        page.canonical = base;
+        page.jsonLd.push({
+            '@context': 'https://schema.org',
+            '@type': 'OnlineStore',
+            name: store.name,
+            url: base,
+            ...(store.description ? { description: store.description } : {}),
+            ...(storeImage ? { image: storeImage } : {}),
+            ...(absoluteImage(store.logo) ? { logo: absoluteImage(store.logo) } : {}),
+            ...(store.currency ? { currenciesAccepted: store.currency } : {}),
+            ...(store.whatsappNumber ? { telephone: String(store.whatsappNumber) } : {}),
+        });
+        return page;
+    }
+
+    const [first, second] = segs;
+
+    // ── Product ───────────────────────────────────────────────────────────────
+    if (first === 'product' && second && segs.length === 2) {
+        const product = await findProductByUrlKey(store.id, second);
+        if (!product) return { status: 404, robots: 'noindex, follow', title: `Product not found | ${store.name}` };
+        const expected = slugifyProduct(product);
+        if (second !== expected) return { redirect: productUrl(store, product) };
+
+        const url = productUrl(store, product);
+        const images = (parseJson(product.imageUrls, []) || []).map(absoluteImage).filter(Boolean);
+        const price = parseFloat(product.price || 0).toFixed(2);
+        page.title = product.metaTitle || `${product.name} | ${store.name}`;
+        page.description = product.metaDescription || product.description || `Buy ${product.name} online from ${store.name}.`;
+        page.canonical = url;
+        page.image = absoluteImage(product.ogImage) || images[0] || storeImage;
+        page.ogType = 'product';
+        page.productMeta = { price, currency: store.currency || 'INR', availability: product.inStock ? 'in stock' : 'out of stock' };
+
+        const crumbs = [{ '@type': 'ListItem', position: 1, name: store.name, item: base }];
+        if (product.category) crumbs.push({ '@type': 'ListItem', position: 2, name: product.category, item: categoryUrl(store, product.category) });
+        crumbs.push({ '@type': 'ListItem', position: crumbs.length + 1, name: product.name, item: url });
+
+        page.jsonLd.push({
+            '@context': 'https://schema.org',
+            '@type': 'Product',
+            name: product.name,
+            ...(product.description ? { description: product.description } : {}),
+            ...(images.length ? { image: images } : {}),
+            url,
+            ...(product.sku ? { sku: product.sku } : {}),
+            ...(product.category ? { category: product.category } : {}),
+            offers: {
+                '@type': 'Offer',
+                url,
+                price,
+                priceCurrency: store.currency || 'INR',
+                availability: product.inStock ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+                itemCondition: 'https://schema.org/NewCondition',
+                seller: organizationFor(store, base),
+            },
+        });
+        page.jsonLd.push({ '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: crumbs });
+        return page;
+    }
+
+    // ── Category ──────────────────────────────────────────────────────────────
+    if (first === 'category' && second && segs.length === 2) {
+        const exists = storeCategories(store).includes(second)
+            || !!(await WaProduct.findOne({ where: { storeId: store.id, category: second }, attributes: ['id'] }));
+        if (!exists) return { status: 404, robots: 'noindex, follow', title: `Category not found | ${store.name}` };
+        const details = (parseJson(store.categoryDetails, {}) || {})[second] || {};
+        const url = categoryUrl(store, second);
+        page.title = details.metaTitle || `${second} | ${store.name}`;
+        page.description = details.metaDesc || details.description || `Shop ${second} at ${store.name}.`;
+        page.canonical = url;
+        page.jsonLd.push({ '@context': 'https://schema.org', '@type': 'CollectionPage', name: second, url, isPartOf: { '@type': 'WebSite', name: store.name, url: base } });
+        page.jsonLd.push({
+            '@context': 'https://schema.org', '@type': 'BreadcrumbList',
+            itemListElement: [
+                { '@type': 'ListItem', position: 1, name: store.name, item: base },
+                { '@type': 'ListItem', position: 2, name: second, item: url },
+            ],
+        });
+        return page;
+    }
+
+    if (first === 'categories' && segs.length === 1) {
+        page.title = `All Categories | ${store.name}`;
+        page.description = `Browse every category at ${store.name}.`;
+        page.canonical = `${base}/categories`;
+        return page;
+    }
+
+    // ── Policy / info pages ───────────────────────────────────────────────────
+    if (first === 'pages' && second && segs.length === 2) {
+        const names = {
+            'about-us': 'About Us', 'contact-us': 'Contact Us', 'privacy-policy': 'Privacy Policy',
+            'terms-and-conditions': 'Terms & Conditions', 'return-policy': 'Return Policy', 'shipping-policy': 'Shipping Policy',
+        };
+        const custom = (parseJson(store.customPages, []) || []).find(p => p && p.slug === second);
+        const title = names[second] || custom?.title;
+        if (!title) return { status: 404, robots: 'noindex, follow', title: `Page not found | ${store.name}` };
+        page.title = `${title} | ${store.name}`;
+        page.description = `${title} for ${store.name}.`;
+        page.canonical = `${base}/pages/${second}`;
+        return page;
+    }
+
+    // ── Private pages: show them, but keep them out of search ────────────────
+    if (['account', 'verify', 'order-success'].includes(first)) {
+        return { ...page, robots: 'noindex, nofollow', title: store.name, description: '', canonical: '', jsonLd: [] };
+    }
+
+    return { status: 404, robots: 'noindex, follow', title: `Page not found | ${store.name}` };
+}
+
+module.exports = {
+    PLATFORM_ORIGIN,
+    slugifyProduct,
+    storeBaseUrl,
+    productUrl,
+    categoryUrl,
+    isStoreSearchable,
+    buildStorePageSeo,
+    storeCategories,
+};

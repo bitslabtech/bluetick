@@ -37,6 +37,58 @@ function appIconFiles() {
 }
 const APP_ICONS = appIconFiles()
 
+// The frontend is served as static files by nginx, so every URL gets the same index.html and Google
+// saw the homepage title and canonical on /about, /faq, /blog … After the build, write one copy of
+// index.html per public page with that page's own tags. nginx serves /about from about.html.
+function publicPageHeads() {
+  let outDir = 'dist'
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  return {
+    name: 'public-page-heads',
+    apply: 'build',
+    configResolved(config) { outDir = path.resolve(config.root, config.build.outDir) },
+    async closeBundle() {
+      const { PUBLIC_PAGES, SITE_URL, SITE_NAME } = await import('./src/seo/publicPages.js')
+      const base = fs.readFileSync(path.join(outDir, 'index.html'), 'utf8')
+      for (const [route, page] of Object.entries(PUBLIC_PAGES)) {
+        const url = `${SITE_URL}${route}`
+        const tags = [
+          `<title>${esc(page.title)}</title>`,
+          `<meta name="description" content="${esc(page.description)}" />`,
+          `<meta name="robots" content="${esc(page.robots || 'index, follow')}" />`,
+          `<link rel="canonical" href="${esc(url)}" />`,
+          `<meta property="og:type" content="website" />`,
+          `<meta property="og:site_name" content="${esc(SITE_NAME)}" />`,
+          `<meta property="og:title" content="${esc(page.title)}" />`,
+          `<meta property="og:description" content="${esc(page.description)}" />`,
+          `<meta property="og:url" content="${esc(url)}" />`,
+          `<meta name="twitter:card" content="summary" />`,
+          `<meta name="twitter:title" content="${esc(page.title)}" />`,
+          `<meta name="twitter:description" content="${esc(page.description)}" />`,
+        ].join('\n  ')
+        const html = base
+          .replace(/<title>[\s\S]*?<\/title>/i, '')
+          .replace(/<meta\s+name=["'](?:description|robots)["'][^>]*>/gi, '')
+          .replace(/<link\s+rel=["']canonical["'][^>]*>/gi, '')
+          .replace(/<meta\s+(?:property|name)=["'](?:og|twitter):[^"']*["'][^>]*>/gi, '')
+          .replace('</head>', () => `  ${tags}\n</head>`)
+        fs.writeFileSync(path.join(outDir, `${route.slice(1)}.html`), html)
+      }
+
+      // 404.html: nginx serves it with HTTP 404 for unknown URLs. Same app, so the visitor still
+      // gets the not-found screen, but with noindex and no canonical claiming to be the homepage.
+      const notFound = base
+        .replace(/<title>[\s\S]*?<\/title>/i, '')
+        .replace(/<meta\s+name=["'](?:description|robots)["'][^>]*>/gi, '')
+        .replace(/<link\s+rel=["']canonical["'][^>]*>/gi, '')
+        .replace(/<meta\s+(?:property|name)=["'](?:og|twitter):[^"']*["'][^>]*>/gi, '')
+        .replace(/<script\s+type=["']application\/ld\+json["']\s*>[\s\S]*?<\/script>/gi, '')
+        .replace('</head>', () => `  <title>Page not found - ${esc(SITE_NAME)}</title>\n  <meta name="robots" content="noindex" />\n</head>`)
+      fs.writeFileSync(path.join(outDir, '404.html'), notFound)
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [
@@ -45,6 +97,7 @@ export default defineConfig({
     viteCompression({ algorithm: 'gzip', ext: '.gz' }),
     // Brotli compression — ~15-25% smaller than gzip for modern browsers
     viteCompression({ algorithm: 'brotliCompress', ext: '.br' }),
+    publicPageHeads(),
   ],
   // Prevent Vite from eagerly pre-bundling heavy libraries that should only
   // load on-demand when their lazy page chunk is first navigated to.

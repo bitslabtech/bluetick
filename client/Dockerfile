@@ -31,6 +31,13 @@ RUN rm /etc/nginx/conf.d/default.conf
 
 # Copy our custom nginx config
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY nginx-security-headers.conf /etc/nginx/snippets/security-headers.conf
+
+# nginx forwards /sitemap*.xml and /store/*/llms.txt to the API server: point it at this build's API
+ARG VITE_API_URL
+RUN API_ORIGIN="$(echo "${VITE_API_URL:-https://api.onedash.cloud}" | sed 's#/*$##')" \
+    && sed -i "s#__API_ORIGIN__#${API_ORIGIN}#g" /etc/nginx/conf.d/default.conf \
+    && nginx -t
 
 # Copy built React app
 COPY --from=builder /app/dist /usr/share/nginx/html

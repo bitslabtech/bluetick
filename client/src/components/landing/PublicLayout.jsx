@@ -6,6 +6,7 @@ import DOMPurify from 'dompurify';
 import PublicHeader from './PublicHeader';
 import { normalizeEditorHtml } from '../../utils/richContent';
 import FloatingChatbot from './FloatingChatbot';
+import { PUBLIC_PAGES, SITE_URL } from '../../seo/publicPages';
 
 const PublicLayout = ({ children, title, pageKey, fullWidth = false }) => {
     const [config, setConfig] = useState(null);
@@ -35,6 +36,22 @@ const PublicLayout = ({ children, title, pageKey, fullWidth = false }) => {
     // Scroll to top on route change
     useEffect(() => {
         window.scrollTo(0, 0);
+    }, [location.pathname]);
+
+    // Keep description / canonical / robots in step with the page when moving around inside the app.
+    // The first load already has them in the HTML (see src/seo/publicPages.js).
+    useEffect(() => {
+        const page = PUBLIC_PAGES[location.pathname.replace(/\/+$/, '')];
+        if (!page) return;
+        const setTag = (selector, create, attr, value) => {
+            let el = document.head.querySelector(selector);
+            if (!el) { el = create(); document.head.appendChild(el); }
+            el.setAttribute(attr, value);
+        };
+        const meta = (name) => () => { const m = document.createElement('meta'); m.setAttribute('name', name); return m; };
+        setTag('meta[name="description"]', meta('description'), 'content', page.description);
+        setTag('meta[name="robots"]', meta('robots'), 'content', page.robots || 'index, follow');
+        setTag('link[rel="canonical"]', () => { const l = document.createElement('link'); l.rel = 'canonical'; return l; }, 'href', `${SITE_URL}${location.pathname.replace(/\/+$/, '')}`);
     }, [location.pathname]);
 
     if (loading) {

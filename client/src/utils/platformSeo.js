@@ -181,7 +181,8 @@ export function applyPlatformSeo(seo = {}, brand = {}, publicSettings = {}) {
                 '@id': `${canonical}/#organization`,
                 'name': appName,
                 'url': canonical,
-                'logo': publicSettings?.logoUrl || `${canonical}/logo.png`,
+                'legalName': 'Bitslab Technologies',
+                'logo': publicSettings?.logoUrl || `${canonical}/favicon-512.png`,
                 'sameAs': socialLinks
             },
             {
@@ -190,15 +191,9 @@ export function applyPlatformSeo(seo = {}, brand = {}, publicSettings = {}) {
                 'url': canonical,
                 'name': appName,
                 'description': description,
-                'publisher': { '@id': `${canonical}/#organization` },
-                'potentialAction': {
-                    '@type': 'SearchAction',
-                    'target': {
-                        '@type': 'EntryPoint',
-                        'urlTemplate': `${canonical}/blog?search={search_term_string}`
-                    },
-                    'query-input': 'required name=search_term_string'
-                }
+                'publisher': { '@id': `${canonical}/#organization` }
+                // No SearchAction: /blog has no ?search= results page and Google retired the
+                // sitelinks search box
             },
             {
                 '@type': 'SoftwareApplication',
@@ -206,12 +201,8 @@ export function applyPlatformSeo(seo = {}, brand = {}, publicSettings = {}) {
                 'name': appName,
                 'operatingSystem': 'Cloud, Web, Mobile',
                 'applicationCategory': 'BusinessApplication',
-                'description': description,
-                'offers': {
-                    '@type': 'Offer',
-                    'price': '0',
-                    'priceCurrency': 'USD'
-                }
+                'description': description
+                // No "offers": plans are paid in INR; a "0 USD" offer misdescribed the pricing
             }
         ]
     };
