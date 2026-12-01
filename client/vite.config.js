@@ -64,8 +64,14 @@ function publicPageHeads() {
   const header = `<header class="mx-auto flex max-w-7xl flex-wrap gap-4 px-4 py-6 text-sm font-semibold text-slate-700"><a href="/" class="font-extrabold text-slate-900">OneDash</a> ${links(nav.slice(1))}</header>`
   const footer = `<footer class="mx-auto flex max-w-7xl flex-wrap gap-4 border-t border-slate-200 px-4 py-8 text-sm text-slate-500">${links([...nav.slice(1, 7), ...legal])} <span>© ${new Date().getFullYear()} OneDash by Bitslab Technologies</span></footer>`
 
+  // The text above is for visitors without JavaScript (most AI crawlers). Browsers that run the app
+  // would otherwise flash it, plain, before the real page appears, so they get a spinner instead.
+  // CSS only: it applies when scripting is on, and shows the text anyway if the app hasn't started
+  // after 8 seconds. React removes all of this when it mounts.
+  const loading = `<style>.ssr-loader{display:none}@media (scripting:enabled){.ssr-text{visibility:hidden;animation:ssr-show 0s 8s forwards}.ssr-loader{display:block;position:fixed;top:50%;left:50%;width:40px;height:40px;margin:-20px;border:4px solid #e0e7ff;border-top-color:#6366f1;border-radius:50%;animation:ssr-spin .8s linear infinite,ssr-hide 0s 8s forwards}}@keyframes ssr-show{to{visibility:visible}}@keyframes ssr-hide{to{visibility:hidden}}@keyframes ssr-spin{to{transform:rotate(360deg)}}</style><div class="ssr-loader" aria-hidden="true"></div>`
+
   // <div id="root"> with nginx SSI: API copy if it has one, else `fallback`
-  const rootWith = (fallback) => `<div id="root">${header}<!--# block name="body" -->${fallback}<!--# endblock --><!--# include virtual="/__ssr?t=body&p=$ssr_path" stub="body" -->${footer}</div>`
+  const rootWith = (fallback) => `<div id="root">${loading}<div class="ssr-text">${header}<!--# block name="body" -->${fallback}<!--# endblock --><!--# include virtual="/__ssr?t=body&p=$ssr_path" stub="body" -->${footer}</div></div>`
   const fillRoot = (html, fallback) => html.replace(/<div id="root">\s*<\/div>/, () => rootWith(fallback))
 
   async function renderBuiltInPages() {
