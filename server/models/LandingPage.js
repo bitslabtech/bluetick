@@ -171,6 +171,11 @@ const LandingPage = sequelize.define('LandingPage', {
         defaultValue: [],
         comment: 'Superadmin-created public pages served at /p/:slug: [{ id, title, slug, content }]'
     },
+    featurePages: {
+        type: DataTypes.JSON,
+        defaultValue: [],
+        comment: 'Superadmin feature pages served at /features/:slug (see utils/featurePages.js)'
+    },
     bookDemo: {
         type: DataTypes.JSON,
         defaultValue: {

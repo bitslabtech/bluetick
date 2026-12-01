@@ -20,6 +20,7 @@ const Plan = require('../models/Plan');
 const SystemConfig = require('../models/SystemConfig');
 const User = require('../models/User');
 const cacheManager = require('../utils/cacheManager');
+const { PILLAR_SLUG, pathFor, publishedPages, summary } = require('../utils/featurePages');
 
 const SITE_URL = (process.env.FRONTEND_URL && !process.env.FRONTEND_URL.includes('localhost')
     ? process.env.FRONTEND_URL
@@ -231,6 +232,65 @@ ${post.coverImage ? `<img src="${esc(post.coverImage)}" alt="${esc(post.title)}"
 </article>`;
 }
 
+// Same text as client/src/pages/FeaturePage.jsx
+function featureBody(page, related) {
+    const para = (t) => (t ? `<p class="whitespace-pre-line text-slate-600">${esc(t)}</p>` : '');
+    const bullets = (t) => {
+        const lines = String(t || '').split('\n').map(x => x.trim()).filter(Boolean);
+        return lines.length ? `<ul class="list-disc pl-5">${lines.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
+    };
+    const parts = [`<section class="mx-auto max-w-5xl px-4 pt-28 pb-8 text-center">
+${page.eyebrow ? `<p class="text-sm font-semibold text-slate-700">${esc(page.eyebrow)}</p>` : ''}
+<h1 class="mt-4 text-4xl font-extrabold text-slate-900">${esc(page.title)}</h1>
+${page.subtitle ? `<p class="mt-4 text-lg text-slate-600">${esc(page.subtitle)}</p>` : ''}
+<p class="mt-6"><a class="font-bold text-indigo-600" href="/register">${esc(page.ctaText || 'Start Free Trial')}</a> · <a href="/pricing">See pricing</a></p>
+</section>`];
+    if (page.highlights?.length) parts.push(section('What you get', list(page.highlights.map(h => item(h.title, h.desc)))));
+    for (const sec of page.sections || []) parts.push(section(sec.title, para(sec.body) + bullets(sec.bullets)));
+    if (page.steps?.length) parts.push(section('How it works', `<ol class="space-y-3">${page.steps.map(x => item(x.title, x.desc)).join('')}</ol>`));
+    if (page.useCases?.length) parts.push(section('Who it is for', list(page.useCases.map(x => item(x.title, x.desc)))));
+    if (page.faqs?.length) parts.push(section('Frequently asked questions', faqHtml(page.faqs)));
+    if (related.length) parts.push(section('Explore more', list(related.map(r => `<li><a class="font-bold text-indigo-600" href="${esc(r.path)}">${esc(r.label)}</a></li>`))));
+    if (page.ctaTitle) parts.push(`<section class="mx-auto max-w-5xl px-4 py-8 text-center"><h2 class="text-2xl font-bold text-slate-900">${esc(page.ctaTitle)}</h2>${para(page.ctaSubtitle)}<p><a class="font-bold text-indigo-600" href="/register">${esc(page.ctaText || 'Start Free Trial')}</a></p></section>`);
+    return parts.join('\n');
+}
+
+function featureHead(page) {
+    const url = `${SITE_URL}${pathFor(page.slug)}`;
+    const title = `${page.seoTitle || page.title} - OneDash`;
+    const description = page.seoDescription || page.subtitle;
+    const graph = [{
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'Home', item: `${SITE_URL}/` },
+            { '@type': 'ListItem', position: 2, name: page.menuLabel || page.title, item: url },
+        ],
+    }];
+    if (page.faqs?.length) {
+        graph.push({
+            '@type': 'FAQPage',
+            mainEntity: page.faqs.map(f => ({ '@type': 'Question', name: f.question, acceptedAnswer: { '@type': 'Answer', text: f.answer } })),
+        });
+    }
+    return headTags({
+        title,
+        description,
+        canonical: url,
+        robots: 'index, follow, max-image-preview:large',
+        image: /^https?:\/\//i.test(page.heroImage || '') ? page.heroImage : '',
+        extra: [jsonLd({ '@context': 'https://schema.org', '@graph': graph })],
+    });
+}
+
+// The published feature page a path points to: { page } or { missing: true }; null for other paths
+function featureAt(settings, path) {
+    const m = path.match(/^\/features\/([^/]+)$/);
+    const slug = m ? m[1] : (path === `/${PILLAR_SLUG}` ? PILLAR_SLUG : null);
+    if (!slug) return null;
+    const page = publishedPages(settings).find(p => p.slug === slug && pathFor(p.slug) === path);
+    return page ? { page } : { missing: true };
+}
+
 function headTags({ title, description, canonical, robots, image, ogType, extra = [] }) {
     return [
         `<title>${esc(title)}</title>`,
@@ -277,6 +337,12 @@ router.get('/body', async (req, res) => {
         const s = await getSettings();
 
         if (path === '/') return send(res, await homeBody(s));
+
+        const feature = featureAt(s, path);
+        if (feature) {
+            const related = feature.page ? publishedPages(s).filter(p => p.slug !== feature.page.slug).map(summary) : [];
+            return send(res, feature.page ? featureBody(feature.page, related) : '');
+        }
         if (path === '/blog') return send(res, await blogListBody());
         if (path === '/contact') return send(res, contactBody(s));
         if (path === '/pricing') {
@@ -323,6 +389,11 @@ router.get('/body', async (req, res) => {
 router.get('/head', async (req, res) => {
     try {
         const path = cleanPath(req.query.path);
+
+        if (/^\/(features\/[^/]+|whatsapp-business-api)$/.test(path)) {
+            const feature = featureAt(await getSettings(), path);
+            return send(res, feature.page ? featureHead(feature.page) : notFoundHead('Page not found - OneDash'));
+        }
 
         let m = path.match(/^\/blog\/([^/]+)$/);
         if (m) {
@@ -397,4 +468,4 @@ router.get('/head', async (req, res) => {
 });
 
 module.exports = router;
-module.exports._test = { pricingBody, cleanHtml, cleanPath, homeBody, faqHtml, contactBody, blogPostBody, headTags };
+module.exports._test = { pricingBody, cleanHtml, cleanPath, homeBody, faqHtml, contactBody, blogPostBody, headTags, featureBody, featureHead, featureAt };

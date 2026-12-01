@@ -9,6 +9,7 @@ const admin = require('../middleware/admin');
 const { Op } = require('sequelize');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 const cacheManager = require('../utils/cacheManager');
+const { allPages, publishedPages, summary, cleanPages, toSlug } = require('../utils/featurePages');
 
 // Auto-increment version string: '1.0' → '1.1', '2.9' → '2.10', '1' → '1.1'
 function bumpVersion(current) {
@@ -28,12 +29,13 @@ const _landingCache = cacheManager.createSimpleCache('landing_page', 60_000);
 // @desc    Get landing page configuration (Public)
 router.get('/', async (req, res) => {
     try {
-        const cached = _landingCache.get();
-        if (cached) return res.json(cached);
-
-        const settings = await LandingPage.getSettings();
-        _landingCache.set(settings);
-        res.json(settings);
+        let settings = _landingCache.get();
+        if (!settings) {
+            settings = await LandingPage.getSettings();
+            _landingCache.set(settings);
+        }
+        // Feature pages have their own endpoints (this one is public and they can be drafts)
+        res.json(withoutFeaturePages(settings));
     } catch (err) {
         console.error(err.message);
         res.status(500).send('Server Error');
@@ -46,6 +48,71 @@ const toPageSlug = (value) => String(value || '')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 80);
+
+const withoutFeaturePages = (settings) => {
+    const data = settings && typeof settings.toJSON === 'function' ? settings.toJSON() : { ...settings };
+    delete data.featurePages;
+    return data;
+};
+
+// ── Feature pages (/features/:slug) ──────────────────────────────────────────
+
+// @route   GET /api/landing/feature-pages  (Public: links to the published pages)
+router.get('/feature-pages', async (req, res) => {
+    try {
+        const settings = await LandingPage.getSettings();
+        res.json(publishedPages(settings).map(summary));
+    } catch (err) {
+        console.error(err.message);
+        res.status(500).json({ error: 'Server Error' });
+    }
+});
+
+// @route   GET /api/landing/feature-pages/admin  (every page, drafts included, plus ready-made drafts)
+router.get('/feature-pages/admin', [auth, admin], async (req, res) => {
+    try {
+        const settings = await LandingPage.getSettings();
+        res.json({ pages: allPages(settings), starters: require('../utils/featurePageStarters') });
+    } catch (err) {
+        console.error(err.message);
+        res.status(500).json({ error: 'Server Error' });
+    }
+});
+
+// @route   PUT /api/landing/feature-pages  (saves the whole list)
+router.put('/feature-pages', [auth, admin], async (req, res) => {
+    try {
+        let settings = await LandingPage.findOne();
+        if (!settings) settings = await LandingPage.create();
+        const { pages, error } = cleanPages(req.body?.pages, allPages(settings));
+        if (error) return res.status(400).json({ error });
+        settings.featurePages = pages;
+        settings.changed('featurePages', true);
+        await settings.save();
+        cacheManager.invalidate('landing_page');
+        cacheManager.invalidate('seo_render_landing');
+        res.json({ pages });
+    } catch (err) {
+        console.error(err.message);
+        res.status(500).json({ error: 'Server Error' });
+    }
+});
+
+// @route   GET /api/landing/feature-page/:slug  (Public; drafts only for a logged-in Superadmin)
+router.get('/feature-page/:slug', async (req, res) => {
+    try {
+        const settings = await LandingPage.getSettings();
+        const page = allPages(settings).find(p => p && p.slug === toSlug(req.params.slug));
+        if (!page || (page.status !== 'published' && !(await requestIsAdmin(req)))) {
+            return res.status(404).json({ error: 'Page not found' });
+        }
+        const related = publishedPages(settings).filter(p => p.slug !== page.slug).map(summary);
+        res.json({ page, related });
+    } catch (err) {
+        console.error(err.message);
+        res.status(500).json({ error: 'Server Error' });
+    }
+});
 
 // @route   GET /api/landing/page/:slug
 // @desc    Get one superadmin-created custom page (Public)
@@ -200,7 +267,7 @@ router.put('/', [auth, admin], async (req, res) => {
         // Invalidate landing page cache
         cacheManager.invalidate('landing_page');
 
-        res.json(settings);
+        res.json(withoutFeaturePages(settings));
     } catch (err) {
         console.error(err.message);
         res.status(500).send('Server Error');
@@ -696,19 +763,22 @@ router.post('/reset', [auth, admin], async (req, res) => {
         // Custom pages are content the admin wrote, not part of the defaults — keep them
         const existing = await LandingPage.findOne();
         const keepCustomPages = Array.isArray(existing?.customPages) ? existing.customPages : [];
+        const keepFeaturePages = allPages(existing);
 
         await LandingPage.destroy({ where: {}, truncate: true });
         const settings = await LandingPage.getSettings(); // Re-creates with defaults
-        if (keepCustomPages.length) {
+        if (keepCustomPages.length || keepFeaturePages.length) {
             settings.customPages = keepCustomPages;
+            settings.featurePages = keepFeaturePages;
             settings.changed('customPages', true);
+            settings.changed('featurePages', true);
             await settings.save();
         }
 
         // Invalidate landing page cache
         cacheManager.invalidate('landing_page');
 
-        res.json(settings);
+        res.json(withoutFeaturePages(settings));
     } catch (err) {
         console.error(err.message);
         res.status(500).send('Server Error');

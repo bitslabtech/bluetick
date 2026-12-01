@@ -137,6 +137,7 @@ const Pricing = React.lazy(() => import('./pages/Pricing'));
 const FAQ = React.lazy(() => import('./pages/FAQ'));
 const PartnerWithUs = React.lazy(() => import('./pages/PartnerWithUs'));
 const CustomPublicPage = React.lazy(() => import('./pages/CustomPublicPage'));
+const FeaturePage = React.lazy(() => import('./pages/FeaturePage'));
 const MediaGallery = React.lazy(() => import('./pages/MediaGallery'));
 const NotFound404 = React.lazy(() => import('./pages/NotFound404'));
 const StoreNotFound = React.lazy(() => import('./components/StoreNotFound'));
@@ -200,7 +201,7 @@ function SetupRedirect() {
     const location = useLocation();
     useEffect(() => {
         // Skip on /setup (already there) and public-facing routes that need no check
-        const publicPrefixes = ['/store/', '/v/', '/n/', '/form/', '/verify', '/blog', '/faq', '/pricing'];
+        const publicPrefixes = ['/store/', '/v/', '/n/', '/form/', '/verify', '/blog', '/faq', '/pricing', '/features/', '/whatsapp-business-api'];
         if (location.pathname === '/setup') return;
         if (publicPrefixes.some(prefix => location.pathname.startsWith(prefix))) return;
         axios.get(`${import.meta.env.VITE_API_URL}/api/setup/status`)
@@ -655,6 +656,8 @@ function App() {
                                         <Route path="/pricing" element={<Pricing />} />
                                         <Route path="/partner" element={<PartnerWithUs />} />
                                         <Route path="/p/:slug" element={<CustomPublicPage />} />
+                                        <Route path="/features/:slug" element={<FeaturePage />} />
+                                        <Route path="/whatsapp-business-api" element={<FeaturePage pillar />} />
 
                                         {/* Google OAuth Relay — must be public, no auth */}
                                         <Route path="/google-relay" element={<GoogleRelay />} />

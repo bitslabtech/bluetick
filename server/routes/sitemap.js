@@ -192,6 +192,16 @@ async function buildPlatformSitemapXml(baseUrl) {
         console.error('[Sitemap] Error fetching custom pages:', pagesErr.message);
     }
 
+    // 1c. Published feature pages (/features/:slug)
+    try {
+        const { publishedPages, pathFor } = require('../utils/featurePages');
+        for (const page of publishedPages(await LandingPage.getSettings())) {
+            xml += urlEntry(`${baseUrl}${pathFor(page.slug)}`, { lastmod: page.updatedAt || undefined });
+        }
+    } catch (featureErr) {
+        console.error('[Sitemap] Error fetching feature pages:', featureErr.message);
+    }
+
     // 2. Blog posts
     try {
         const blogs = await Blog.findAll({

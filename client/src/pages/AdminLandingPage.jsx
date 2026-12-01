@@ -8,6 +8,7 @@ import { useUI } from '../context/UIContext';
 import AdminHeader from '../components/AdminHeader';
 import ThemeToggle from '../components/ThemeToggle';
 import BlogManager from '../components/landing/BlogManager';
+import FeaturePagesManager from '../components/landing/FeaturePagesManager';
 import RichTextEditor from '../components/RichTextEditor';
 import { unsupportedHtmlFeatures } from '../utils/richContent';
 import { advancedFeatures, FEATURE_CATEGORIES, industries } from './LandingPage';
@@ -494,6 +495,22 @@ const AdminLandingPage = () => {
         }
     };
 
+    // Feature pages are loaded and saved separately from the rest of the landing config
+    const [featurePages, setFeaturePages] = useState([]);
+    const [savedFeaturePages, setSavedFeaturePages] = useState(null); // null until loaded, so we never save over them blind
+    const [featureStarters, setFeatureStarters] = useState([]);
+
+    useEffect(() => {
+        axios.get(`${import.meta.env.VITE_API_URL}/api/landing/feature-pages/admin`)
+            .then(res => {
+                const loaded = res.data?.pages || [];
+                setFeaturePages(loaded);
+                setSavedFeaturePages(loaded);
+                setFeatureStarters(res.data?.starters || []);
+            })
+            .catch(err => console.error('Failed to load feature pages:', err));
+    }, []);
+
     const customPages = config?.customPages || [];
 
     const updateCustomPage = (id, updates) => {
@@ -542,6 +559,11 @@ const AdminLandingPage = () => {
 
         setSaving(true);
         try {
+            if (savedFeaturePages && JSON.stringify(featurePages) !== JSON.stringify(savedFeaturePages)) {
+                const res = await axios.put(`${import.meta.env.VITE_API_URL}/api/landing/feature-pages`, { pages: featurePages });
+                setFeaturePages(res.data.pages);
+                setSavedFeaturePages(res.data.pages);
+            }
             // Save landing page config (include any pending policy version bumps)
             await axios.put(`${import.meta.env.VITE_API_URL}/api/landing`, {
                 ...config,
@@ -685,6 +707,7 @@ const AdminLandingPage = () => {
                                     { id: 'advanced_features', icon: BarChart, label: 'Advanced Features', desc: 'Feature tabs showcase' },
                                     { id: 'industries', icon: Globe, label: 'Industries', desc: 'Built for every industry' },
                                     { id: 'features', icon: BarChart, label: 'Features', desc: 'Feature cards' },
+                                    { id: 'feature_pages', icon: FileText, label: 'Feature Pages', desc: 'Pages at /features/…' },
                                     { id: 'steps', icon: Smartphone, label: 'Setup Steps', desc: '"5 minutes" section' },
                                     { id: 'testimonials', icon: MessageSquare, label: 'Testimonials', desc: 'Customer reviews' },
                                     { id: 'faqs', icon: MessageSquare, label: 'FAQs', desc: 'Frequently asked questions' },
@@ -717,6 +740,10 @@ const AdminLandingPage = () => {
 
                             {/* RIGHT: Content Panel */}
                             <div className="flex-1 min-w-0 w-full overflow-y-auto p-4 md:p-8">
+
+                                {contentTab === 'feature_pages' && (savedFeaturePages
+                                    ? <FeaturePagesManager pages={featurePages} savedPages={savedFeaturePages} starters={featureStarters} onChange={setFeaturePages} />
+                                    : <p className="text-sm text-slate-500">Could not load feature pages yet. Reload this screen.</p>)}
 
                                 {/* HERO SECTION */}
                                 {contentTab === 'hero' && (
