@@ -51,7 +51,7 @@ const PublicHeader = () => {
 
                 <div className="hidden md:flex items-center gap-8 text-sm font-semibold text-slate-600">
                     <a href="/#capabilities-section" className="py-3 hover:text-indigo-600 transition-colors">Features</a>
-                    <a href="/#pricing" className="py-3 hover:text-indigo-600 transition-colors">Pricing</a>
+                    <Link to="/pricing" className="py-3 hover:text-indigo-600 transition-colors">Pricing</Link>
                     <Link to="/faq" className="py-3 hover:text-indigo-600 transition-colors">FAQ</Link>
                     <Link to="/contact" className="py-3 hover:text-indigo-600 transition-colors">Contact Us</Link>
                     <div className="h-4 w-[1px] max-w-full bg-slate-300" />
@@ -87,7 +87,7 @@ const PublicHeader = () => {
             >
                 <div className="flex flex-col p-4 md:p-6 gap-1 text-center text-slate-600 font-semibold">
                     <a href="/#capabilities-section" className="py-3" onClick={() => setIsMenuOpen(false)}>Features</a>
-                    <a href="/#pricing" className="py-3" onClick={() => setIsMenuOpen(false)}>Pricing</a>
+                    <Link to="/pricing" className="py-3" onClick={() => setIsMenuOpen(false)}>Pricing</Link>
                     <Link to="/faq" className="py-3" onClick={() => setIsMenuOpen(false)}>FAQ</Link>
                     <Link to="/contact" className="py-3" onClick={() => setIsMenuOpen(false)}>Contact Us</Link>
                     <div className="h-[1px] w-full bg-slate-200 my-2" />

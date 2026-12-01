@@ -58,11 +58,11 @@ function publicPageHeads() {
     .replace(/<meta\s+(?:property|name)=["'](?:og|twitter):[^"']*["'][^>]*>/gi, '')
 
   // Plain links every page carries, so crawlers can move around the site without JavaScript
-  const nav = [['/', 'Home'], ['/blog', 'Blog'], ['/faq', 'FAQ'], ['/about', 'About Us'], ['/contact', 'Contact'], ['/partner', 'Partner with Us'], ['/login', 'Log in'], ['/register', 'Start Free Trial']]
+  const nav = [['/', 'Home'], ['/pricing', 'Pricing'], ['/blog', 'Blog'], ['/faq', 'FAQ'], ['/about', 'About Us'], ['/contact', 'Contact'], ['/partner', 'Partner with Us'], ['/login', 'Log in'], ['/register', 'Start Free Trial']]
   const legal = [['/privacy', 'Privacy Policy'], ['/terms', 'Terms of Service'], ['/refund-policy', 'Refund Policy']]
   const links = (list) => list.map(([href, label]) => `<a href="${href}" class="hover:text-indigo-600">${esc(label)}</a>`).join(' ')
   const header = `<header class="mx-auto flex max-w-7xl flex-wrap gap-4 px-4 py-6 text-sm font-semibold text-slate-700"><a href="/" class="font-extrabold text-slate-900">OneDash</a> ${links(nav.slice(1))}</header>`
-  const footer = `<footer class="mx-auto flex max-w-7xl flex-wrap gap-4 border-t border-slate-200 px-4 py-8 text-sm text-slate-500">${links([...nav.slice(1, 6), ...legal])} <span>© ${new Date().getFullYear()} OneDash by Bitslab Technologies</span></footer>`
+  const footer = `<footer class="mx-auto flex max-w-7xl flex-wrap gap-4 border-t border-slate-200 px-4 py-8 text-sm text-slate-500">${links([...nav.slice(1, 7), ...legal])} <span>© ${new Date().getFullYear()} OneDash by Bitslab Technologies</span></footer>`
 
   // <div id="root"> with nginx SSI: API copy if it has one, else `fallback`
   const rootWith = (fallback) => `<div id="root">${header}<!--# block name="body" -->${fallback}<!--# endblock --><!--# include virtual="/__ssr?t=body&p=$ssr_path" stub="body" -->${footer}</div>`

@@ -17,6 +17,7 @@ const { Op } = require('sequelize');
 const LandingPage = require('../models/LandingPage');
 const Blog = require('../models/Blog');
 const Plan = require('../models/Plan');
+const SystemConfig = require('../models/SystemConfig');
 const User = require('../models/User');
 const cacheManager = require('../utils/cacheManager');
 
@@ -66,7 +67,8 @@ async function getPlans() {
             isActive: true,
             name: { [Op.notIn]: require('../utils/planRules').INTERNAL_PLAN_NAMES },
         },
-        attributes: ['name', 'description', 'price', 'monthlyPrice', 'currency', 'interval', 'trialDays'],
+        attributes: ['name', 'description', 'price', 'monthlyPrice', 'halfYearlyPrice', 'yearlyPrice', 'currency', 'interval', 'trialDays',
+            'taxEnabled', 'taxText', 'messageLimit', 'contactLimit', 'templateLimit', 'teamMemberLimit'],
         order: [['price', 'ASC']],
     });
     const list = plans.map(p => p.toJSON());
@@ -85,6 +87,36 @@ function moneyText(plan) {
     const symbol = { INR: '₹', USD: '$', EUR: '€', GBP: '£' }[String(plan.currency || 'INR').toUpperCase()] || `${plan.currency} `;
     const per = plan.monthlyPrice ? 'month' : ({ month: 'month', year: 'year', 'half-year': '6 months', lifetime: 'one-time' }[plan.interval] || 'month');
     return per === 'one-time' ? `${symbol}${amount.toLocaleString('en-IN')} one-time` : `${symbol}${amount.toLocaleString('en-IN')} per ${per}`;
+}
+
+// Same facts as client/src/pages/Pricing.jsx
+function pricingBody(plans, rates) {
+    const money = (p, n) => `${{ INR: '₹', USD: '$', EUR: '€', GBP: '£' }[p.currency] || `${p.currency || 'INR'} `}${Number(n).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+    const count = (n) => (n === -1 ? 'Unlimited' : Number(n || 0).toLocaleString('en-IN'));
+    const cards = plans.map(p => {
+        const prices = [[p.monthlyPrice, 'month'], [p.halfYearlyPrice, '6 months'], [p.yearlyPrice, 'year']]
+            .filter(([n]) => Number(n) > 0).map(([n, per]) => `${money(p, n)} per ${per}`);
+        return `<section class="py-4"><h2 class="text-2xl font-bold text-slate-900">${esc(p.name)}</h2>
+${p.description ? `<p class="text-slate-600">${esc(p.description)}</p>` : ''}
+<p class="font-semibold">${esc(prices.join(', ') || moneyText(p))}${p.taxEnabled && p.taxText ? ` (${esc(p.taxText)})` : ''}</p>
+<ul class="list-disc pl-5"><li>Messages per month: ${count(p.messageLimit)}</li><li>Contacts: ${count(p.contactLimit)}</li><li>Message templates: ${count(p.templateLimit)}</li><li>Team members: ${count(p.teamMemberLimit)}</li></ul>
+${p.trialDays > 0 ? `<p>${p.trialDays}-day free trial.</p>` : ''}</section>`;
+    });
+    const r = rates?.rates;
+    const price = (v) => (Number.isNaN(Number(v)) ? String(v) : `${rates.symbol || '₹'}${v}`);
+    const meta = r ? `<section class="py-4"><h2 class="text-2xl font-bold text-slate-900">Meta message charges (${esc(rates.country)})</h2>
+<p>Meta bills these per-message charges to you directly; they are not part of the OneDash plan price. They vary by the recipient's country.</p>
+<ul class="list-disc pl-5">${[['Marketing', r.marketing], ['Utility', r.utility], ['Authentication', r.authentication], ['Service', r.service]]
+        .map(([label, v]) => `<li>${label}: ${esc(price(v))}</li>`).join('')}</ul></section>` : '';
+    return `<section class="mx-auto max-w-5xl px-4 pt-28 pb-12"><h1 class="mb-4 text-4xl font-extrabold text-slate-900">WhatsApp Business API pricing</h1>
+<p class="mb-6 text-lg text-slate-600">Pick a OneDash plan for the software. Meta charges separately for the template messages you send.</p>
+${cards.join('\n')}${meta}
+<p class="mt-6"><a class="font-bold text-indigo-600" href="/register">Start your free trial</a> or <a class="font-bold text-indigo-600" href="/contact">contact us</a>.</p></section>`;
+}
+
+async function getMetaRates() {
+    const config = await SystemConfig.getCachedConfig();
+    return config?.settings?.metaRatesCache || null;
 }
 
 async function homeBody(s) {
@@ -247,6 +279,11 @@ router.get('/body', async (req, res) => {
         if (path === '/') return send(res, await homeBody(s));
         if (path === '/blog') return send(res, await blogListBody());
         if (path === '/contact') return send(res, contactBody(s));
+        if (path === '/pricing') {
+            const plans = await getPlans();
+            const rates = await getMetaRates().catch(() => null);
+            return send(res, plans.length ? pricingBody(plans, rates) : '');
+        }
 
         if (path === '/faq') {
             const faqs = (s.faqs || []).filter(f => f && f.question && f.answer);
@@ -360,4 +397,4 @@ router.get('/head', async (req, res) => {
 });
 
 module.exports = router;
-module.exports._test = { cleanHtml, cleanPath, homeBody, faqHtml, contactBody, blogPostBody, headTags };
+module.exports._test = { pricingBody, cleanHtml, cleanPath, homeBody, faqHtml, contactBody, blogPostBody, headTags };

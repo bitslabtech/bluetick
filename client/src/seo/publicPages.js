@@ -20,6 +20,10 @@ export const PUBLIC_PAGES = {
         title: 'Contact Us - OneDash',
         description: 'Talk to the OneDash team about WhatsApp Business API setup, pricing, partnerships or support. We reply within one business day.',
     },
+    '/pricing': {
+        title: 'WhatsApp Business API Pricing & Plans - OneDash',
+        description: 'OneDash plan prices in rupees, what each plan includes, and Meta’s per-message WhatsApp charges for marketing, utility and authentication templates.',
+    },
     '/faq': {
         title: 'Frequently Asked Questions - OneDash',
         description: 'Answers about the WhatsApp Business API, OneDash plans and billing, Meta message charges, chatbots, broadcasts and the online store.',

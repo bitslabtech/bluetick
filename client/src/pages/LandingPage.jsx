@@ -3124,7 +3124,7 @@ export default function LandingPage() {
                                             <h4 className="font-bold text-slate-900 dark:text-white mb-6 uppercase tracking-widest text-sm">Product</h4>
                                             <ul className="space-y-4 text-slate-600 dark:text-slate-400 font-medium">
                                                 <li><a href="#capabilities-section" className="hover:text-indigo-600 dark:hover:text-white transition-colors">Features</a></li>
-                                                <li><a href="#pricing" className="hover:text-indigo-600 dark:hover:text-white transition-colors">Pricing</a></li>
+                                                <li><a href="/pricing" className="hover:text-indigo-600 dark:hover:text-white transition-colors">Pricing</a></li>
                                                 <li><Link to="/blog" className="hover:text-indigo-600 dark:hover:text-white transition-colors">Blog</Link></li>
                                             </ul>
                                         </div>

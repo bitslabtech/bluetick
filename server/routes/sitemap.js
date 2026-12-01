@@ -174,7 +174,7 @@ async function buildStoreSitemapXml(requestHost) {
 async function buildPlatformSitemapXml(baseUrl) {
     // /login and /register are left out on purpose: they are app screens, not content pages,
     // and Google was showing /login as the main result for "onedash"
-    const staticRoutes = ['/', '/blog', '/faq', '/about', '/contact', '/partner', '/privacy', '/terms', '/refund-policy'];
+    const staticRoutes = ['/', '/pricing', '/blog', '/faq', '/about', '/contact', '/partner', '/privacy', '/terms', '/refund-policy'];
 
     let xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"\n        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">`;
 

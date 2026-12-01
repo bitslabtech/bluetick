@@ -170,7 +170,7 @@ const PublicLayout = ({ children, title, pageKey, fullWidth = false }) => {
                                     <h4 className="font-bold text-slate-900 mb-6 uppercase tracking-widest text-sm">Product</h4>
                                     <ul className="space-y-4 text-slate-600 font-medium">
                                         <li><Link to="/#capabilities-section" className="hover:text-indigo-600 transition-colors">Features</Link></li>
-                                        <li><Link to="/#pricing" className="hover:text-indigo-600 transition-colors">Pricing</Link></li>
+                                        <li><Link to="/pricing" className="hover:text-indigo-600 transition-colors">Pricing</Link></li>
                                         <li><Link to="/blog" className="hover:text-indigo-600 transition-colors">Blog</Link></li>
                                         <li><Link to="/faq" className="hover:text-indigo-600 transition-colors">FAQ</Link></li>
                                     </ul>

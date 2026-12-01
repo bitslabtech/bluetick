@@ -133,6 +133,7 @@ const TermsOfService = React.lazy(() => import('./pages/TermsOfService'));
 const RefundPolicy = React.lazy(() => import('./pages/RefundPolicy'));
 const AboutUs = React.lazy(() => import('./pages/AboutUs'));
 const ContactUs = React.lazy(() => import('./pages/ContactUs'));
+const Pricing = React.lazy(() => import('./pages/Pricing'));
 const FAQ = React.lazy(() => import('./pages/FAQ'));
 const PartnerWithUs = React.lazy(() => import('./pages/PartnerWithUs'));
 const CustomPublicPage = React.lazy(() => import('./pages/CustomPublicPage'));
@@ -199,7 +200,7 @@ function SetupRedirect() {
     const location = useLocation();
     useEffect(() => {
         // Skip on /setup (already there) and public-facing routes that need no check
-        const publicPrefixes = ['/store/', '/v/', '/n/', '/form/', '/verify', '/blog', '/faq'];
+        const publicPrefixes = ['/store/', '/v/', '/n/', '/form/', '/verify', '/blog', '/faq', '/pricing'];
         if (location.pathname === '/setup') return;
         if (publicPrefixes.some(prefix => location.pathname.startsWith(prefix))) return;
         axios.get(`${import.meta.env.VITE_API_URL}/api/setup/status`)
@@ -651,6 +652,7 @@ function App() {
                                         <Route path="/about" element={<AboutUs />} />
                                         <Route path="/contact" element={<ContactUs />} />
                                         <Route path="/faq" element={<FAQ />} />
+                                        <Route path="/pricing" element={<Pricing />} />
                                         <Route path="/partner" element={<PartnerWithUs />} />
                                         <Route path="/p/:slug" element={<CustomPublicPage />} />
 

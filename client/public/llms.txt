@@ -24,7 +24,7 @@ sell products via an integrated online store, and share digital business cards (
 - Contact: https://onedash.cloud/contact
 - Partner Program: https://onedash.cloud/partner
 - FAQ: https://onedash.cloud/faq
-- Pricing: https://onedash.cloud/#pricing
+- Pricing: https://onedash.cloud/pricing
 - Login: https://onedash.cloud/login
 - Register: https://onedash.cloud/register
 - Privacy Policy: https://onedash.cloud/privacy
