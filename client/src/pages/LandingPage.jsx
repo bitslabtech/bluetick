@@ -1762,10 +1762,10 @@ export default function LandingPage() {
     // Update SEO Meta, Search Console, OpenGraph, Structured Data & Tracking
     useEffect(() => {
         if (config?.seo) {
-            applyPlatformSeo(config.seo, config.brand, publicSettings);
+            applyPlatformSeo(config.seo, config.brand, publicSettings, { plans, contactInfo: config.contactInfo });
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [config, publicSettings]);
+    }, [config, publicSettings, plans]);
     if (error) return (
         <div className="h-screen w-full flex flex-col items-center justify-center bg-slate-50 text-slate-800 gap-4">
             <p className="text-red-500 font-bold">Failed to load content.</p>

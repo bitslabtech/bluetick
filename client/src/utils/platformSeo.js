@@ -123,7 +123,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 /**
  * Apply full SEO, Search Console tags, Social Cards, and Tracking
  */
-export function applyPlatformSeo(seo = {}, brand = {}, publicSettings = {}) {
+export function applyPlatformSeo(seo = {}, brand = {}, publicSettings = {}, { plans = [], contactInfo = {} } = {}) {
     const appName = publicSettings?.appName || brand?.name || 'OneDash';
     const title = seo.title || `${appName} - All-In-One Ecommerce, WhatsApp Automation & CRM Platform`;
     const description = seo.description || 'All-In-One Ecommerce Platform, WhatsApp Marketing Automation, CRM & Digital Business Cards.';
@@ -173,6 +173,20 @@ export function applyPlatformSeo(seo = {}, brand = {}, publicSettings = {}) {
 
     // ── 6. Schema.org JSON-LD Structured Data ────────────────────────────────
     const socialLinks = Object.values(seo.socialLinks || {}).filter(Boolean);
+    // Only a real street address (the default settings text has no number in it)
+    const street = [contactInfo.addressLine1, contactInfo.addressLine2].filter(Boolean).join(', ').trim();
+    const address = /\d/.test(street) ? street : '';
+    // Yearly prices as shown in the pricing section, so the markup follows Superadmin plan edits
+    const paid = (Array.isArray(plans) ? plans : []).filter(p => Number(p?.yearlyPrice) > 0);
+    const yearly = paid.map(p => Number(p.yearlyPrice));
+    const offers = yearly.length ? {
+        '@type': 'AggregateOffer',
+        priceCurrency: paid[0].currency || 'INR',
+        lowPrice: Math.min(...yearly),
+        highPrice: Math.max(...yearly),
+        offerCount: yearly.length,
+        url: `${canonical}/#pricing`
+    } : null;
     const schemaData = {
         '@context': 'https://schema.org',
         '@graph': [
@@ -183,7 +197,8 @@ export function applyPlatformSeo(seo = {}, brand = {}, publicSettings = {}) {
                 'url': canonical,
                 'legalName': 'Bitslab Technologies',
                 'logo': publicSettings?.logoUrl || `${canonical}/favicon-512.png`,
-                'sameAs': socialLinks
+                ...(address ? { 'address': address } : {}),
+                ...(socialLinks.length ? { 'sameAs': socialLinks } : {})
             },
             {
                 '@type': 'WebSite',
@@ -199,13 +214,17 @@ export function applyPlatformSeo(seo = {}, brand = {}, publicSettings = {}) {
                 '@type': 'SoftwareApplication',
                 '@id': `${canonical}/#software`,
                 'name': appName,
-                'operatingSystem': 'Cloud, Web, Mobile',
+                'operatingSystem': 'Web',
                 'applicationCategory': 'BusinessApplication',
-                'description': description
-                // No "offers": plans are paid in INR; a "0 USD" offer misdescribed the pricing
+                'description': description,
+                ...(offers ? { 'offers': offers } : {})
             }
         ]
     };
+    // index.html carries a fixed copy of this graph for crawlers that don't run JavaScript.
+    // Replace it, so the page doesn't describe the same entities twice with different values.
+    document.querySelectorAll('script[type="application/ld+json"]:not([data-platform-schema]):not([data-seo-id]):not([data-blog-ld])')
+        .forEach(el => { if (el.textContent.includes('#organization')) el.remove(); });
     injectJsonLd('platform-core', schemaData);
 
     // ── 7. Site Stats Tracking (GA4 & GTM) ────────────────────────────────────

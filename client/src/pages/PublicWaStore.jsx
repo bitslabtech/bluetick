@@ -995,7 +995,7 @@ export default function PublicWaStore({ customSlug }) {
                                         {slides.length > 1 && (
                                             <div className="flex justify-center gap-1 md:gap-2 mt-3">
                                                 {slides.map((_, idx) => (
-                                                    <button key={idx} onClick={() => goToSlide(idx)} aria-label={`Go to slide ${idx + 1}`} className="flex items-center justify-center p-2">
+                                                    <button key={idx} onClick={() => goToSlide(idx)} aria-label={`Go to slide ${idx + 1}`} className="flex items-center justify-center p-2 min-w-[32px] min-h-[44px]">
                                                         <span className={`h-1.5 rounded-full transition-all block ${idx === activeSlide ? 'w-6 bg-gray-800 dark:bg-gray-200' : 'w-2 bg-gray-300 dark:bg-gray-600'}`} />
                                                     </button>
                                                 ))}

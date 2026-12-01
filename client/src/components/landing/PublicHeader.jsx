@@ -50,10 +50,10 @@ const PublicHeader = () => {
                 </Link>
 
                 <div className="hidden md:flex items-center gap-8 text-sm font-semibold text-slate-600">
-                    <a href="/#capabilities-section" className="hover:text-indigo-600 transition-colors">Features</a>
-                    <a href="/#pricing" className="hover:text-indigo-600 transition-colors">Pricing</a>
-                    <Link to="/faq" className="hover:text-indigo-600 transition-colors">FAQ</Link>
-                    <Link to="/contact" className="hover:text-indigo-600 transition-colors">Contact Us</Link>
+                    <a href="/#capabilities-section" className="py-3 hover:text-indigo-600 transition-colors">Features</a>
+                    <a href="/#pricing" className="py-3 hover:text-indigo-600 transition-colors">Pricing</a>
+                    <Link to="/faq" className="py-3 hover:text-indigo-600 transition-colors">FAQ</Link>
+                    <Link to="/contact" className="py-3 hover:text-indigo-600 transition-colors">Contact Us</Link>
                     <div className="h-4 w-[1px] max-w-full bg-slate-300" />
 
                     {user ? (
@@ -62,7 +62,7 @@ const PublicHeader = () => {
                         </Link>
                     ) : (
                         <>
-                            <Link to="/login" className="hover:text-indigo-600 transition-colors">Log In</Link>
+                            <Link to="/login" className="py-3 hover:text-indigo-600 transition-colors">Log In</Link>
                             <Link to="/register" className="px-5 py-2.5 bg-indigo-600 text-white rounded-full hover:bg-indigo-700 hover:shadow-lg hover:shadow-indigo-500/20 transition-all font-bold">
                                 Get Started
                             </Link>
@@ -71,7 +71,7 @@ const PublicHeader = () => {
                 </div>
 
                 <button
-                    className="md:hidden text-slate-900 p-2"
+                    className="md:hidden text-slate-900 p-2 min-w-[44px] min-h-[44px] inline-flex items-center justify-center"
                     onClick={() => setIsMenuOpen(!isMenuOpen)}
                     aria-label="Toggle Navigation Menu"
                     aria-expanded={isMenuOpen}
@@ -85,12 +85,12 @@ const PublicHeader = () => {
                 className={`md:hidden bg-white border-b border-slate-200 overflow-hidden transition-all duration-300 ease-in-out ${isMenuOpen ? 'max-h-screen opacity-100' : 'max-h-0 opacity-0'
                     }`}
             >
-                <div className="flex flex-col p-4 md:p-6 gap-6 text-center text-slate-600 font-semibold">
-                    <a href="/#capabilities-section" onClick={() => setIsMenuOpen(false)}>Features</a>
-                    <a href="/#pricing" onClick={() => setIsMenuOpen(false)}>Pricing</a>
-                    <Link to="/faq" onClick={() => setIsMenuOpen(false)}>FAQ</Link>
-                    <Link to="/contact" onClick={() => setIsMenuOpen(false)}>Contact Us</Link>
-                    <div className="h-[1px] w-full bg-slate-200" />
+                <div className="flex flex-col p-4 md:p-6 gap-1 text-center text-slate-600 font-semibold">
+                    <a href="/#capabilities-section" className="py-3" onClick={() => setIsMenuOpen(false)}>Features</a>
+                    <a href="/#pricing" className="py-3" onClick={() => setIsMenuOpen(false)}>Pricing</a>
+                    <Link to="/faq" className="py-3" onClick={() => setIsMenuOpen(false)}>FAQ</Link>
+                    <Link to="/contact" className="py-3" onClick={() => setIsMenuOpen(false)}>Contact Us</Link>
+                    <div className="h-[1px] w-full bg-slate-200 my-2" />
 
                     {user ? (
                         <Link to="/dashboard" onClick={() => setIsMenuOpen(false)} className="bg-indigo-600 text-white py-3 rounded-full font-bold shadow-lg flex items-center justify-center gap-2">
@@ -98,7 +98,7 @@ const PublicHeader = () => {
                         </Link>
                     ) : (
                         <>
-                            <Link to="/login" onClick={() => setIsMenuOpen(false)}>Log In</Link>
+                            <Link to="/login" className="py-3" onClick={() => setIsMenuOpen(false)}>Log In</Link>
                             <Link to="/register" onClick={() => setIsMenuOpen(false)} className="bg-indigo-600 text-white py-3 rounded-full font-bold shadow-lg">Get Started</Link>
                         </>
                     )}

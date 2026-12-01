@@ -186,7 +186,7 @@ export default function WaStoreHeader({
                             <button 
                                 aria-label="Open menu"
                                 onClick={() => setIsMobileMenuOpen(true)}
-                                className="md:hidden p-2 -ml-2 text-black hover:bg-black/5 rounded-lg transition-colors"
+                                className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center md:hidden p-2 -ml-2 text-black hover:bg-black/5 rounded-lg transition-colors"
                             >
                                 <Menu className="w-6 h-6" />
                             </button>
@@ -240,7 +240,7 @@ export default function WaStoreHeader({
                             <button 
                                 aria-label="Toggle search"
                                 onClick={() => setIsSearchOpen(!isSearchOpen)}
-                                className="md:hidden p-2 text-black hover:bg-black/5 rounded-full transition-colors flex items-center justify-center"
+                                className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center md:hidden p-2 text-black hover:bg-black/5 rounded-full transition-colors flex items-center justify-center"
                             >
                                 <Search className="w-5 h-5 stroke-[1.5]" />
                             </button>
@@ -260,7 +260,7 @@ export default function WaStoreHeader({
                             <button
                                 aria-label="View cart"
                                 onClick={() => setIsCartOpen(true)}
-                                className="relative flex items-center justify-center p-2 text-black hover:bg-black/5 rounded-full transition-colors group"
+                                className="min-w-[44px] min-h-[44px] relative flex items-center justify-center p-2 text-black hover:bg-black/5 rounded-full transition-colors group"
                             >
                                 <span className="sr-only">View cart</span>
                                 <ShoppingCart aria-hidden="true" className="w-5 h-5 text-black group-hover:scale-105 transition-transform stroke-[1.5]" />
@@ -280,7 +280,7 @@ export default function WaStoreHeader({
                             <button 
                                 aria-label="Open menu"
                                 onClick={() => setIsMobileMenuOpen(true)}
-                                className={`p-2 -ml-2 rounded-lg ${theme.textMuted} hover:${theme.text} transition-colors mr-2`}
+                                className={`min-w-[44px] min-h-[44px] inline-flex items-center justify-center p-2 -ml-2 rounded-lg ${theme.textMuted} hover:${theme.text} transition-colors mr-2`}
                             >
                                 <Menu className="w-6 h-6" />
                             </button>
@@ -374,7 +374,7 @@ export default function WaStoreHeader({
                             <button 
                                 aria-label="Toggle search"
                                 onClick={() => setIsSearchOpen(!isSearchOpen)}
-                                className={`md:hidden p-2 rounded-full transition-colors ${theme.textMuted} hover:${theme.text} flex items-center justify-center`}
+                                className={`min-w-[44px] min-h-[44px] inline-flex items-center justify-center md:hidden p-2 rounded-full transition-colors ${theme.textMuted} hover:${theme.text} flex items-center justify-center`}
                             >
                                 <Search className="w-6 h-6 stroke-[1.5]" />
                             </button>
@@ -411,7 +411,7 @@ export default function WaStoreHeader({
                                 aria-label="View cart"
                                 title="View cart"
                                 onClick={() => setIsCartOpen(true)}
-                                className={`relative p-2 ${theme.cartButton} rounded-full transition-colors flex items-center justify-center ${theme.cartWrapper || ''}`}
+                                className={`min-w-[44px] min-h-[44px] relative p-2 ${theme.cartButton} rounded-full transition-colors flex items-center justify-center ${theme.cartWrapper || ''}`}
                             >
                                 <span className="sr-only">View cart</span>
                                 <ShoppingCart aria-hidden="true" className="w-6 h-6 stroke-[1.5]" />
@@ -431,7 +431,7 @@ export default function WaStoreHeader({
                             <button 
                                 aria-label="Open menu"
                                 onClick={() => setIsMobileMenuOpen(true)}
-                                className="p-2 -ml-2 rounded-xl text-[#261A14] hover:bg-[#CDC1AE]/40 transition-colors mr-2"
+                                className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center p-2 -ml-2 rounded-xl text-[#261A14] hover:bg-[#CDC1AE]/40 transition-colors mr-2"
                             >
                                 <Menu className="w-6 h-6" />
                             </button>
@@ -491,7 +491,7 @@ export default function WaStoreHeader({
                             <button 
                                 aria-label="Toggle search"
                                 onClick={() => setIsSearchOpen(!isSearchOpen)}
-                                className="md:hidden p-2 rounded-full text-[#261A14] hover:bg-[#CDC1AE]/40 transition-colors flex items-center justify-center"
+                                className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center md:hidden p-2 rounded-full text-[#261A14] hover:bg-[#CDC1AE]/40 transition-colors flex items-center justify-center"
                             >
                                 <Search className="w-5 h-5 stroke-[1.5]" />
                             </button>
@@ -515,7 +515,7 @@ export default function WaStoreHeader({
                                 aria-label="View cart"
                                 title="View cart"
                                 onClick={() => setIsCartOpen(true)}
-                                className="relative p-2.5 bg-[#ECE3D5] hover:bg-[#E0D4C5] text-[#261A14] border border-[#CDC1AE] rounded-full transition-colors flex items-center justify-center shadow-sm active:scale-95 mr-2 sm:mr-0"
+                                className="min-w-[44px] min-h-[44px] relative p-2.5 bg-[#ECE3D5] hover:bg-[#E0D4C5] text-[#261A14] border border-[#CDC1AE] rounded-full transition-colors flex items-center justify-center shadow-sm active:scale-95 mr-2 sm:mr-0"
                             >
                                 <span className="sr-only">View cart</span>
                                 <ShoppingCart aria-hidden="true" className="w-5 h-5 stroke-[1.5]" />
@@ -535,7 +535,7 @@ export default function WaStoreHeader({
                             <button 
                                 aria-label="Open menu"
                                 onClick={() => setIsMobileMenuOpen(true)}
-                                className={`p-2 -ml-2 rounded-xl ${theme.menuButton || `${theme.textMuted} hover:${theme.text}`} transition-colors`}
+                                className={`min-w-[44px] min-h-[44px] inline-flex items-center justify-center p-2 -ml-2 rounded-xl ${theme.menuButton || `${theme.textMuted} hover:${theme.text}`} transition-colors`}
                             >
                                 <Menu className="w-6 h-6" />
                             </button>
@@ -564,7 +564,7 @@ export default function WaStoreHeader({
                             <button 
                                 aria-label="Toggle search"
                                 onClick={() => setIsSearchOpen(!isSearchOpen)}
-                                className={`md:hidden p-2 rounded-full transition-colors ${theme.textMuted} hover:${theme.text} hover:bg-black/5 flex items-center justify-center`}
+                                className={`min-w-[44px] min-h-[44px] inline-flex items-center justify-center md:hidden p-2 rounded-full transition-colors ${theme.textMuted} hover:${theme.text} hover:bg-black/5 flex items-center justify-center`}
                             >
                                 <Search className="w-6 h-6 stroke-[1.5]" />
                             </button>
@@ -601,7 +601,7 @@ export default function WaStoreHeader({
                                 aria-label="View cart"
                                 title="View cart"
                                 onClick={() => setIsCartOpen(true)}
-                                className={`relative p-2 ${theme.cartButton} rounded-full transition-colors flex items-center justify-center ${theme.cartWrapper || ''}`}
+                                className={`min-w-[44px] min-h-[44px] relative p-2 ${theme.cartButton} rounded-full transition-colors flex items-center justify-center ${theme.cartWrapper || ''}`}
                             >
                                 <span className="sr-only">View cart</span>
                                 <ShoppingCart aria-hidden="true" className="w-6 h-6 stroke-[1.5]" />

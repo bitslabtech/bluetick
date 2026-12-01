@@ -119,8 +119,20 @@ export async function injectFavicon(logoUrl) {
  * @param {string} id    - unique identifier used as data-seo-id attr (e.g. "product", "breadcrumb")
  * @param {object} data  - the schema.org object to serialize
  */
+// The Cloudflare Worker puts the same schema in the HTML for crawlers that don't run JavaScript.
+// Once the app writes its own, drop the Worker's copy so nothing is described twice.
+const WORKER_TYPES = ['OnlineStore', 'Product', 'BreadcrumbList', 'CollectionPage'];
+function removeWorkerJsonLd() {
+    document.querySelectorAll('script[type="application/ld+json"]:not([data-seo-id])').forEach(el => {
+        try {
+            if (WORKER_TYPES.includes(JSON.parse(el.textContent)['@type'])) el.remove();
+        } catch { /* leave anything unreadable alone */ }
+    });
+}
+
 export function injectJsonLd(id, data) {
     if (!data) return;
+    removeWorkerJsonLd();
     let el = document.querySelector(`script[type="application/ld+json"][data-seo-id="${id}"]`);
     if (!el) {
         el = document.createElement('script');
@@ -242,18 +254,16 @@ export function applyStoreSeo(store, category, products, baseUrl) {
             '@type': 'WebSite',
             name: store.name,
             url: storeUrl,
-            description: store.description || ''
+            ...(store.description ? { description: store.description } : {})
         });
 
         injectJsonLd('store', {
             '@context': 'https://schema.org',
             '@type': 'OnlineStore',
             name: store.name,
-            description: store.description || `Online store powered by OneDash`,
+            ...(store.description ? { description: store.description } : {}),
             url: storeUrl,
-            currenciesAccepted: store.currency || 'USD',
-            paymentAccepted: 'Cash, Credit Card, UPI, WhatsApp Checkout',
-            priceRange: '$$',
+            currenciesAccepted: store.currency || 'INR',
             ...(store.whatsappNumber ? { telephone: store.whatsappNumber } : {}),
             ...(store.email ? { email: store.email } : {})
         });
@@ -365,7 +375,7 @@ export function applyProductSeo(product, store, baseUrl) {
     const description = (product.metaDescription || product.description || `Buy ${product.name} from ${store.name}.`).slice(0, 160);
     const image = resolveImgUrl(product.ogImage || product.imageUrls?.[0] || seo.ogImage || store.logo || '');
     const price = parseFloat(product.price).toFixed(2);
-    const currency = store.currency || 'USD';
+    const currency = store.currency || 'INR';
 
     // ── Title ────────────────────────────────────────────────────────────────
     document.title = title;
@@ -430,7 +440,8 @@ export function applyProductSeo(product, store, baseUrl) {
         '@context': 'https://schema.org',
         '@type': 'Product',
         name: product.name,
-        description: product.description || '',
+        ...(product.description ? { description: product.description } : {}),
+        ...(product.category ? { category: product.category } : {}),
         image: (product.imageUrls || []).map(u => resolveImgUrl(u)).filter(Boolean),
         url: productUrl,
         ...(product.sku ? { sku: product.sku } : {}),
@@ -446,6 +457,7 @@ export function applyProductSeo(product, store, baseUrl) {
             availability: product.inStock
                 ? 'https://schema.org/InStock'
                 : 'https://schema.org/OutOfStock',
+            itemCondition: 'https://schema.org/NewCondition',
             seller: {
                 '@type': 'Organization',
                 name: store.name
