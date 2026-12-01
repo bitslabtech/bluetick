@@ -4,6 +4,7 @@ import {
     Sliders, Eye, MapPin, Phone
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { formatItemVariantValues } from '../../utils/orderItemVariants';
 import { jsPDF } from 'jspdf';
 import {
     getCurrencySymbol,
@@ -536,7 +537,7 @@ export default function ShippingLabelModal({ order: initialOrder, orders, store,
                                         <div className="space-y-0.5">
                                             {order.items.slice(0, 3).map((item, i) => (
                                                 <div key={i} className="flex justify-between text-black gap-2">
-                                                    <span className="truncate flex-1 min-w-0">{i + 1}. {item.name}</span>
+                                                    <span className="truncate flex-1 min-w-0">{i + 1}. {item.name}{formatItemVariantValues(item) && ` (${formatItemVariantValues(item)})`}</span>
                                                     <span className="font-semibold shrink-0">{item.qty || 1}</span>
                                                 </div>
                                             ))}

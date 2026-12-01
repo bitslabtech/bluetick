@@ -1,13 +1,18 @@
-const PdfPrinter = require('pdfmake');
+// pdfmake 0.3+ exports a ready-made instance (the PdfPrinter class from 0.2 is gone).
+const pdfmake = require('pdfmake');
 
-const fonts = {
-    Helvetica: {
-        normal: 'Helvetica',
-        bold: 'Helvetica-Bold',
-        italics: 'Helvetica-Oblique',
-        bolditalics: 'Helvetica-BoldOblique'
-    }
-};
+// Roboto ships with pdfmake and, unlike the built-in PDF Helvetica, has the ₹ sign
+// (Helvetica printed "₹499" as "¹499"). The family is registered under the name
+// "Helvetica" so the docDefinition's font references stay as they are.
+const roboto = require('pdfmake/fonts/Roboto').Roboto;
+const fonts = { Helvetica: roboto };
+
+pdfmake.setFonts(fonts);
+// Invoices only need these four font files: no images, other files or URLs, so
+// refuse everything else (order data is shopper-supplied).
+const FONT_FILES = new Set(Object.values(roboto));
+pdfmake.setUrlAccessPolicy(() => false);
+pdfmake.setLocalAccessPolicy((path) => FONT_FILES.has(path));
 
 const getCurrencySymbol = (code) => {
     const symbols = { INR: '₹', USD: '$', EUR: '€', GBP: '£', AED: 'د.إ', SGD: 'S$', AUD: 'A$', CAD: 'C$' };
@@ -27,7 +32,6 @@ const fmt = (num, currency) => `${getCurrencySymbol(currency)} ${parseFloat(num 
 const generateInvoicePdf = (orderData, storeData, customerData, filePath) => {
     return new Promise((resolve, reject) => {
         try {
-            const printer = new PdfPrinter(fonts);
             const tc = storeData.taxConfig || {};
             const currency = storeData.currency || 'INR';
             const currSym = getCurrencySymbol(currency);
@@ -92,7 +96,17 @@ const generateInvoicePdf = (orderData, storeData, customerData, filePath) => {
                 // Item rows
                 ...orderData.items.map((item, i) => [
                     { text: String(i + 1), margin: [4, 5], alignment: 'center', color: '#6b7280', fontSize: 9 },
-                    { text: item.name, margin: [4, 5], fontSize: 9 },
+                    (() => {
+                        const sel = item.selectedVariants || item.selectedOptions;
+                        const variants = (sel && typeof sel === 'object' && !Array.isArray(sel))
+                            ? Object.entries(sel)
+                                .filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '')
+                                .map(([k, v]) => `${k}: ${v}`).join(', ')
+                            : '';
+                        return variants
+                            ? { stack: [{ text: item.name }, { text: variants, color: '#6b7280', fontSize: 8 }], margin: [4, 5], fontSize: 9 }
+                            : { text: item.name, margin: [4, 5], fontSize: 9 };
+                    })(),
                     { text: String(item.qty || 1), margin: [4, 5], alignment: 'center', fontSize: 9 },
                     { text: `${currSym} ${parseFloat(item.price || 0).toFixed(2)}`, margin: [4, 5], alignment: 'right', fontSize: 9 },
                     { text: `${currSym} ${(parseFloat(item.price || 0) * (item.qty || 1)).toFixed(2)}`, margin: [4, 5], alignment: 'right', fontSize: 9 }
@@ -239,13 +253,9 @@ const generateInvoicePdf = (orderData, storeData, customerData, filePath) => {
                 ]
             };
 
-            const pdfDoc = printer.createPdfKitDocument(docDefinition);
-            const fs = require('fs');
-            const writeStream = fs.createWriteStream(filePath);
-            pdfDoc.pipe(writeStream);
-            pdfDoc.end();
-            writeStream.on('finish', () => resolve(filePath));
-            writeStream.on('error', (err) => reject(err));
+            pdfmake.createPdf(docDefinition).write(filePath)
+                .then(() => resolve(filePath))
+                .catch(reject);
 
         } catch (error) {
             reject(error);

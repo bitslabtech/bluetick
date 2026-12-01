@@ -2,6 +2,22 @@ import { jsPDF } from 'jspdf';
 import JsBarcode from 'jsbarcode';
 import QRCode from 'qrcode';
 import { formatDate } from '../../utils/dateFormat';
+import { formatItemVariantValues } from '../../utils/orderItemVariants';
+
+// "1. Product name (M / Red)" fitted to maxWidth: the product name is shortened
+// first so the variation the packer needs stays visible.
+function itemLabelLine(doc, item, index, maxWidth) {
+    const prefix = `${index + 1}. `;
+    let name = item.name || 'Product';
+    const values = formatItemVariantValues(item);
+    const suffix = values ? ` (${values})` : '';
+    if (doc.getTextWidth(prefix + name + suffix) <= maxWidth) return prefix + name + suffix;
+    if (suffix && doc.getTextWidth(prefix + '...' + suffix) <= maxWidth) {
+        while (name.length > 1 && doc.getTextWidth(prefix + name + '...' + suffix) > maxWidth) name = name.slice(0, -1);
+        return prefix + name.trimEnd() + '...' + suffix;
+    }
+    return doc.splitTextToSize(prefix + name + suffix, maxWidth)[0];
+}
 
 // ─── Helpers: Currency & Formatting ──────────────────────────────────────────
 const CURRENCY_SYMBOLS = { USD: '$', EUR: '€', GBP: '£', INR: '₹', AED: 'AED', SGD: 'S$', AUD: 'A$', CAD: 'C$' };
@@ -349,7 +365,7 @@ function renderPortraitLabel({ doc, order, store, currency, isCod, payableAmount
         order.items.slice(0, 3).forEach((item, i) => {
             doc.setFont('helvetica', 'normal');
             doc.setFontSize(sF(7.5));
-            const qtyAndName = doc.splitTextToSize(`${i + 1}. ${item.name || 'Product'}`, sX(65))[0];
+            const qtyAndName = itemLabelLine(doc, item, i, sX(65));
             doc.text(qtyAndName, sX(6) + margin, rowY);
             
             doc.setFont('helvetica', 'bold');
@@ -604,7 +620,7 @@ function renderLandscapeLabel({ doc, order, store, currency, isCod, payableAmoun
         visibleItems.forEach((item, i) => {
             doc.setFont('helvetica', 'normal');
             doc.setFontSize(sF(7.5));
-            const qtyAndName = doc.splitTextToSize(`${i + 1}. ${item.name || 'Product'}`, sX(40))[0];
+            const qtyAndName = itemLabelLine(doc, item, i, sX(40));
             doc.text(qtyAndName, splitX + sX(3), rowY);
             
             doc.setFont('helvetica', 'bold');

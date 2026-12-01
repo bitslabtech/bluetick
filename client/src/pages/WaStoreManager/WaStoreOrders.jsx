@@ -13,6 +13,7 @@ import toast from 'react-hot-toast';
 import ShippingLabelModal from './ShippingLabelModal';
 import { downloadShippingLabelPdf } from './ShippingLabelGenerator';
 import { formatDate as fmtDate, formatDateTime as fmtDateTime } from '../../utils/dateFormat';
+import { formatItemVariants } from '../../utils/orderItemVariants';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 const STATUS_CONFIG = {
@@ -110,8 +111,9 @@ export function downloadOrderReceiptPdf(order, store) {
 
         (order.items || []).forEach(item => {
             const itemTotal = parseFloat(item.price) * parseInt(item.qty);
+            const variants = formatItemVariants(item);
             tableRows.push([
-                item.name,
+                variants ? `${item.name}\n${variants}` : item.name,
                 item.qty.toString(),
                 `${cSym} ${Number(item.price).toFixed(2)}`,
                 `${cSym} ${itemTotal.toFixed(2)}`
@@ -412,6 +414,9 @@ function OrderDetailModal({ order, storeId, store, onClose, onUpdate }) {
                                             )}
                                             <div className="flex-1 min-w-0">
                                                 <p className="font-bold text-base text-slate-900 dark:text-white truncate">{item.name}</p>
+                                                {formatItemVariants(item) && (
+                                                    <p className="text-sm font-semibold text-indigo-600 dark:text-indigo-400 break-words">{formatItemVariants(item, ' · ')}</p>
+                                                )}
                                                 <p className="text-sm text-slate-500">{sym(order.currency)} {Number(item.price).toFixed(2)}</p>
                                             </div>
                                             <div className="text-center px-4 border-l border-r border-slate-100 dark:border-white/10">
