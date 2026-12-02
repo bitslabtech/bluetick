@@ -8,9 +8,15 @@ const API_BASE = import.meta.env.VITE_API_URL;
 const BILLING_HUB_URL = 'https://business.facebook.com/billing_hub/payment_activity';
 
 const RANGES = [
+    { id: 'today', label: 'Today' },
+    { id: 'last_7', label: 'Last 7 days' },
+    { id: 'last_15', label: 'Last 15 days' },
+    { id: 'last_30', label: 'Last 1 month' },
+    { id: 'last_3m', label: 'Last 3 months' },
+    { id: 'last_6m', label: 'Last 6 months' },
+    { id: 'last_12m', label: 'Last 1 year' },
     { id: 'this_month', label: 'This month' },
     { id: 'last_month', label: 'Last month' },
-    { id: 'last_30', label: 'Last 30 days' },
     { id: 'custom', label: 'Custom range' }
 ];
 
