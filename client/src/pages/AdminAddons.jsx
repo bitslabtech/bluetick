@@ -195,7 +195,7 @@ const AdminAddons = () => {
                         <div className="col-span-full py-20 text-center bg-gray-50 dark:bg-gray-800/50 rounded-2xl border-2 border-dashed border-gray-200 dark:border-gray-700">
                             <Package className="w-16 h-16 text-gray-400 mx-auto mb-4" />
                             <h3 className="text-xl font-bold text-gray-900 dark:text-white mb-1">No Add-ons Deployed Yet</h3>
-                            <p className="text-gray-500 dark:text-gray-400">Upload a zip plugin to magically extend the platform's capabilities.</p>
+                            <p className="text-gray-500 dark:text-gray-400">Upload a plugin's manifest.json (zipped) to list an add-on that ships with the app.</p>
                         </div>
                     )}
                 </div>
@@ -227,7 +227,7 @@ const AdminAddons = () => {
                                     <p className="mt-2 text-sm font-semibold text-gray-900 dark:text-white">
                                         {uploadFile ? uploadFile.name : 'Click or drag ZIP payload here'}
                                     </p>
-                                    <p className="text-xs text-gray-500 mt-1">Must contain manifest.json at root level</p>
+                                    <p className="text-xs text-gray-500 mt-1">A zip with only manifest.json at its root. Plugin code ships with the app; code files are refused.</p>
                                 </div>
                             </div>
                             <div className="flex justify-end gap-3">

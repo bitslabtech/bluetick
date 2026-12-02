@@ -37,13 +37,8 @@ function emit(room, event, payload) {
 /** Voice add-on entitlement. Looks up the add-on even if it is not yet on sale (isActive=false),
  *  so superadmins can include it in plans (Plan.includedAddons) before it is purchasable. */
 async function hasVoiceAddon(ownerId) {
-    const addon = await Addon.findOne({ where: { module_key: elig.VOICE_ADDON_KEY } });
-    if (!addon) return false;
-    const ua = await UserAddon.findOne({ where: { userId: ownerId, addonId: addon.id, status: 'active' } });
-    if (!ua) return false;
-    // Same rule as the web marketplace: an active row whose paid period has ended no longer counts,
-    // even before the scheduler flips its status. No end date (plan-included / lifetime) = active.
-    return !ua.currentPeriodEnd || new Date(ua.currentPeriodEnd) > new Date();
+    // Bought (and not expired) or included in the account's live plan: utils/addonAccess.js
+    return require('../utils/addonAccess').hasAddon(ownerId, elig.VOICE_ADDON_KEY);
 }
 
 /**

@@ -60,7 +60,7 @@ const Addon = sequelize.define('Addon', {
     },
     currency: {
         type: DataTypes.STRING,
-        defaultValue: 'USD'
+        defaultValue: 'INR'
     },
     isRecurring: {
         type: DataTypes.BOOLEAN,

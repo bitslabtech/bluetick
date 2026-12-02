@@ -1237,12 +1237,15 @@ const startServer = async () => {
                     description: 'Customers call your WhatsApp Business number and your team answers from the OneDash mobile app. Requires a messaging limit of 2,000 or more.',
                     features: ['Incoming WhatsApp calls in the mobile app', 'Rings the assigned team member first', 'Call history', 'Automatic missed-call message'],
                     price: 0,
+                    currency: 'INR',
                     isActive: false,
                     isRecurring: true,
                     recurringInterval: 'month',
                     badge: 'New',
                 },
             });
+            // It used to be created with the model's old USD default; while it is still unpriced, move it to INR.
+            await Addon.update({ currency: 'INR' }, { where: { module_key: 'voice_calling', currency: 'USD', price: 0 } });
             require('./services/CallService').startSweep();
         } catch (e) {
             console.error('[CALL] startup setup failed (calls unavailable until fixed):', e.message);

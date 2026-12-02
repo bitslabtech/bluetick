@@ -7,7 +7,11 @@ import { toast } from 'react-hot-toast';
 import { usePayment } from '../hooks/usePayment';
 import { formatDate } from '../utils/dateFormat';
 
-const getCurrencySymbol = (c) => ({ USD: '$', INR: '₹', EUR: '€', GBP: '£', AUD: 'A$', SGD: 'S$' }[c] || c || '$');
+const getCurrencySymbol = (c) => ({ USD: '$', INR: '₹', EUR: '€', GBP: '£', AUD: 'A$', SGD: 'S$' }[c] || c || '₹');
+// The exact price charged (no rounding down): 499 -> "499", 499.5 -> "499.50"
+const fmtPrice = (p) => { const n = Number(p) || 0; return Number.isInteger(n) ? n.toLocaleString() : n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+// Add-ons are not auto-billed: each payment buys one period.
+const validityText = (a) => (a.isRecurring ? `Valid for 1 ${a.recurringInterval === 'year' ? 'year' : 'month'}` : 'One-time payment, no expiry');
 
 const AddonDetail = () => {
     const { id } = useParams();
@@ -20,6 +24,11 @@ const AddonDetail = () => {
     const { initiatePayment, isProcessing: purchasing } = usePayment();
     const [showPurchaseModal, setShowPurchaseModal] = useState(false);
     const [userAddon, setUserAddon] = useState(null);
+    const isTeamMember = !!user?.parentUserId;
+    const openPurchase = () => {
+        if (isTeamMember) { toast.error('Only the account owner can buy add-ons.'); return; }
+        setShowPurchaseModal(true);
+    };
 
     useEffect(() => { fetchData(); }, [id]);
 
@@ -38,17 +47,15 @@ const AddonDetail = () => {
             }
             setAddon(foundAddon);
 
-            // Find ANY record for this addon (active or expired)
-            const anyRecord = myAddonsRes.data.find(ma => ma.addonId === id || ma.Addon?.id === id || ma.Addon?.slug === id || ma.Addon?.module_key === id);
-            const activeRecord = myAddonsRes.data.find(ma => (ma.addonId === id || ma.Addon?.id === id) && ma.status === 'active');
-
-            // Safety-net: even if status is 'active', if period has ended the addon is effectively expired
-            const periodExpired = activeRecord?.currentPeriodEnd && new Date(activeRecord.currentPeriodEnd) < new Date();
-            const effectivelyActive = activeRecord && !periodExpired;
+            // The account's record for THIS add-on (matched by id, whether the URL used the slug or the id):
+            // bought (active / expired) or included in the current plan (source 'plan').
+            const record = myAddonsRes.data.find(ma => ma.addonId === foundAddon.id) || null;
+            const periodOver = record?.currentPeriodEnd && new Date(record.currentPeriodEnd) < new Date();
+            const effectivelyActive = record?.status === 'active' && !periodOver;
 
             setOwned(!!effectivelyActive);
-            setIsExpired(!!(anyRecord && !effectivelyActive)); // Has a record but it's not active/valid
-            setUserAddon(activeRecord || anyRecord || null);
+            setIsExpired(!!(record && !effectivelyActive));
+            setUserAddon(record);
         } catch (error) {
             console.error(error);
             toast.error('Failed to load add-on details');
@@ -59,10 +66,7 @@ const AddonDetail = () => {
 
     const handlePurchase = async () => {
         setShowPurchaseModal(false);
-        const payload = {
-            successUrl: `${window.location.origin}/marketplace/${addon.slug || addon.id}`,
-            cancelUrl: window.location.href
-        };
+        const payload = {}; // the server decides the price, currency and where the gateway returns to
 
         await initiatePayment({
             createOrderUrl: `/api/addons/${addon.id}/create-order`,
@@ -86,7 +90,10 @@ const AddonDetail = () => {
 
     if (!addon) return null;
 
-    const priceLabel = addon.price > 0 ? `${getCurrencySymbol(addon.currency)}${Math.floor(Number(addon.price))}` : 'Free';
+    const priceLabel = addon.price > 0 ? `${getCurrencySymbol(addon.currency)}${fmtPrice(addon.price)}` : 'Free';
+    const fromPlan = userAddon?.source === 'plan';
+    // Renewal opens in the last 14 days of a bought period (the server enforces the same rule)
+    const canRenewEarly = owned && !fromPlan && !!userAddon?.renewFrom && new Date(userAddon.renewFrom) <= new Date();
 
     let daysLeft = null;
     if (userAddon?.currentPeriodEnd) {
@@ -118,7 +125,7 @@ const AddonDetail = () => {
                         <div className="flex items-center gap-2">
                             {owned && (
                                 <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-green-500/10 text-green-700 dark:text-green-400 border border-green-500/20 shadow-sm">
-                                    <CheckCircle className="w-3.5 h-3.5" /> Installed & Active
+                                    <CheckCircle className="w-3.5 h-3.5" /> {fromPlan ? 'Included in your plan' : 'Installed & Active'}
                                 </span>
                             )}
                             {isExpired && !owned && (
@@ -234,11 +241,11 @@ const AddonDetail = () => {
                                         <div className="flex items-baseline gap-0.5 mt-2">
                                             <span className="text-lg font-bold text-gray-400 dark:text-gray-500">{getCurrencySymbol(addon.currency)}</span>
                                             <span className="text-3xl font-extrabold text-gray-900 dark:text-white tabular-nums tracking-tight">
-                                                {Math.floor(Number(addon.price))}
+                                                {fmtPrice(addon.price)}
                                             </span>
                                         </div>
                                         <p className="text-sm font-medium text-gray-500 dark:text-gray-400 mt-2 flex items-center gap-1">
-                                            {addon.currency} <span className="w-1 h-1 rounded-full bg-gray-300 dark:bg-gray-600"></span> {addon.isRecurring ? `Billed ${addon.recurringInterval}ly` : 'One-time payment'}
+                                            {addon.currency} <span className="w-1 h-1 rounded-full bg-gray-300 dark:bg-gray-600"></span> {validityText(addon)}
                                         </p>
                                     </div>
                                 ) : (
@@ -277,7 +284,22 @@ const AddonDetail = () => {
                                         >
                                             <Settings className="w-5 h-5" /> Manage This Module
                                         </Link>
-                                        <p className="text-center text-xs font-medium text-gray-500 dark:text-gray-400">Ready to configure in your workspace.</p>
+                                        {fromPlan ? (
+                                            <p className="text-center text-xs font-medium text-gray-500 dark:text-gray-400">Included in your plan{userAddon?.currentPeriodEnd ? ` until ${formatDate(userAddon.currentPeriodEnd)}` : ''}.</p>
+                                        ) : canRenewEarly ? (
+                                            <button
+                                                onClick={openPurchase}
+                                                disabled={purchasing}
+                                                className="w-full py-3 border-2 border-orange-400 text-orange-600 dark:text-orange-400 hover:bg-orange-50 dark:hover:bg-orange-900/20 text-sm font-bold rounded-xl flex justify-center items-center gap-2 transition-all disabled:opacity-70"
+                                            >
+                                                {purchasing ? <Loader2 className="w-4 h-4 animate-spin" /> : <><Zap className="w-4 h-4" /> Renew now{addon.price > 0 ? ` — ${getCurrencySymbol(addon.currency)}${fmtPrice(addon.price)}` : ''}</>}
+                                            </button>
+                                        ) : (
+                                            <p className="text-center text-xs font-medium text-gray-500 dark:text-gray-400">Ready to configure in your workspace.</p>
+                                        )}
+                                        {canRenewEarly && (
+                                            <p className="text-center text-xs font-medium text-gray-500 dark:text-gray-400">The new period starts after the current one ends, so no days are lost.</p>
+                                        )}
                                     </div>
                                 ) : isExpired ? (
                                     /* Expired: show Renew CTA with warning */
@@ -289,7 +311,7 @@ const AddonDetail = () => {
                                             )}
                                         </div>
                                         <button
-                                            onClick={() => setShowPurchaseModal(true)}
+                                            onClick={openPurchase}
                                             disabled={purchasing}
                                             className="w-full py-4 bg-gradient-to-r from-orange-500 to-red-500 hover:from-orange-600 hover:to-red-600 text-white text-base font-bold rounded-xl flex justify-center items-center gap-2 transition-all shadow-[0_8px_30px_rgb(239,68,68,0.3)] hover:shadow-[0_8px_30px_rgb(239,68,68,0.5)] hover:-translate-y-1 transform disabled:opacity-70 disabled:transform-none relative overflow-hidden group"
                                         >
@@ -297,7 +319,7 @@ const AddonDetail = () => {
                                                 {purchasing ? (
                                                     <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
                                                 ) : (
-                                                    <><Zap className="w-5 h-5" /> Renew Access{addon.price > 0 ? ` — ${getCurrencySymbol(addon.currency)}${Math.floor(Number(addon.price))}` : ' — Free'}</>
+                                                    <><Zap className="w-5 h-5" /> Renew Access{addon.price > 0 ? ` — ${getCurrencySymbol(addon.currency)}${fmtPrice(addon.price)}` : ' — Free'}</>
                                                 )}
                                             </span>
                                         </button>
@@ -306,7 +328,7 @@ const AddonDetail = () => {
                                 ) : (
                                     <div className="space-y-4">
                                         <button
-                                            onClick={() => setShowPurchaseModal(true)}
+                                            onClick={openPurchase}
                                             disabled={purchasing}
                                             className="w-full py-4 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white text-base font-bold rounded-xl flex justify-center items-center gap-2 transition-all shadow-[0_8px_30px_rgb(79,70,229,0.3)] hover:shadow-[0_8px_30px_rgb(79,70,229,0.5)] max-w-full hover:-translate-y-1 transform disabled:opacity-70 disabled:transform-none relative overflow-hidden group"
                                         >
@@ -348,10 +370,10 @@ const AddonDetail = () => {
                     {addon.price > 0 ? (
                         <div className="flex items-baseline gap-1">
                             <span className="text-xl font-extrabold text-gray-900 dark:text-white tabular-nums tracking-tight">
-                                {getCurrencySymbol(addon.currency)}{Math.floor(Number(addon.price))}
+                                {getCurrencySymbol(addon.currency)}{fmtPrice(addon.price)}
                             </span>
                             <span className="text-[10px] text-gray-500 font-medium">
-                                / {addon.isRecurring ? addon.recurringInterval : 'lifetime'}
+                                / {addon.isRecurring ? (addon.recurringInterval === 'year' ? 'year' : 'month') : 'lifetime'}
                             </span>
                         </div>
                     ) : (
@@ -360,7 +382,15 @@ const AddonDetail = () => {
                 </div>
                 
                 <div className="flex-1 max-w-[60%]">
-                    {owned ? (
+                    {canRenewEarly ? (
+                        <button
+                            onClick={openPurchase}
+                            disabled={purchasing}
+                            className="w-full py-3.5 bg-gradient-to-r from-orange-500 to-red-500 text-white text-sm font-bold rounded-xl flex justify-center items-center gap-1 shadow-lg shadow-red-500/25 transition-all disabled:opacity-70"
+                        >
+                            {purchasing ? <Loader2 className="w-4 h-4 animate-spin" /> : <><Zap className="w-4 h-4" /> Renew now</>}
+                        </button>
+                    ) : owned ? (
                         <Link
                             to={`/addons/${addon.module_key}`}
                             className="w-full py-3.5 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white text-sm font-bold rounded-xl flex justify-center items-center gap-2 shadow-lg shadow-indigo-500/25 transition-all"
@@ -369,7 +399,7 @@ const AddonDetail = () => {
                         </Link>
                     ) : isExpired ? (
                         <button
-                            onClick={() => setShowPurchaseModal(true)}
+                            onClick={openPurchase}
                             disabled={purchasing}
                             className="w-full py-3.5 bg-gradient-to-r from-orange-500 to-red-500 hover:from-orange-600 hover:to-red-600 text-white text-sm font-bold rounded-xl flex justify-center items-center gap-1 shadow-lg shadow-red-500/25 transition-all disabled:opacity-70"
                         >
@@ -379,7 +409,7 @@ const AddonDetail = () => {
                         </button>
                     ) : (
                         <button
-                            onClick={() => setShowPurchaseModal(true)}
+                            onClick={openPurchase}
                             disabled={purchasing}
                             className="w-full py-3.5 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white text-sm font-bold rounded-xl flex justify-center items-center gap-1 shadow-lg shadow-indigo-500/25 transition-all disabled:opacity-70 disabled:transform-none"
                         >
@@ -442,7 +472,7 @@ const AddonDetail = () => {
                                             {addon.price > 0 ? (
                                                 <>
                                                     <span className="text-sm font-bold text-gray-400">{getCurrencySymbol(addon.currency)}</span>
-                                                    <span className="text-3xl font-extrabold text-gray-900 dark:text-white tabular-nums">{Math.floor(Number(addon.price))}</span>
+                                                    <span className="text-3xl font-extrabold text-gray-900 dark:text-white tabular-nums">{fmtPrice(addon.price)}</span>
                                                 </>
                                             ) : (
                                                 <span className="text-3xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-green-500 to-emerald-600">Free</span>
@@ -450,7 +480,7 @@ const AddonDetail = () => {
                                         </div>
                                         {addon.price > 0 && (
                                             <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                                                {addon.isRecurring ? `Billed ${addon.recurringInterval}ly` : 'One-time payment'}
+                                                {validityText(addon)}
                                             </p>
                                         )}
                                     </div>

@@ -122,23 +122,11 @@ function initScheduler() {
                 });
             }
 
-            // Expire Addons
+            // Add-ons: remind 3 days before the end, expire ended periods (with a notice to the owner)
             try {
-                const UserAddon = require('../models/UserAddon');
-                const expiredAddons = await UserAddon.update(
-                    { status: 'expired' },
-                    {
-                        where: {
-                            status: 'active',
-                            currentPeriodEnd: {
-                                [Op.lt]: new Date()
-                            }
-                        }
-                    }
-                );
-                if (expiredAddons[0] > 0) {
-                    console.log(`Expired ${expiredAddons[0]} user addons.`);
-                }
+                const { processAddonExpiry } = require('../services/addonOrders');
+                const { reminded, expired } = await processAddonExpiry();
+                if (reminded || expired) console.log(`[ADDON-EXPIRY] ${reminded} reminder(s), ${expired} expired.`);
             } catch (addonErr) {
                 console.error("Scheduler Error Expiring Addons:", addonErr);
             }
@@ -146,6 +134,20 @@ function initScheduler() {
             console.error('Scheduler main loop error:', err);
         }
     }, 60000); // Check every 60 seconds
+
+    // ==========================================
+    // Add-on payment recovery (every 10 mins): orders that were paid at the gateway but never reached
+    // verify (tab closed, network drop, other device) are checked with the gateway and switched on.
+    // ==========================================
+    setInterval(async () => {
+        try {
+            const { reconcilePendingAddonOrders } = require('../services/addonOrders');
+            const { checked, completed } = await reconcilePendingAddonOrders();
+            if (completed) console.log(`[ADDON-RECOVERY] ${completed} of ${checked} pending order(s) completed.`);
+        } catch (err) {
+            console.error('[ADDON-RECOVERY] Error:', err.message);
+        }
+    }, 10 * 60 * 1000);
 
     // ==========================================
     // Check Expiries and Quotas (Runs every 10 mins)

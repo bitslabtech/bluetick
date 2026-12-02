@@ -664,7 +664,9 @@ async function generateAndDeliverInvoice(transactionId, options = { silent: fals
             originalPrice,
             discountAmount,
             ic.defaultGstRate || 18,
-            ic.gstType || 'exclusive',
+            // Checkout never adds GST on top, so the amount charged already includes it: always
+            // extract GST from the price (an 'exclusive' invoice would show more than the customer paid).
+            'inclusive',
             buyerState,
             ic.sellerState || '',
             ic.useIgstAlways || false

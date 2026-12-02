@@ -361,10 +361,9 @@ const InvoiceConfigPanel = () => {
                     <ToggleRow label="GST Enabled" desc="Enable GST calculation and breakdown on invoices" value={form.gstEnabled} onChange={v => updateIc('gstEnabled', v)} />
                     <ToggleRow label="Always Use IGST" desc="If disabled, auto-detects IGST (inter-state) vs CGST+SGST (intra-state) by comparing buyer/seller state" value={form.useIgstAlways} onChange={v => updateIc('useIgstAlways', v)} />
                 </div>
-                <SelectField label="GST Type" value={form.gstType} onChange={v => updateIc('gstType', v)}>
-                    <option value="exclusive">Exclusive — Price + GST (GST added on top)</option>
-                    <option value="inclusive">Inclusive — Price includes GST (GST extracted from price)</option>
-                </SelectField>
+                <div className="md:col-span-2 text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-lg px-3 py-2">
+                    Prices include GST. Customers are charged the listed price, and the invoice shows the GST contained in it.
+                </div>
                 <Input label="GST Rate (%)" type="number" value={form.defaultGstRate} onChange={v => updateIc('defaultGstRate', parseFloat(v))} placeholder="18" />
                 <Input label="HSN/SAC Code" value={form.hsnSacCode} onChange={v => updateIc('hsnSacCode', v)} placeholder="998314" />
             </Section>

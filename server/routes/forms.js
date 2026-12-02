@@ -1,6 +1,9 @@
 const express = require('express');
 const router = express.Router();
 const auth = require('../middleware/auth');
+// The Forms builder is an add-on: managing forms needs it (bought or included in the plan).
+// Public form pages and submissions stay open.
+const requireForms = require('../middleware/requireAddon')('forms');
 const Form = require('../models/Form');
 const FormResponse = require('../models/FormResponse');
 const Settings = require('../models/Settings');
@@ -11,7 +14,7 @@ const { Sequelize } = require('sequelize');
 const outbound = require('../services/outbound');
 
 // 1. Get all forms for the authenticated user
-router.get('/', auth, async (req, res) => {
+router.get('/', auth, requireForms, async (req, res) => {
     try {
         const forms = await Form.findAll({
             where: { userId: req.user.id },
@@ -78,7 +81,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // 3. Get a single form by ID (Admin/Owner view with responses)
-router.get('/admin/:id', auth, async (req, res) => {
+router.get('/admin/:id', auth, requireForms, async (req, res) => {
     try {
         const form = await Form.findOne({
             where: { id: req.params.id, userId: req.user.id },
@@ -94,7 +97,7 @@ router.get('/admin/:id', auth, async (req, res) => {
 });
 
 // 4. Create a new form
-router.post('/', auth, async (req, res) => {
+router.post('/', auth, requireForms, async (req, res) => {
     const { name, description, fields, theme, isPublished, brandConfig, formLogic, automation, restrictions, paymentConfig } = req.body;
     try {
         const form = await Form.create({
@@ -119,7 +122,7 @@ router.post('/', auth, async (req, res) => {
 });
 
 // 5. Update a form
-router.put('/:id', auth, async (req, res) => {
+router.put('/:id', auth, requireForms, async (req, res) => {
     const { name, description, fields, theme, isPublished, brandConfig, formLogic, automation, restrictions, paymentConfig } = req.body;
     try {
         const form = await Form.findOne({ where: { id: req.params.id, userId: req.user.id } });
@@ -145,7 +148,7 @@ router.put('/:id', auth, async (req, res) => {
 });
 
 // 6. Delete a form
-router.delete('/:id', auth, async (req, res) => {
+router.delete('/:id', auth, requireForms, async (req, res) => {
     try {
         const form = await Form.findOne({ where: { id: req.params.id, userId: req.user.id } });
         if (!form) return res.status(404).json({ msg: 'Form not found' });
@@ -484,7 +487,7 @@ router.post('/submit/:id', async (req, res) => {
 });
 
 // 8. Generate AI Form (Admin)
-router.post('/generate-ai', auth, async (req, res) => {
+router.post('/generate-ai', auth, requireForms, async (req, res) => {
     const { prompt } = req.body;
     try {
         if (!prompt) return res.status(400).json({ error: 'Prompt is required' });

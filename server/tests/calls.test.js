@@ -91,7 +91,7 @@ jest.mock('../models/User', () => ({
     findByPk: async () => mockStore.owner,
 }));
 jest.mock('../models/Addon', () => ({ findOne: async () => (mockStore.addon ? { id: 'addon' } : null) }));
-jest.mock('../models/UserAddon', () => ({ findOne: async () => (mockStore.addon ? { id: 'ua', currentPeriodEnd: mockStore.addonEnd ?? null } : null) }));
+jest.mock('../models/UserAddon', () => ({ findOne: async () => (mockStore.addon ? { id: 'ua', status: 'active', currentPeriodEnd: mockStore.addonEnd ?? null } : null) }));
 jest.mock('../models/DeviceToken', () => ({
     findAll: async ({ where }) => mockStore.devices.filter((d) => where.userId[require('sequelize').Op.in].includes(d.userId)),
     destroy: async () => 0,

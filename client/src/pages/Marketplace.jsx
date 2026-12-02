@@ -6,7 +6,9 @@ import { toast } from 'react-hot-toast';
 import { Link } from 'react-router-dom';
 import TopHeader from '../components/TopHeader';
 
-const getCurrencySymbol = (c) => ({ USD: '$', INR: '₹', EUR: '€', GBP: '£', AUD: 'A$', SGD: 'S$' }[c] || c || '$');
+const getCurrencySymbol = (c) => ({ USD: '$', INR: '₹', EUR: '€', GBP: '£', AUD: 'A$', SGD: 'S$' }[c] || c || '₹');
+// The exact price charged (no rounding down)
+const fmtPrice = (p) => { const n = Number(p) || 0; return Number.isInteger(n) ? n.toLocaleString() : n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
 
 const Marketplace = () => {
     const { user } = useAuth();
@@ -187,7 +189,7 @@ const Marketplace = () => {
                                         <div className={`absolute top-0 right-0 bg-green-500 text-white ${isMobileGridView ? 'text-[10px] px-2 py-1' : 'text-xs px-4 py-1.5'} font-bold rounded-bl-xl z-20 flex flex-col items-center shadow-sm`}>
                                             <div className="flex items-center gap-1">
                                                 <CheckCircle className="w-3.5 h-3.5" />
-                                                <span className={isMobileGridView ? "hidden sm:inline" : ""}>Installed</span>
+                                                <span className={isMobileGridView ? "hidden sm:inline" : ""}>{ownedAddon?.source === 'plan' ? 'In your plan' : 'Installed'}</span>
                                             </div>
                                             {daysLeft !== null && (
                                                 <span className="text-[9px] opacity-90 mt-0.5 uppercase tracking-wider block text-center hidden sm:block">
@@ -230,10 +232,10 @@ const Marketplace = () => {
                                                 <div className="flex items-baseline gap-1">
                                                     <span className="text-xs font-bold text-gray-400 dark:text-gray-500">{getCurrencySymbol(addon.currency)}</span>
                                                     <span className="text-lg font-black text-gray-900 dark:text-white tabular-nums tracking-tight">
-                                                        {Math.floor(Number(addon.price))}
+                                                        {fmtPrice(addon.price)}
                                                     </span>
                                                     <span className="text-[10px] text-gray-500 font-medium">
-                                                        /{addon.isRecurring ? addon.recurringInterval.substring(0, 2).toLowerCase() : 'ot'}
+                                                        {addon.isRecurring ? (addon.recurringInterval === 'year' ? '/yr' : '/mo') : 'one-time'}
                                                     </span>
                                                 </div>
                                             ) : (

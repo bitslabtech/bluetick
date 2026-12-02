@@ -78,12 +78,10 @@ router.get('/stats', async (req, res) => {
             if (universalFlow) {
                 hasActiveBots = true;
             } else {
-                const aiAddon = await Addon.findOne({ where: { module_key: 'ai_bot', isActive: true } });
-                if (aiAddon) {
-                    const activeAi = await UserAddon.findOne({ where: { userId, addonId: aiAddon.id, status: 'active' } });
-                    const isAiExpired = activeAi?.currentPeriodEnd && new Date(activeAi.currentPeriodEnd) < new Date();
-                    if (activeAi && !isAiExpired) {
-                        const config = activeAi.config || {};
+                const aiAccess = await require('../utils/addonAccess').getAddonAccess(userId, 'ai_bot');
+                if (aiAccess.addon) {
+                    if (aiAccess.active) {
+                        const config = aiAccess.userAddon?.config || {};
                         const mode = config.operatingMode || 'always';
                         let isEffectivelyActive = true;
                         if (mode === 'manual') {
