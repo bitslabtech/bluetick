@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import DOMPurify from 'dompurify';
 import TrialBanner from '../components/TrialBanner';
 import axios from 'axios';
-import { X, Trash2, MoreVertical, History, Edit, Eye, ShieldCheck, User, ChevronDown, ChevronUp, Plus, CreditCard, Activity, Server, DollarSign, Share2, Zap, ExternalLink, Users, Store, FileText, AlertCircle, CheckCircle2, ExternalLink as LinkIcon } from 'lucide-react';
+import { X, Trash2, MoreVertical, History, Edit, Eye, ShieldCheck, User, ChevronDown, ChevronUp, Plus, CreditCard, Activity, Server, DollarSign, Share2, Zap, ExternalLink, Users, Store, FileText, AlertCircle, CheckCircle2, LogIn, ExternalLink as LinkIcon } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { Navigate } from 'react-router-dom';
 import AdminHeader from '../components/AdminHeader';
@@ -244,125 +244,119 @@ const AdminUsers = () => {
                     </div>
                 </div>
 
-                {/* Content Card */}
-                <div className="bg-white dark:bg-surface-dark rounded-xl border border-slate-200 dark:border-white/5 shadow-sm overflow-hidden">
-                    <div className="overflow-x-auto min-h-[400px]">
-                        <table className="w-full text-left">
-                            <thead className="bg-slate-50 dark:bg-white/5 text-[11px] uppercase tracking-wider font-bold text-slate-500 dark:text-text-secondary">
-                                <tr>
-                                    <th className="px-4 md:px-6 py-4">User</th>
-                                    <th className="px-4 md:px-6 py-4">Company</th>
-                                    <th className="px-4 md:px-6 py-4">Role</th>
-                                    <th className="px-4 md:px-6 py-4">Current Plan</th>
-                                    <th className="px-4 md:px-6 py-4">Plan Expiry</th>
-                                    <th className="px-4 md:px-6 py-4">Last Login</th>
-                                    <th className="px-4 md:px-6 py-4">Consent</th>
-                                    <th className="px-4 md:px-6 py-4 w-10"></th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100 dark:divide-white/5 text-sm">
-                                {loading ? (
-                                    <tr><td colSpan="8" className="p-4 md:p-8 text-center text-slate-500">Loading users...</td></tr>
-                                ) : filteredUsers.length === 0 ? (
-                                    <tr><td colSpan="8" className="p-4 md:p-8 text-center text-slate-500">No users found matching "{searchTerm}"</td></tr>
-                                ) : (
-                                    filteredUsers.map((u) => (
+                {/* User list: 4 columns that fit the screen, so actions never need a sideways scroll */}
+                <div className="bg-white dark:bg-surface-dark rounded-xl border border-slate-200 dark:border-white/5 shadow-sm">
+                    <table className="w-full text-left table-fixed">
+                        <thead className="bg-slate-50 dark:bg-white/5 text-[11px] uppercase tracking-wider font-bold text-slate-500 dark:text-text-secondary">
+                            <tr>
+                                <th className="px-3 md:px-5 py-3 rounded-tl-xl">User</th>
+                                <th className="px-3 md:px-5 py-3 w-44 hidden md:table-cell">Plan</th>
+                                <th className="px-3 md:px-5 py-3 w-36 hidden lg:table-cell">Activity</th>
+                                <th className="px-3 md:px-5 py-3 w-[132px] sm:w-[250px] rounded-tr-xl"><span className="sr-only">Actions</span></th>
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-white/5 text-sm">
+                            {loading ? (
+                                <tr><td colSpan="4" className="p-4 md:p-8 text-center text-slate-500">Loading users...</td></tr>
+                            ) : filteredUsers.length === 0 ? (
+                                <tr><td colSpan="4" className="p-4 md:p-8 text-center text-slate-500">No users found matching "{searchTerm}"</td></tr>
+                            ) : (
+                                filteredUsers.map((u) => {
+                                    const plan = availablePlans.find(p => p.name === u.plan);
+                                    const colorMap = {
+                                        blue: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:border-blue-900/50',
+                                        purple: 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-900/30 dark:text-purple-400 dark:border-purple-900/50',
+                                        amber: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-900/30 dark:text-amber-400 dark:border-amber-900/50',
+                                        green: 'bg-green-50 text-green-700 border-green-200 dark:bg-green-900/30 dark:text-green-400 dark:border-green-900/50',
+                                        red: 'bg-red-50 text-red-700 border-red-200 dark:bg-red-900/30 dark:text-red-400 dark:border-red-900/50',
+                                        indigo: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-900/30 dark:text-indigo-400 dark:border-indigo-900/50',
+                                        pink: 'bg-pink-50 text-pink-700 border-pink-200 dark:bg-pink-900/30 dark:text-pink-400 dark:border-pink-900/50',
+                                        slate: 'bg-slate-50 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+                                    };
+                                    // Pending = signed up but has not paid or started a trial. The stored plan name is
+                                    // only a placeholder ("Free"), so never show it as if it were their plan.
+                                    const isPending = u.planStatus === 'Pending';
+                                    const planBadge = (
+                                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-bold border max-w-full truncate ${isPending ? colorMap.amber : (colorMap[plan?.color] || colorMap.blue)}`}>
+                                            {isPending ? 'Pending payment' : (u.plan || 'Free')}
+                                            {u.planStatus === 'Trial' && <span className="text-[9px] opacity-70">(Trial)</span>}
+                                        </span>
+                                    );
+                                    return (
                                         <tr key={u.id} className={`hover:bg-slate-50 dark:hover:bg-white/5 transition-colors ${u.status === 'deleted' ? 'opacity-50' : ''}`}>
-                                            {/* User Info */}
-                                            <td className="px-4 md:px-6 py-4">
-                                                <div className="font-bold text-slate-900 dark:text-white text-[15px]">{u.name}</div>
-                                                <div className="text-slate-500 text-xs mt-0.5">{u.email}</div>
-                                                {u.status === 'deleted' && <span className="text-[10px] text-red-500 font-bold uppercase tracking-wider">Deleted</span>}
-                                            </td>
-
-                                            {/* Company */}
-                                            <td className="px-4 md:px-6 py-4 text-slate-600 dark:text-slate-300">
-                                                {u.company || '-'}
-                                            </td>
-
-                                            {/* Role Badge */}
-                                            <td className="px-4 md:px-6 py-4">
-                                                {u.isAdmin ? (
-                                                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300">
-                                                        <ShieldCheck className="w-3 h-3" /> Superadmin
-                                                    </span>
-                                                ) : (
-                                                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-slate-400">
-                                                        <User className="w-3 h-3" /> User
-                                                    </span>
-                                                )}
-                                            </td>
-
-                                            {/* Current Plan */}
-                                            <td className="px-4 md:px-6 py-4">
-                                                {(() => {
-                                                    const plan = availablePlans.find(p => p.name === u.plan);
-                                                    const color = plan?.color || 'blue';
-                                                    const colorMap = {
-                                                        blue: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:border-blue-900/50',
-                                                        purple: 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-900/30 dark:text-purple-400 dark:border-purple-900/50',
-                                                        amber: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-900/30 dark:text-amber-400 dark:border-amber-900/50',
-                                                        green: 'bg-green-50 text-green-700 border-green-200 dark:bg-green-900/30 dark:text-green-400 dark:border-green-900/50',
-                                                        red: 'bg-red-50 text-red-700 border-red-200 dark:bg-red-900/30 dark:text-red-400 dark:border-red-900/50',
-                                                        indigo: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-900/30 dark:text-indigo-400 dark:border-indigo-900/50',
-                                                        pink: 'bg-pink-50 text-pink-700 border-pink-200 dark:bg-pink-900/30 dark:text-pink-400 dark:border-pink-900/50',
-                                                        slate: 'bg-slate-50 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
-                                                    };
-                                                    // Pending = signed up but has not paid or started a trial. The stored plan name is
-                                                    // only a placeholder ("Free"), so never show it as if it were their plan.
-                                                    const isPending = u.planStatus === 'Pending';
-                                                    const styleClass = isPending ? colorMap['amber'] : (colorMap[color] || colorMap['blue']);
-                                                    return (
-                                                        <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold border ${styleClass}`}>
-                                                            {isPending ? 'Pending payment' : (u.plan || 'Free')}
-                                                            {u.planStatus === 'Trial' && <span className="text-[9px] opacity-70 ml-0.5">(Trial)</span>}
+                                            {/* User: name, email, company, role, consent */}
+                                            <td className="px-3 md:px-5 py-3 min-w-0">
+                                                <div className="flex items-center gap-2 min-w-0">
+                                                    <span className="font-bold text-slate-900 dark:text-white text-[15px] truncate">{u.name}</span>
+                                                    {u.isAdmin && (
+                                                        <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300">
+                                                            <ShieldCheck className="w-3 h-3" /> Superadmin
                                                         </span>
-                                                    );
-                                                })()}
+                                                    )}
+                                                    {u.status === 'deleted' && <span className="shrink-0 text-[10px] text-red-500 font-bold uppercase tracking-wider">Deleted</span>}
+                                                </div>
+                                                <div className="text-slate-500 text-xs mt-0.5 truncate" title={u.email}>{u.email}</div>
+                                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1 text-xs text-slate-500 dark:text-slate-400">
+                                                    {u.company && <span className="truncate max-w-full">{u.company}</span>}
+                                                    {u.consentLog ? (
+                                                        <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400" title="Consent recorded">
+                                                            <CheckCircle2 className="w-3 h-3" /> Consent
+                                                        </span>
+                                                    ) : (
+                                                        <span className="text-slate-400 dark:text-slate-500" title="Signed up before consent was versioned">Pre-versioning</span>
+                                                    )}
+                                                </div>
+                                                {/* Plan and activity move here on small screens */}
+                                                <div className="md:hidden mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                                                    {planBadge}
+                                                    <span>Login: {u.lastLogin ? formatDate(u.lastLogin) : 'Never'}</span>
+                                                </div>
                                             </td>
 
-                                            {/* Plan Expiry */}
-                                            <td className="px-4 md:px-6 py-4 text-slate-600 dark:text-slate-300">
-                                                {u.planExpiry ? formatDate(u.planExpiry) : 'N/A'}
+                                            {/* Plan + expiry */}
+                                            <td className="px-3 md:px-5 py-3 hidden md:table-cell">
+                                                {planBadge}
+                                                <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                                                    {u.planExpiry ? `Expires ${formatDate(u.planExpiry)}` : 'No expiry'}
+                                                </div>
+                                                <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 lg:hidden">
+                                                    Login: {u.lastLogin ? formatDate(u.lastLogin) : 'Never'}
+                                                </div>
                                             </td>
 
-                                            {/* Last Login */}
-                                            <td className="px-4 md:px-6 py-4 text-slate-600 dark:text-slate-300">
-                                                {u.lastLogin ? formatDate(u.lastLogin) : 'Never'}
+                                            {/* Last login */}
+                                            <td className="px-3 md:px-5 py-3 hidden lg:table-cell text-xs text-slate-600 dark:text-slate-300">
+                                                <div className="text-[10px] uppercase tracking-wider font-bold text-slate-400">Last login</div>
+                                                <div className="mt-0.5">{u.lastLogin ? formatDate(u.lastLogin) : 'Never'}</div>
                                             </td>
 
-                                            {/* Consent */}
-                                            <td className="px-4 md:px-6 py-4">
-                                                {u.consentLog ? (
-                                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/30">
-                                                        <CheckCircle2 className="w-3 h-3" />
-                                                        Recorded
-                                                    </span>
-                                                ) : (
-                                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-white/5 text-slate-400 dark:text-slate-500">
-                                                        Pre-versioning
-                                                    </span>
-                                                )}
-                                            </td>
-
-                                            {/* Actions */}
-                                            <td className="px-4 md:px-6 py-4 relative">
-                                                <div className="flex items-center justify-end gap-2">
-                                                    <button onClick={() => handleViewUser(u)} className="p-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 dark:bg-blue-900/30 dark:text-blue-400 dark:hover:bg-blue-900/50 rounded-lg transition-colors flex items-center gap-1.5 text-xs font-bold px-3 shadow-sm border border-blue-200 dark:border-blue-800">
-                                                        <Eye className="w-4 h-4" /> View
+                                            {/* Actions: View and Impersonate always visible, the rest in the menu */}
+                                            <td className="px-3 md:px-5 py-3">
+                                                <div className="flex items-center justify-end gap-1.5">
+                                                    <button onClick={() => handleViewUser(u)} title="View" className="flex items-center gap-1.5 text-xs font-bold px-2.5 py-1.5 rounded-lg shadow-sm border bg-blue-50 text-blue-600 hover:bg-blue-100 border-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:hover:bg-blue-900/50 dark:border-blue-800 transition-colors">
+                                                        <Eye className="w-4 h-4" /> <span className="hidden sm:inline">View</span>
                                                     </button>
+                                                    {!u.isAdmin && u.status !== 'deleted' && (
+                                                        <button onClick={() => handleImpersonate(u)} title="Impersonate" className="flex items-center gap-1.5 text-xs font-bold px-2.5 py-1.5 rounded-lg shadow-sm border bg-amber-50 text-amber-700 hover:bg-amber-100 border-amber-200 dark:bg-amber-900/20 dark:text-amber-400 dark:hover:bg-amber-900/40 dark:border-amber-800/50 transition-colors">
+                                                            <LogIn className="w-4 h-4" /> <span className="hidden sm:inline">Impersonate</span>
+                                                        </button>
+                                                    )}
                                                     {/* No action menu for superadmin rows */}
                                                     {!u.isAdmin && (
                                                         <button
                                                             onClick={(e) => {
                                                                 e.stopPropagation();
+                                                                // The menu is position: fixed, so use viewport coordinates and keep it on screen.
                                                                 const rect = e.currentTarget.getBoundingClientRect();
+                                                                const menuW = 208, menuH = 280;
+                                                                const top = rect.bottom + menuH > window.innerHeight ? Math.max(8, rect.top - menuH - 10) : rect.bottom;
                                                                 setActiveMenu(activeMenu?.id === u.id ? null : {
                                                                     id: u.id,
-                                                                    top: rect.bottom + window.scrollY,
-                                                                    left: rect.left + window.scrollX - 200
+                                                                    top,
+                                                                    left: Math.max(8, Math.min(rect.right - menuW, window.innerWidth - menuW - 8))
                                                                 });
                                                             }}
+                                                            title="More actions"
                                                             className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded transition-colors"
                                                         >
                                                             <MoreVertical className="w-5 h-5" />
@@ -371,11 +365,11 @@ const AdminUsers = () => {
                                                 </div>
                                             </td>
                                         </tr>
-                                    ))
-                                )}
-                            </tbody>
-                        </table>
-                    </div>
+                                    );
+                                })
+                            )}
+                        </tbody>
+                    </table>
                 </div>
 
                 {/* Floating Action Menu */}
