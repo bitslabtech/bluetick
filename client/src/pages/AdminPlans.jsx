@@ -26,7 +26,7 @@ const AdminPlans = () => {
     const [availableAddons, setAvailableAddons] = useState([]);
 
     // ────── Meta Rates State ──────
-    const [metaRatesForm, setMetaRatesForm] = useState({ marketing: '', utility: '', authentication: '', currency: 'INR', symbol: '₹', country: 'India' });
+    const [metaRatesForm, setMetaRatesForm] = useState({ marketing: '', utility: '', authentication: '', authenticationInternational: '', serviceAfterFree: '', gstPercent: '18', currency: 'INR', symbol: '₹', country: 'India' });
     const [metaRatesLoading, setMetaRatesLoading] = useState(false);
     const [metaRatesSaving, setMetaRatesSaving] = useState(false);
     const [metaRatesLastUpdated, setMetaRatesLastUpdated] = useState(null);
@@ -70,6 +70,9 @@ const AdminPlans = () => {
                     marketing: res.data.rates?.marketing || '',
                     utility: res.data.rates?.utility || '',
                     authentication: res.data.rates?.authentication || '',
+                    authenticationInternational: res.data.authenticationInternational ?? '',
+                    serviceAfterFree: res.data.serviceAfterFree ?? '',
+                    gstPercent: res.data.gstPercent ?? '18',
                     currency: res.data.currency || 'INR',
                     symbol: res.data.symbol || '₹',
                     country: res.data.country || 'India',
@@ -340,7 +343,9 @@ const AdminPlans = () => {
 
                                     <div className="border-t border-slate-100 dark:border-white/5 pt-4 space-y-3">
                                         <p className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Per-Message Rates</p>
-                                        {[{ key: 'marketing', label: 'Marketing' }, { key: 'utility', label: 'Utility' }, { key: 'authentication', label: 'Authentication' }].map(({ key, label }) => (
+                                        <p className="text-[11px] text-slate-400 dark:text-slate-500">Enter Meta's list rates before GST. The Usage &amp; Spend page adds GST on top.</p>
+                                        {[{ key: 'marketing', label: 'Marketing' }, { key: 'utility', label: 'Utility' }, { key: 'authentication', label: 'Authentication' },
+                                          { key: 'authenticationInternational', label: 'Auth (international)' }, { key: 'serviceAfterFree', label: 'Service (after 1,000 free)' }].map(({ key, label }) => (
                                             <div key={key} className="flex items-center gap-3">
                                                 <span className="w-32 text-sm font-semibold text-slate-700 dark:text-slate-300 shrink-0">{label}</span>
                                                 <div className="relative flex-1">
@@ -358,8 +363,18 @@ const AdminPlans = () => {
                                             </div>
                                         ))}
                                         <div className="flex items-center gap-3">
-                                            <span className="w-32 text-sm font-semibold text-slate-700 dark:text-slate-300 shrink-0">Service</span>
-                                            <span className="px-3 py-2 rounded-lg bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400 text-sm font-bold border border-emerald-100 dark:border-emerald-500/20">Free (always)</span>
+                                            <span className="w-32 text-sm font-semibold text-slate-700 dark:text-slate-300 shrink-0">GST %</span>
+                                            <div className="relative flex-1">
+                                                <input
+                                                    type="number"
+                                                    step="0.01"
+                                                    min="0"
+                                                    value={metaRatesForm.gstPercent}
+                                                    onChange={e => setMetaRatesForm(f => ({ ...f, gstPercent: e.target.value }))}
+                                                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-sm font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0088cc]/40"
+                                                    placeholder="18"
+                                                />
+                                            </div>
                                         </div>
                                     </div>
 

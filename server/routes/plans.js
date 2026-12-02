@@ -136,10 +136,18 @@ router.use(auth, admin);
 // Rates are stored in SystemConfig.settings.metaRatesCache and cached in-memory for 24h.
 router.post('/meta-rates', async (req, res) => {
     try {
-        const { marketing, utility, authentication, currency, symbol, country } = req.body;
+        const { marketing, utility, authentication, currency, symbol, country,
+            serviceAfterFree, authenticationInternational, gstPercent } = req.body;
 
         if (!marketing || !utility || !authentication) {
             return res.status(400).json({ error: 'marketing, utility, and authentication rates are required' });
+        }
+
+        // Optional numbers used by the Usage & Spend page estimate; blank means "not set".
+        const optNum = (v) => (v === undefined || v === null || String(v).trim() === '' ? null : Number(v));
+        const extra = { serviceAfterFree: optNum(serviceAfterFree), authenticationInternational: optNum(authenticationInternational), gstPercent: optNum(gstPercent) };
+        for (const [k, v] of Object.entries(extra)) {
+            if (v !== null && (!Number.isFinite(v) || v < 0)) return res.status(400).json({ error: `${k} must be a number of 0 or more` });
         }
 
         const rates = {
@@ -153,7 +161,11 @@ router.post('/meta-rates', async (req, res) => {
                 utility: String(utility),
                 authentication: String(authentication),
                 service: 'Free'
-            }
+            },
+            // Rates above exclude GST; Meta adds GST (18% in India) on its invoice.
+            serviceAfterFree: extra.serviceAfterFree,
+            authenticationInternational: extra.authenticationInternational,
+            gstPercent: extra.gstPercent ?? 18
         };
 
         await persistMetaRates(rates);

@@ -3,6 +3,7 @@ const { Op } = require('sequelize');
 const User = require('../models/User');
 const Settings = require('../models/Settings');
 const WaUsageDaily = require('../models/WaUsageDaily');
+const SystemConfig = require('../models/SystemConfig');
 
 const GRAPH = `https://graph.facebook.com/${process.env.META_GRAPH_VERSION || 'v25.0'}`;
 const CHUNK_DAYS = 30;
@@ -25,6 +26,31 @@ const CATEGORY_LABELS = {
 };
 const titleCase = (s) => String(s || 'Other').toLowerCase().replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase());
 
+// Superadmin's Meta rate card (Plans > Meta Rates). Rates exclude GST. Used to estimate spend when
+// Meta won't share COST for an account. Only the card's own country is priced (Meta charges by recipient country).
+async function loadRateCard() {
+    try {
+        const card = (await SystemConfig.getConfig())?.settings?.metaRatesCache;
+        if (!card?.rates) return null;
+        const num = (v) => (v === null || v === undefined || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
+        const r = card.rates;
+        return {
+            currency: card.currency || 'INR',
+            countryCode: /india/i.test(card.country || 'India') ? 'IN' : null,
+            gstPercent: num(card.gstPercent) ?? 18,
+            updatedAt: card.updatedAt || card.persistedAt || null,
+            byCategory: {
+                MARKETING: num(r.marketing),
+                MARKETING_LITE: num(r.marketing),
+                UTILITY: num(r.utility),
+                AUTHENTICATION: num(r.authentication),
+                AUTHENTICATION_INTERNATIONAL: num(card.authenticationInternational),
+                SERVICE: num(card.serviceAfterFree) ?? num(r.service)
+            }
+        };
+    } catch { return null; }
+}
+
 // Manual (key-based) connections store credentials in Settings; embedded signup stores them on User.
 async function getCredentials(userId) {
     const settings = await Settings.findOne({ where: { userId }, attributes: ['metaAccessToken', 'metaBusinessAccountId'] });
@@ -44,9 +70,10 @@ function isFree(row, costKnown) {
     return String(row.pricingType || '').startsWith('FREE') || (costKnown && Number(row.cost) === 0);
 }
 
-async function fetchChunk(wabaId, token, startTs, endTs) {
+async function fetchChunk(wabaId, token, startTs, endTs, withCost = true) {
+    const metrics = withCost ? '["COST","VOLUME"]' : '["VOLUME"]';
     const fields = `pricing_analytics.start(${startTs}).end(${endTs}).granularity(DAILY)` +
-        `.metric_types(["COST","VOLUME"]).dimensions(["PRICING_CATEGORY","PRICING_TYPE","COUNTRY"])`;
+        `.metric_types(${metrics}).dimensions(["PRICING_CATEGORY","PRICING_TYPE","COUNTRY"])`;
     const res = await axios.get(`${GRAPH}/${wabaId}`, { params: { fields, access_token: token }, timeout: 20000 });
     const blocks = res.data?.pricing_analytics?.data || [];
     return blocks.flatMap(b => b.data_points || []);
@@ -59,6 +86,19 @@ async function fetchCurrency(wabaId, token) {
     } catch { return null; }
 }
 
+// Meta can refuse the COST metric for an account ("Application does not have permission for this action",
+// code 10 / 200) while still returning VOLUME. Remember that per WABA for a day so we don't ask twice per sync.
+const COST_DENIED_TTL_MS = 24 * 60 * 60 * 1000;
+const costDenied = new Map(); // wabaId -> timestamp
+const isPermissionError = (err) => [10, 200].includes(err.response?.data?.error?.code) ||
+    /does not have permission/i.test(err.response?.data?.error?.message || '');
+const costIsDenied = (wabaId) => {
+    const at = costDenied.get(wabaId);
+    if (at && Date.now() - at < COST_DENIED_TTL_MS) return true;
+    costDenied.delete(wabaId);
+    return false;
+};
+
 // Pull [from, to] (YYYY-MM-DD) from Meta and replace our stored snapshot for that window.
 async function syncRange(userId, from, to) {
     const creds = await getCredentials(userId);
@@ -67,6 +107,7 @@ async function syncRange(userId, from, to) {
     const currency = await fetchCurrency(creds.wabaId, creds.token);
     const rows = [];
     let sawPoints = false, sawCost = false;
+    let withCost = !costIsDenied(creds.wabaId);
     try {
         let cursor = startOfDayUtc(from);
         const end = startOfDayUtc(to);
@@ -74,7 +115,16 @@ async function syncRange(userId, from, to) {
             const chunkEnd = new Date(Math.min(end.getTime(), cursor.getTime() + (CHUNK_DAYS - 1) * 86400000));
             const startTs = Math.floor(cursor.getTime() / 1000);
             const endTs = Math.floor(chunkEnd.getTime() / 1000) + 86399;
-            const points = await fetchChunk(creds.wabaId, creds.token, startTs, endTs);
+            let points;
+            try {
+                points = await fetchChunk(creds.wabaId, creds.token, startTs, endTs, withCost);
+            } catch (err) {
+                if (!withCost || !isPermissionError(err)) throw err;
+                // COST refused: fall back to volume-only so counts still show; the page says prices aren't shared.
+                withCost = false;
+                costDenied.set(creds.wabaId, Date.now());
+                points = await fetchChunk(creds.wabaId, creds.token, startTs, endTs, false);
+            }
             for (const p of points) {
                 sawPoints = true;
                 if (p.cost !== undefined && p.cost !== null) sawCost = true;
@@ -94,7 +144,9 @@ async function syncRange(userId, from, to) {
         }
     } catch (err) {
         const meta = err.response?.data?.error;
-        return { ok: false, reason: meta?.code === 190 ? 'token_expired' : 'meta_error', detail: meta?.message || err.message };
+        const detail = meta?.message || err.message;
+        console.error(`[USAGE-SYNC] user ${userId} waba ${creds.wabaId}: Meta error ${meta?.code ?? '-'}: ${detail}`);
+        return { ok: false, reason: meta?.code === 190 ? 'token_expired' : 'meta_error', detail };
     }
 
     // Merge duplicate keys (Meta can return the same dimensions more than once per day), then replace the window.
@@ -106,7 +158,7 @@ async function syncRange(userId, from, to) {
     }
     await WaUsageDaily.destroy({ where: { userId, date: { [Op.between]: [from, to] } } });
     if (merged.size) await WaUsageDaily.bulkCreate([...merged.values()]);
-    return { ok: true, rows: merged.size, currency, costMissing: sawPoints && !sawCost };
+    return { ok: true, rows: merged.size, currency, costMissing: !withCost || (sawPoints && !sawCost) };
 }
 
 // Sync only when this range's snapshot is stale; concurrent callers share one run.
@@ -154,6 +206,10 @@ async function getUsageSummary(userId, rawFrom, rawTo, opts = {}) {
     const currency = rows.find(r => r.currency)?.currency || null;
 
     const costKnown = !sync?.costMissing;
+    // Meta withheld COST: estimate from the rate card when it is in the account's currency.
+    const card = costKnown ? null : await loadRateCard();
+    const estimate = !!card && (!currency || currency === card.currency);
+    let unpricedVolume = 0;
 
     // Free allowance: first 1,000 service messages per number per calendar month, applied chronologically.
     // A row that Meta priced at 0 is entirely free; a priced row is free only for the part still inside the allowance.
@@ -176,10 +232,20 @@ async function getUsageSummary(userId, rawFrom, rawTo, opts = {}) {
     const byCategory = new Map();
     const daily = new Map();
     for (const r of rows) {
-        const cost = Number(r.cost), vol = Number(r.volume);
+        const vol = Number(r.volume);
+        const freeVol = freePart.has(r.id) ? freePart.get(r.id) : (isFree(r, costKnown) ? vol : 0);
+        let cost = Number(r.cost);
+        if (estimate) {
+            cost = 0;
+            const paidVol = vol - freeVol;
+            const rate = card.byCategory[r.pricingCategory];
+            if (paidVol > 0) {
+                if (rate === null || rate === undefined || r.country !== card.countryCode) unpricedVolume += paidVol;
+                else cost = paidVol * rate;
+            }
+        }
         spend += cost; volume += vol;
-        if (freePart.has(r.id)) { free += freePart.get(r.id); paid += vol - freePart.get(r.id); }
-        else if (isFree(r, costKnown)) free += vol; else paid += vol;
+        free += freeVol; paid += vol - freeVol;
 
         const catKey = String(r.pricingType).startsWith('FREE') ? 'FREE' : (r.pricingCategory || 'OTHER');
         const c = byCategory.get(catKey) || { key: catKey, volume: 0, cost: 0 };
@@ -206,14 +272,23 @@ async function getUsageSummary(userId, rawFrom, rawTo, opts = {}) {
     const { byFeature, loggedDelivered } = await require('../services/outbound/metrics')
         .byFeature({ ownerId: userId, start: fromDate, end: new Date(toDate.getTime() + 1), includePlatform: true });
 
+    const costSource = costKnown ? 'meta' : (estimate ? 'rate_card' : 'none');
+    // Meta's rates and COST exclude tax; Facebook India adds GST (18%) to INR invoices.
+    const gstPercent = (currency || card?.currency) === 'INR' && costSource !== 'none' ? (card?.gstPercent ?? (await loadRateCard())?.gstPercent ?? 18) : 0;
+    const gst = spend * gstPercent / 100;
+
     return {
         connected: true,
-        currency,
+        currency: currency || (estimate ? card.currency : null),
         range: { from, to },
         syncedAt: sync?.at ? new Date(sync.at).toISOString() : null,
         syncError: sync?.error || null,
-        costAvailable: costKnown,
-        totals: { spend, volume, paid, free },
+        costAvailable: costSource !== 'none',
+        costSource,
+        rateCardUpdatedAt: estimate ? card.updatedAt : null,
+        unpricedVolume,
+        gstPercent,
+        totals: { spend, gst, payable: spend + gst, volume, paid, free },
         byCategory: [...byCategory.values()]
             .map(c => ({ ...c, label: c.key === 'FREE' ? 'Free messages' : (CATEGORY_LABELS[c.key] || titleCase(c.key)) }))
             .sort((a, b) => b.cost - a.cost || b.volume - a.volume),

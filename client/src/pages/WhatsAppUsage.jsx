@@ -73,6 +73,11 @@ export default function WhatsAppUsage() {
         } catch { return `${data.currency} ${v.toFixed(2)}`; }
     };
     const num = (n) => Number(n || 0).toLocaleString();
+    // Meta sometimes won't share prices for an account; show a dash instead of a misleading 0.
+    const noCost = data?.costAvailable === false;
+    const estimated = data?.costSource === 'rate_card';
+    const gstPct = data?.gstPercent || 0;
+    const spendText = (n) => (noCost ? '—' : money(n));
 
     const totals = data?.totals || { spend: 0, volume: 0, paid: 0, free: 0 };
     const allowance = data?.freeAllowance;
@@ -153,11 +158,24 @@ export default function WhatsAppUsage() {
                     </div>
                 )}
 
+                {estimated && (
+                    <div className="flex items-start gap-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800/40 rounded-2xl p-4 mb-6">
+                        <Info className="w-5 h-5 text-blue-500 shrink-0 mt-0.5" />
+                        <p className="text-sm text-blue-700 dark:text-blue-300">
+                            Meta does not share exact amounts for this account, so these amounts are estimated from Meta's published India rates
+                            {gstPct > 0 && ` plus ${gstPct}% GST`}. Message counts are exact. Your final charges are in{' '}
+                            <a href={BILLING_HUB_URL} target="_blank" rel="noopener noreferrer" className="underline">Meta Billing Hub</a>.
+                            {data.unpricedVolume > 0 && ` ${num(data.unpricedVolume)} paid messages to numbers outside India are not included in the estimate.`}
+                        </p>
+                    </div>
+                )}
+
                 {data && data.costAvailable === false && (
                     <div className="flex items-start gap-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800/40 rounded-2xl p-4 mb-6">
                         <Info className="w-5 h-5 text-blue-500 shrink-0 mt-0.5" />
                         <p className="text-sm text-blue-700 dark:text-blue-300">
-                            Meta does not share prices for this account (it is billed through a partner). Message counts are accurate; check your provider for amounts.
+                            Meta does not share message prices for this account with OneDash, so amounts are not shown. Message counts are accurate; see the amounts you were charged in{' '}
+                            <a href={BILLING_HUB_URL} target="_blank" rel="noopener noreferrer" className="underline">Meta Billing Hub</a>.
                         </p>
                     </div>
                 )}
@@ -165,9 +183,11 @@ export default function WhatsAppUsage() {
                 {!error && (
                     <>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
-                            <StatCard icon={Wallet} tone="indigo" label="Estimated spend" loading={loading}
-                                value={money(totals.spend)}
-                                sub={data?.range ? `${data.range.from} to ${data.range.to}` : null} />
+                            <StatCard icon={Wallet} tone="indigo" label={gstPct > 0 ? 'Estimated spend (incl. GST)' : 'Estimated spend'} loading={loading}
+                                value={spendText(gstPct > 0 ? totals.payable : totals.spend)}
+                                sub={gstPct > 0 && !noCost
+                                    ? `${money(totals.spend)} + ${money(totals.gst)} GST (${gstPct}%)`
+                                    : (data?.range ? `${data.range.from} to ${data.range.to}` : null)} />
                             <StatCard icon={Send} tone="blue" label="Paid messages" loading={loading}
                                 value={num(totals.paid)}
                                 sub={`${num(totals.volume)} delivered in total`} />
@@ -214,14 +234,28 @@ export default function WhatsAppUsage() {
                                                 <tr key={c.key}>
                                                     <td className="py-2.5 text-slate-800 dark:text-slate-200">{c.label}</td>
                                                     <td className="py-2.5 text-right text-slate-600 dark:text-slate-300">{num(c.volume)}</td>
-                                                    <td className="py-2.5 text-right font-semibold text-slate-900 dark:text-white">{c.key === 'FREE' ? 'Free' : money(c.cost)}</td>
+                                                    <td className="py-2.5 text-right font-semibold text-slate-900 dark:text-white">{c.key === 'FREE' ? 'Free' : spendText(c.cost)}</td>
                                                 </tr>
                                             ))}
                                             <tr>
-                                                <td className="pt-3 font-bold text-slate-900 dark:text-white">Total</td>
+                                                <td className="pt-3 font-bold text-slate-900 dark:text-white">{gstPct > 0 && !noCost ? 'Subtotal' : 'Total'}</td>
                                                 <td className="pt-3 text-right font-bold text-slate-900 dark:text-white">{num(totals.volume)}</td>
-                                                <td className="pt-3 text-right font-bold text-slate-900 dark:text-white">{money(totals.spend)}</td>
+                                                <td className="pt-3 text-right font-bold text-slate-900 dark:text-white">{spendText(totals.spend)}</td>
                                             </tr>
+                                            {gstPct > 0 && !noCost && (
+                                                <>
+                                                    <tr>
+                                                        <td className="py-2 text-slate-600 dark:text-slate-300">GST ({gstPct}%)</td>
+                                                        <td />
+                                                        <td className="py-2 text-right text-slate-600 dark:text-slate-300">{money(totals.gst)}</td>
+                                                    </tr>
+                                                    <tr>
+                                                        <td className="font-bold text-slate-900 dark:text-white">Total payable</td>
+                                                        <td />
+                                                        <td className="text-right font-bold text-slate-900 dark:text-white">{money(totals.payable)}</td>
+                                                    </tr>
+                                                </>
+                                            )}
                                         </tbody>
                                     </table>
                                 </div>
@@ -229,7 +263,7 @@ export default function WhatsAppUsage() {
                         </div>
 
                         <div className={`${card} p-5 mb-6`}>
-                            <h2 className="text-base font-bold text-slate-800 dark:text-white mb-4">Daily spend</h2>
+                            <h2 className="text-base font-bold text-slate-800 dark:text-white mb-4">{noCost ? 'Daily messages' : 'Daily spend'}</h2>
                             {loading ? (
                                 <div className="h-56 rounded-lg bg-slate-100 dark:bg-white/5 animate-pulse" />
                             ) : chartData.length === 0 ? (
@@ -245,7 +279,7 @@ export default function WhatsAppUsage() {
                                                 formatter={(value, name) => name === 'cost' ? [money(value), 'Spend'] : [num(value), 'Messages']}
                                                 contentStyle={{ borderRadius: 12, border: '1px solid rgba(148,163,184,0.3)' }}
                                             />
-                                            <Bar dataKey="cost" fill="#6366f1" radius={[4, 4, 0, 0]} />
+                                            <Bar dataKey={noCost ? 'messages' : 'cost'} fill="#6366f1" radius={[4, 4, 0, 0]} />
                                         </BarChart>
                                     </ResponsiveContainer>
                                 </div>
