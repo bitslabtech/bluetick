@@ -7,7 +7,8 @@ const SystemConfig = require('../models/SystemConfig');
 
 const GRAPH = `https://graph.facebook.com/${process.env.META_GRAPH_VERSION || 'v25.0'}`;
 const CHUNK_DAYS = 30;
-const MAX_RANGE_DAYS = 366;
+// Meta keeps pricing_analytics for 1 year (since 2025-12-01); asking for older days fails the request.
+const MAX_RANGE_DAYS = 365;
 const STALE_MS = 10 * 60 * 1000;
 const FREE_SERVICE_LIMIT = 1000;
 
@@ -185,11 +186,13 @@ async function ensureFresh(userId, from, to, { force = false } = {}) {
     return run;
 }
 
+const oldestDay = () => ymd(new Date(Date.now() - MAX_RANGE_DAYS * 86400000));
+
 function clampRange(from, to) {
     const today = ymd(new Date());
     let end = to && to <= today ? to : today;
     let start = from || end.slice(0, 8) + '01';
-    const min = ymd(new Date(Date.now() - MAX_RANGE_DAYS * 86400000));
+    const min = oldestDay();
     if (start < min) start = min;
     if (start > end) start = end;
     return { from: start, to: end };
@@ -200,7 +203,10 @@ async function getUsageSummary(userId, rawFrom, rawTo, opts = {}) {
 
     const { from, to } = clampRange(rawFrom, rawTo);
     // Sync from the 1st of the month so the 1,000 free service messages can be counted from the start.
-    const sync = await ensureFresh(userId, from.slice(0, 8) + '01', to, { force: !!opts.force });
+    // ...but never earlier than Meta's 1-year window, or Meta rejects the whole request.
+    const rangeMonthStart = from.slice(0, 8) + '01';
+    const syncFrom = rangeMonthStart < oldestDay() ? oldestDay() : rangeMonthStart;
+    const sync = await ensureFresh(userId, syncFrom, to, { force: !!opts.force });
 
     const rows = await WaUsageDaily.findAll({ where: { userId, date: { [Op.between]: [from, to] } }, raw: true });
     const currency = rows.find(r => r.currency)?.currency || null;
@@ -299,4 +305,4 @@ async function getUsageSummary(userId, rawFrom, rawTo, opts = {}) {
     };
 }
 
-module.exports = { getUsageSummary, ensureFresh, syncRange, clampRange, ymd };
+module.exports = { getUsageSummary, ensureFresh, syncRange, clampRange, ymd, MAX_RANGE_DAYS };

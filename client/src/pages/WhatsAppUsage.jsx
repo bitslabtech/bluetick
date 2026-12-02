@@ -46,9 +46,11 @@ export default function WhatsAppUsage() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
     const today = dateKey(new Date());
+    // Meta keeps usage data for 1 year only.
+    const oldest = dateKey(new Date(Date.now() - 365 * 86400000));
 
     const load = useCallback(async (refresh = false) => {
-        if (range === 'custom' && !(from && to && from <= to)) return;
+        if (range === 'custom' && !(from && to && from <= to && from >= oldest && to <= today)) return;
         setLoading(true);
         setError(null);
         try {
@@ -114,11 +116,14 @@ export default function WhatsAppUsage() {
                         </div>
                         {range === 'custom' && (
                             <>
-                                <input type="date" value={from} max={today} onChange={e => setFrom(e.target.value)}
+                                <input type="date" value={from} min={oldest} max={to || today} title="Meta keeps usage data for the last 12 months" onChange={e => setFrom(e.target.value)}
                                     className="h-10 px-3 rounded-xl text-sm bg-white dark:bg-[#1a2332] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-white" />
                                 <span className="text-slate-400 text-sm">to</span>
-                                <input type="date" value={to} max={today} onChange={e => setTo(e.target.value)}
+                                <input type="date" value={to} min={from || oldest} max={today} title="Meta keeps usage data for the last 12 months" onChange={e => setTo(e.target.value)}
                                     className="h-10 px-3 rounded-xl text-sm bg-white dark:bg-[#1a2332] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-white" />
+                                {from && from < oldest && (
+                                    <span className="text-xs text-amber-600 dark:text-amber-400">Meta keeps only the last 12 months. Pick a date from {oldest}.</span>
+                                )}
                             </>
                         )}
                         <button

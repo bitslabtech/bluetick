@@ -89,3 +89,23 @@ test('estimates spend from the Superadmin rate card plus GST when Meta withholds
     expect(s.totals.free).toBe(1050);
     expect(s.totals.paid).toBe(315);
 });
+
+test('never asks Meta for days older than its 1-year window', async () => {
+    const { ymd, MAX_RANGE_DAYS } = require('../utils/waUsage');
+    Settings.findOne.mockResolvedValue({ metaAccessToken: 't', metaBusinessAccountId: 'waba-4' });
+    axios.get.mockImplementation(async (url, { params }) => {
+        if (params.fields === 'currency') return { data: { currency: 'INR' } };
+        return { data: { pricing_analytics: { data: [] } } };
+    });
+    SystemConfig.getConfig.mockResolvedValue({ settings: {} });
+    WaUsageDaily.findAll.mockResolvedValue([]);
+
+    const oldest = ymd(new Date(Date.now() - MAX_RANGE_DAYS * 86400000));
+    const s = await getUsageSummary('u4', '2020-01-15', ymd(new Date()));
+
+    expect(s.range.from).toBe(oldest);
+    const starts = axios.get.mock.calls
+        .map(([, o]) => o.params.fields.match(/pricing_analytics\.start\((\d+)\)/)?.[1])
+        .filter(Boolean).map(Number);
+    expect(Math.min(...starts)).toBeGreaterThanOrEqual(Math.floor(new Date(`${oldest}T00:00:00Z`).getTime() / 1000));
+});
