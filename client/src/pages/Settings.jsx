@@ -24,6 +24,7 @@ import UserDropdown from '../components/UserDropdown';
 import GlobalSearch from '../components/GlobalSearch';
 import EmbeddedSignupChecklist from '../components/EmbeddedSignupChecklist';
 import { formatDate, formatMonth } from '../utils/dateFormat';
+import { graphVersion, loadGraphVersion } from '../utils/metaGraph';
 
 // Common account time zones (any IANA zone works on the server)
 const ACCOUNT_TIMEZONES = ['Asia/Kolkata', 'Asia/Dubai', 'Asia/Singapore', 'Asia/Riyadh', 'Asia/Dhaka', 'Asia/Kathmandu', 'Asia/Karachi', 'Asia/Jakarta', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Chicago', 'America/Los_Angeles', 'Australia/Sydney', 'UTC'];
@@ -236,61 +237,62 @@ const Settings = () => {
             }
         })();
 
-        // Initialize Facebook JS SDK
-
-        if (window.FB) {
-            window.FB.init({
-                appId: import.meta.env.VITE_FB_APP_ID,
-                cookie: true,
-                xfbml: true,
-                version: 'v22.0'
-            });
-            window.__fbSDKReady = true;
-        } else {
-            window.fbAsyncInit = function () {
+        // Initialize Facebook JS SDK once the server's Graph API version is known
+        loadGraphVersion().then(() => {
+            if (window.FB) {
                 window.FB.init({
                     appId: import.meta.env.VITE_FB_APP_ID,
                     cookie: true,
                     xfbml: true,
-                    version: 'v22.0'
+                    version: graphVersion()
                 });
                 window.__fbSDKReady = true;
-            };
-
-            if (!document.getElementById('facebook-jssdk')) {
-                const js = document.createElement('script');
-                js.id = 'facebook-jssdk';
-                js.src = 'https://connect.facebook.net/en_US/sdk.js';
-                js.async = true;
-                js.onload = () => {
-                };
-                js.onerror = (e) => {
-                    window.__fbSDKFailed = true;
-                };
-                document.body.appendChild(js);
             } else {
-                let pollCount = 0;
-                const checkFB = setInterval(() => {
-                    pollCount++;
-                    if (window.FB) {
-                        clearInterval(checkFB);
-                        window.FB.init({
-                            appId: import.meta.env.VITE_FB_APP_ID,
-                            cookie: true,
-                            xfbml: true,
-                            version: 'v22.0'
-                        });
-                        window.__fbSDKReady = true;
-                    }
-                }, 200);
-                setTimeout(() => {
-                    clearInterval(checkFB);
-                    if (!window.FB) {
+                window.fbAsyncInit = function () {
+                    window.FB.init({
+                        appId: import.meta.env.VITE_FB_APP_ID,
+                        cookie: true,
+                        xfbml: true,
+                        version: graphVersion()
+                    });
+                    window.__fbSDKReady = true;
+                };
+
+                if (!document.getElementById('facebook-jssdk')) {
+                    const js = document.createElement('script');
+                    js.id = 'facebook-jssdk';
+                    js.src = 'https://connect.facebook.net/en_US/sdk.js';
+                    js.async = true;
+                    js.onload = () => {
+                    };
+                    js.onerror = (e) => {
                         window.__fbSDKFailed = true;
-                    }
-                }, 15000);
+                    };
+                    document.body.appendChild(js);
+                } else {
+                    let pollCount = 0;
+                    const checkFB = setInterval(() => {
+                        pollCount++;
+                        if (window.FB) {
+                            clearInterval(checkFB);
+                            window.FB.init({
+                                appId: import.meta.env.VITE_FB_APP_ID,
+                                cookie: true,
+                                xfbml: true,
+                                version: graphVersion()
+                            });
+                            window.__fbSDKReady = true;
+                        }
+                    }, 200);
+                    setTimeout(() => {
+                        clearInterval(checkFB);
+                        if (!window.FB) {
+                            window.__fbSDKFailed = true;
+                        }
+                    }, 15000);
+                }
             }
-        }
+        });
     }, []);
 
     // Initialize profile data from user

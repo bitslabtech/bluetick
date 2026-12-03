@@ -47,7 +47,7 @@ router.post('/exchange-token', auth, async (req, res) => {
         } else {
             // Standard OAuth flow: exchange 'code' for 'access_token'
             console.log("[WA DEBUG] Step 1: Exchanging code for token via Graph API...");
-            console.log("[WA DEBUG] GET https://graph.facebook.com/v22.0/oauth/access_token");
+            console.log(`[WA DEBUG] GET ${GRAPH_URL}/oauth/access_token`);
             const tokenResponse = await axios.get(`${GRAPH_URL}/oauth/access_token`, {
                 params: {
                     client_id: clientId,
@@ -91,7 +91,7 @@ router.post('/exchange-token', auth, async (req, res) => {
 
         // 2. Debug the token to extract 'waba_id' (WhatsApp Business Account ID)
         console.log("[WA DEBUG] Step 2: Debugging token to fetch WABA ID...");
-        console.log("[WA DEBUG] GET https://graph.facebook.com/v22.0/debug_token");
+        console.log(`[WA DEBUG] GET ${GRAPH_URL}/debug_token`);
         const debugResponse = await axios.get(`${GRAPH_URL}/debug_token`, {
             params: {
                 input_token: accessToken,
@@ -226,6 +226,16 @@ router.post('/exchange-token', auth, async (req, res) => {
 
         if (!user.metaPhoneNumberId) {
             console.warn('[WA DEBUG] ⚠️ metaPhoneNumberId could not be determined. User must set it manually.');
+        }
+
+        // One number, one OneDash account (otherwise usage, spend and webhooks get split or doubled)
+        if (user.metaPhoneNumberId) {
+            const { otherAccountUsingNumber, NUMBER_IN_USE } = require('../utils/numberOwner');
+            const otherId = await otherAccountUsingNumber(user.metaPhoneNumberId, user.id);
+            if (otherId) {
+                console.warn(`[WA OAUTH] Refused: phone ${user.metaPhoneNumberId} is already connected to account ${otherId}`);
+                return res.status(409).json({ error: NUMBER_IN_USE, code: 'NUMBER_IN_USE' });
+            }
         }
 
         // --- Fetch WABA Portfolio Limit ---

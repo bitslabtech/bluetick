@@ -20,6 +20,7 @@ import EmbeddedSignupChecklist from '../components/EmbeddedSignupChecklist';
 import StoreAnalytics from './StoreAnalytics';
 import UsageBreakdownModal from '../components/UsageBreakdownModal';
 import { formatDate, formatDateTime } from '../utils/dateFormat';
+import { graphVersion, loadGraphVersion } from '../utils/metaGraph';
 
 const WhatsAppEmptyState = ({ onConnect, loading }) => (
     <div className="bg-white dark:bg-surface-dark border border-slate-200 dark:border-white/10 rounded-2xl p-8 sm:p-12 shadow-sm text-center max-w-3xl mx-auto my-6 animate-in fade-in zoom-in-95 duration-500">
@@ -158,7 +159,7 @@ const Dashboard = () => {
                         appId: import.meta.env.VITE_FB_APP_ID,
                         cookie: true,
                         xfbml: true,
-                        version: 'v22.0'
+                        version: graphVersion()
                     });
                     window.__fbSDKReady = true;
                     resolve();
@@ -170,7 +171,7 @@ const Dashboard = () => {
                         appId: import.meta.env.VITE_FB_APP_ID,
                         cookie: true,
                         xfbml: true,
-                        version: 'v22.0'
+                        version: graphVersion()
                     });
                     window.__fbSDKReady = true;
                     resolve();
@@ -198,7 +199,7 @@ const Dashboard = () => {
                                 appId: import.meta.env.VITE_FB_APP_ID,
                                 cookie: true,
                                 xfbml: true,
-                                version: 'v22.0'
+                                version: graphVersion()
                             });
                             window.__fbSDKReady = true;
                             resolve();
@@ -214,7 +215,7 @@ const Dashboard = () => {
                 }
             });
         };
-        initFBSDK().catch(err => console.warn('[FB DEBUG] initFBSDK promise rejected:', err.message));
+        loadGraphVersion().then(initFBSDK).catch(err => console.warn('[FB DEBUG] initFBSDK promise rejected:', err.message));
     }, []);
 
     const handleRefreshWaStatus = async () => {

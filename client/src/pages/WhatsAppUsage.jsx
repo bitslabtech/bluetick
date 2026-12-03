@@ -90,6 +90,13 @@ export default function WhatsAppUsage() {
     const totals = data?.totals || { spend: 0, volume: 0, paid: 0, free: 0 };
     const allowance = data?.freeAllowance;
     const allowancePct = allowance ? Math.min(100, (allowance.used / allowance.limit) * 100) : 0;
+    const allowanceMonth = allowance?.month
+        ? new Date(`${allowance.month}-01T00:00:00Z`).toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' })
+        : '';
+    // Meta's reporting day starts at its own hour (often midnight Pacific time); show it in local time.
+    const metaDayStart = data && data.dayOffsetMinutes
+        ? new Date(Date.UTC(2026, 0, 1) + data.dayOffsetMinutes * 60000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+        : null;
     const chartData = (data?.daily || []).map(d => ({
         label: formatShortDate(d.date),
         cost: Number(d.cost.toFixed(2)),
@@ -210,7 +217,7 @@ export default function WhatsAppUsage() {
                         {allowance && (
                             <div className={`${card} p-5 mb-6`}>
                                 <div className="flex items-center justify-between mb-2">
-                                    <p className="text-sm font-semibold text-slate-800 dark:text-white">Free chat replies this month</p>
+                                    <p className="text-sm font-semibold text-slate-800 dark:text-white">Free chat replies in {allowanceMonth}</p>
                                     <p className="text-sm text-slate-500 dark:text-slate-400">
                                         <span className="font-bold text-slate-900 dark:text-white">{num(allowance.used)}</span> of {num(allowance.limit)} used
                                     </p>
@@ -219,7 +226,8 @@ export default function WhatsAppUsage() {
                                     <div className={`h-full rounded-full ${allowancePct >= 90 ? 'bg-amber-500' : 'bg-emerald-500'}`} style={{ width: `${allowancePct}%` }} />
                                 </div>
                                 <p className="text-xs text-slate-400 dark:text-slate-500 mt-2">
-                                    Your first 1,000 chat replies each month are free. Replies after that are charged. Resets on the 1st.
+                                    Your number's first 1,000 chat replies each month are free (inbox, chatbot, AI bot and automations together). Replies after that are charged. Resets on the 1st.
+                                    {allowance.charged > 0 && ` ${num(allowance.charged)} replies were charged in ${allowanceMonth}.`}
                                 </p>
                             </div>
                         )}
@@ -336,6 +344,11 @@ export default function WhatsAppUsage() {
                             <p>
                                 Amounts are Meta's estimates and may differ slightly from your invoice. Only delivered messages are charged. For official invoices and payment history, open{' '}
                                 <a href={BILLING_HUB_URL} target="_blank" rel="noopener noreferrer" className="text-indigo-500 hover:underline">Meta Billing Hub</a>.
+                                {' '}{data?.onlyConnectedNumber
+                                    ? 'Shows only the WhatsApp number connected to OneDash.'
+                                    : 'Shows every number in your connected WhatsApp Business Account.'}
+                                {' '}Messages sent through other WhatsApp Business Accounts (another provider, or your own app) are not included; Meta bills those separately.
+                                {metaDayStart && <> Days follow Meta's reporting day, which starts at {metaDayStart} your time.</>}
                                 {data?.syncedAt && <> Last updated {formatDateTime(data.syncedAt)}.</>}
                             </p>
                         </div>

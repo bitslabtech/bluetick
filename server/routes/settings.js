@@ -1,5 +1,5 @@
 const express = require('express');
-const { GRAPH_URL } = require('../config/metaGraph');
+const { GRAPH_URL, GRAPH_VERSION } = require('../config/metaGraph');
 const axios = require('axios');
 const router = express.Router();
 const Settings = require('../models/Settings');
@@ -76,6 +76,7 @@ router.get('/public', async (req, res) => {
                     showLockedMenus: systemConfig.settings?.showLockedMenus !== false && systemConfig.settings?.showLockedMenus !== 'false'
                 }
             };
+            result.metaGraphVersion = GRAPH_VERSION; // the browser's FB SDK uses the same version as the server
             _publicSettingsCache.set(result);
             return res.json(result); // No admin found, return with default name
         }
@@ -90,6 +91,7 @@ router.get('/public', async (req, res) => {
                     showLockedMenus: systemConfig.settings?.showLockedMenus !== false && systemConfig.settings?.showLockedMenus !== 'false'
                 }
             };
+            result.metaGraphVersion = GRAPH_VERSION; // the browser's FB SDK uses the same version as the server
             _publicSettingsCache.set(result);
             return res.json(result);
         }
@@ -112,6 +114,7 @@ router.get('/public', async (req, res) => {
                 showLockedMenus: systemConfig.settings?.showLockedMenus !== false && systemConfig.settings?.showLockedMenus !== 'false'
             }
         };
+        result.metaGraphVersion = GRAPH_VERSION;
         _publicSettingsCache.set(result);
         res.json(result);
     } catch (err) {
@@ -235,6 +238,14 @@ router.post('/', async (req, res) => {
         const isWaUpdate = (metaPhoneNumberId !== undefined && metaPhoneNumberId !== '') ||
             (metaAccessToken !== undefined && metaAccessToken !== '' && !isMasked(metaAccessToken)) ||
             (metaBusinessAccountId !== undefined && metaBusinessAccountId !== '');
+
+        // One number, one OneDash account (checked only when the number changes)
+        if (effectivePhoneId && effectivePhoneId !== (settings?.metaPhoneNumberId || '')) {
+            const { otherAccountUsingNumber, NUMBER_IN_USE } = require('../utils/numberOwner');
+            if (await otherAccountUsingNumber(effectivePhoneId, req.user.id)) {
+                return res.status(409).json({ error: NUMBER_IN_USE, code: 'NUMBER_IN_USE' });
+            }
+        }
 
         if (isWaUpdate && effectivePhoneId && effectiveToken && effectiveWabaId) {
             try {

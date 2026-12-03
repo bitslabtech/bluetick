@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import MetaConsentCheckbox from '../components/MetaConsentCheckbox';
+import { graphVersion } from '../utils/metaGraph';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 const fmt = (n, decimals = 0) => {
@@ -77,7 +78,7 @@ const StepConnectFacebook = ({ onConnected }) => {
 
         const redirectUri = `${window.location.origin}/ctwa-analytics`;
         const scope = 'ads_read,ads_management,business_management';
-        const fbUrl = `https://www.facebook.com/v22.0/dialog/oauth?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=${encodeURIComponent(scope)}&response_type=token`;
+        const fbUrl = `https://www.facebook.com/${graphVersion()}/dialog/oauth?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=${encodeURIComponent(scope)}&response_type=token`;
 
         const popup = window.open(fbUrl, 'fb_login', 'width=600,height=600');
         setLoading(true);

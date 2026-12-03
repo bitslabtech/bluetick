@@ -1217,6 +1217,10 @@ const startServer = async () => {
         try { await sequelize.query(`ALTER TABLE "Users" ADD COLUMN IF NOT EXISTS "extraTopupTeamMembers" INTEGER DEFAULT 0;`); } catch (e) { /* ignore */ }
         try { await sequelize.query(`ALTER TABLE "Users" ADD COLUMN IF NOT EXISTS "teamMemberTopupExpiry" TIMESTAMP WITH TIME ZONE DEFAULT NULL;`); } catch (e) { /* ignore */ }
 
+        // WhatsApp usage rows now record their WhatsApp account and number: the old unique index without
+        // those columns would block a second account's rows, so drop it (sync adds the new one).
+        try { await sequelize.query(`DROP INDEX IF EXISTS "wa_usage_dailies_user_id_date_pricing_category_pricing_type_cou";`); } catch (e) { /* ignore */ }
+
         await sequelize.sync({ alter: { drop: false } }); // Sync models — never drop constraints/columns
         console.log('Database synced.');
 

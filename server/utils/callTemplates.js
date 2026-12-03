@@ -3,6 +3,7 @@
  * the wording, then we submit it to Meta for them. {{1}} is the caller's first name.
  */
 const Template = require('../models/Template');
+const { GRAPH_URL } = require('../config/metaGraph');
 const elig = require('./callEligibility');
 
 const SUGGESTIONS = {
@@ -41,7 +42,7 @@ async function createSuggested(ownerId, settings, which, bodyOverride) {
 
     // Template names are unique per WhatsApp account: add a short suffix.
     const name = `${s.namePrefix}_${Math.random().toString(36).slice(2, 7)}`;
-    const res = await fetch(`https://graph.facebook.com/v21.0/${settings.metaBusinessAccountId}/message_templates`, {
+    const res = await fetch(`${GRAPH_URL}/${settings.metaBusinessAccountId}/message_templates`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${settings.metaAccessToken}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({

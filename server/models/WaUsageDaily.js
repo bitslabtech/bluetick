@@ -12,14 +12,20 @@ const WaUsageDaily = sequelize.define('WaUsageDaily', {
     country: { type: DataTypes.STRING(8), allowNull: false, defaultValue: '' },
     volume: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     cost: { type: DataTypes.DECIMAL(14, 4), allowNull: false, defaultValue: 0 },
-    currency: { type: DataTypes.STRING(8), allowNull: true }
+    currency: { type: DataTypes.STRING(8), allowNull: true },
+    // Which WhatsApp account and number the row came from, so a reconnect to another account never mixes
+    // or overwrites history. '' = rows saved before this was recorded (wabaId) / all numbers (phoneNumberId).
+    wabaId: { type: DataTypes.STRING(40), allowNull: false, defaultValue: '' },
+    phoneNumberId: { type: DataTypes.STRING(40), allowNull: false, defaultValue: '' },
+    // When Meta's day bucket starts (Meta's days need not start at UTC midnight)
+    periodStart: { type: DataTypes.DATE, allowNull: true }
 }, {
     timestamps: true,
     indexes: [
-        // Explicit name, exactly the 63 characters Postgres already stored. The auto-generated name is
-        // 67 characters: Postgres truncates it, Sequelize then can't find it on the next start and tries
-        // to create it again ("relation already exists", 42P07), so the server would not boot.
-        { name: 'wa_usage_dailies_user_id_date_pricing_category_pricing_type_cou', unique: true, fields: ['userId', 'date', 'pricingCategory', 'pricingType', 'country'] },
+        // Short explicit name: Postgres cuts names at 63 characters, and a cut auto-generated name makes
+        // Sequelize try to create the index again on every start (42P07). The older index without the
+        // account columns is dropped at startup (index.js) so two accounts' rows can coexist.
+        { name: 'wa_usage_daily_account_day_uniq', unique: true, fields: ['userId', 'wabaId', 'phoneNumberId', 'date', 'pricingCategory', 'pricingType', 'country'] },
         { fields: ['userId', 'date'] }
     ]
 });
