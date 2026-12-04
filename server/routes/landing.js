@@ -10,6 +10,8 @@ const { Op } = require('sequelize');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 const cacheManager = require('../utils/cacheManager');
 const { allPages, publishedPages, summary, cleanPages, toSlug } = require('../utils/featurePages');
+const { cleanImportedBlogs } = require('../utils/blogImport');
+const { sequelize } = require('../config/database');
 
 // Auto-increment version string: '1.0' → '1.1', '2.9' → '2.10', '1' → '1.1'
 function bumpVersion(current) {
@@ -818,6 +820,56 @@ router.get('/blogs', async (req, res) => {
             attributes: { exclude: ['content'] } // Don't load massive HTML in list view
         });
         res.json(blogs);
+    } catch (err) {
+        console.error(err);
+        res.status(500).send('Server Error');
+    }
+});
+
+// @route   GET /api/landing/blogs/export
+// @desc    Every post with its content, for the Superadmin JSON export (Admin only)
+router.get('/blogs/export', [auth, admin], async (req, res) => {
+    try {
+        const blogs = await Blog.findAll({
+            order: [['createdAt', 'ASC']],
+            attributes: ['title', 'slug', 'excerpt', 'content', 'coverImage', 'metaTitle', 'metaDescription', 'keywords']
+        });
+        res.json({ posts: blogs });
+    } catch (err) {
+        console.error(err);
+        res.status(500).send('Server Error');
+    }
+});
+
+// @route   POST /api/landing/blogs/import
+// @desc    Add or replace posts from a JSON file, matched by slug (Admin only).
+//          New posts arrive as drafts; a replaced post keeps its published state.
+router.post('/blogs/import', [auth, admin], async (req, res) => {
+    try {
+        const { posts, error } = cleanImportedBlogs(req.body?.posts);
+        if (error) return res.status(400).json({ msg: error });
+
+        const existing = await Blog.findAll({
+            where: { slug: posts.map(p => p.slug) },
+            attributes: ['id', 'slug']
+        });
+        const bySlug = new Map(existing.map(b => [b.slug, b]));
+
+        let added = 0, replaced = 0;
+        await sequelize.transaction(async (transaction) => {
+            for (const post of posts) {
+                const found = bySlug.get(post.slug);
+                if (found) {
+                    await Blog.update(post, { where: { id: found.id }, transaction });
+                    replaced++;
+                } else {
+                    await Blog.create({ ...post, isPublished: false, authorId: req.user.id }, { transaction });
+                    added++;
+                }
+            }
+        });
+        cacheManager.invalidate('seo_render_landing');
+        res.json({ added, replaced });
     } catch (err) {
         console.error(err);
         res.status(500).send('Server Error');

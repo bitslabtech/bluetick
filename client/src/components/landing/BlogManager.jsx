@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { Plus, Edit3, Trash2, Link as LinkIcon, Image as ImageIcon, Eye, BarChart2, CheckCircle2, X, ChevronLeft, Save, Loader2, Sparkles, Megaphone, Smartphone, Layout, Globe, Tag, Calendar } from 'lucide-react';
+import { Plus, Edit3, Trash2, Link as LinkIcon, Image as ImageIcon, Eye, BarChart2, CheckCircle2, X, ChevronLeft, Save, Loader2, Sparkles, Megaphone, Smartphone, Layout, Globe, Tag, Calendar, Upload, Download } from 'lucide-react';
 import RichTextEditor from '../RichTextEditor';
 import { useUI } from '../../context/UIContext';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -18,12 +18,24 @@ const quillModules = {
     ]
 };
 
+const slugify = (value) => String(value || '').toLowerCase().trim()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+
+// Accepts one post, an array of posts, or { posts: [...] }
+const parseBlogImport = (raw) => {
+    const data = JSON.parse(raw);
+    const list = Array.isArray(data) ? data : Array.isArray(data?.posts) ? data.posts : [data];
+    return list.filter(p => p && typeof p === 'object');
+};
+
 const BlogManager = () => {
     const { showToast, showModal } = useUI();
     const [blogs, setBlogs] = useState([]);
     const [loading, setLoading] = useState(true);
     const [isEditing, setIsEditing] = useState(false);
     const [saving, setSaving] = useState(false);
+    const [transferring, setTransferring] = useState(false);
+    const importInputRef = React.useRef(null);
 
     const [form, setForm] = useState({
         id: null,
@@ -134,6 +146,72 @@ const BlogManager = () => {
         }
     };
 
+    const sendImport = async (posts) => {
+        setTransferring(true);
+        try {
+            const res = await axios.post(`${import.meta.env.VITE_API_URL}/api/landing/blogs/import`, { posts });
+            const { added, replaced } = res.data;
+            const parts = [];
+            if (added) parts.push(`${added} new ${added === 1 ? 'post' : 'posts'} added as drafts`);
+            if (replaced) parts.push(`${replaced} existing ${replaced === 1 ? 'post' : 'posts'} replaced`);
+            showToast({ type: 'success', title: 'Imported', message: parts.join(', ') + '.' });
+            fetchBlogs();
+        } catch (err) {
+            showToast({ type: 'error', title: 'Import Failed', message: err.response?.data?.msg || 'Could not import the posts.' });
+        } finally {
+            setTransferring(false);
+        }
+    };
+
+    const handleImportFile = async (e) => {
+        const file = e.target.files?.[0];
+        e.target.value = '';
+        if (!file) return;
+        let posts;
+        try {
+            posts = parseBlogImport(await file.text());
+        } catch {
+            showToast({ type: 'error', title: 'Import Failed', message: 'That file is not valid JSON.' });
+            return;
+        }
+        if (!posts.length) {
+            showToast({ type: 'error', title: 'Import Failed', message: 'The file has no posts.' });
+            return;
+        }
+        const existingSlugs = new Set(blogs.map(b => b.slug));
+        const replacing = posts.filter(p => existingSlugs.has(slugify(p.slug || p.title)));
+        if (!replacing.length) {
+            sendImport(posts);
+            return;
+        }
+        showModal({
+            type: 'warning',
+            title: 'Replace existing posts?',
+            message: `${replacing.length} of the ${posts.length} posts in this file match posts you already have: ${replacing.map(p => `"${p.title || p.slug}"`).slice(0, 5).join(', ')}${replacing.length > 5 ? ' and more' : ''}. Their content will be replaced and they keep their published or draft state. Other posts are added as drafts.`,
+            confirmText: 'Replace and import',
+            cancelText: 'Cancel',
+            onConfirm: () => sendImport(posts)
+        });
+    };
+
+    const handleExport = async () => {
+        setTransferring(true);
+        try {
+            const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/landing/blogs/export`);
+            const blob = new Blob([JSON.stringify(res.data, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'blog-posts.json';
+            a.click();
+            URL.revokeObjectURL(url);
+        } catch {
+            showToast({ type: 'error', title: 'Export Failed', message: 'Could not export the posts.' });
+        } finally {
+            setTransferring(false);
+        }
+    };
+
     const handleImageUpload = async (e) => {
         const file = e.target.files[0];
         if (!file) return;
@@ -180,12 +258,33 @@ const BlogManager = () => {
                                 </h2>
                                 <p className="text-sm text-slate-500 mt-1 font-medium">Create SEO-optimized articles to drive traffic and educate your audience.</p>
                             </div>
-                            <button
-                                onClick={handleCreateNew}
-                                className="px-4 md:px-6 py-2.5 bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 dark:text-slate-900 text-white rounded-xl font-bold shadow-xl shadow-slate-900/10 dark:shadow-white/10 transition-all flex items-center gap-2"
-                            >
-                                <Plus className="w-4 h-4" /> New Post
-                            </button>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <input ref={importInputRef} type="file" accept="application/json,.json" className="hidden" onChange={handleImportFile} />
+                                <button
+                                    onClick={() => importInputRef.current?.click()}
+                                    disabled={transferring}
+                                    title="Add or replace posts from a JSON file"
+                                    className="px-4 py-2.5 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/5 rounded-xl font-bold text-sm transition-all flex items-center gap-2 disabled:opacity-60"
+                                >
+                                    {transferring ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />} Import
+                                </button>
+                                {blogs.length > 0 && (
+                                    <button
+                                        onClick={handleExport}
+                                        disabled={transferring}
+                                        title="Download every post as a JSON file"
+                                        className="px-4 py-2.5 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/5 rounded-xl font-bold text-sm transition-all flex items-center gap-2 disabled:opacity-60"
+                                    >
+                                        <Download className="w-4 h-4" /> Export
+                                    </button>
+                                )}
+                                <button
+                                    onClick={handleCreateNew}
+                                    className="px-4 md:px-6 py-2.5 bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 dark:text-slate-900 text-white rounded-xl font-bold shadow-xl shadow-slate-900/10 dark:shadow-white/10 transition-all flex items-center gap-2"
+                                >
+                                    <Plus className="w-4 h-4" /> New Post
+                                </button>
+                            </div>
                         </div>
 
                         {blogs.length === 0 ? (
