@@ -471,9 +471,10 @@ router.get('/head', async (req, res) => {
 });
 
 // @route GET /api/seo-render/exists?path=/blog/some-post
-// nginx asks this before serving a blog post, /p/ page or feature page. A page that exists gets
-// X-Accel-Redirect to the page template; a missing one gets 404, so nginx answers with a real
-// HTTP 404 instead of a "not found" screen with status 200 (which Google reports as a soft 404).
+// nginx asks this (auth_request) before serving a blog post, /p/ page or feature page:
+// 200 = the page exists, 403 = it doesn't, and nginx then answers with a real HTTP 404 instead of
+// a "not found" screen with status 200 (which Google reports as a soft 404). auth_request only
+// understands 2xx, 401 and 403, so a missing page is 403 here, not 404.
 router.get('/exists', async (req, res) => {
     try {
         const path = cleanPath(req.query.path);
@@ -489,16 +490,9 @@ router.get('/exists', async (req, res) => {
             const feature = featureAt(await getSettings(), path);
             found = !!feature?.page;
         }
-        if (!found) {
-            res.set('Cache-Control', 'no-store');
-            res.set('X-Robots-Tag', 'noindex');
-            return res.status(404).type('text/plain').send('Not found');
-        }
-        // nginx passes some of these headers on to the page itself, so send none that would
-        // change how the page is cached or indexed (the API-host noindex is removed too)
-        res.removeHeader('X-Robots-Tag');
-        res.set('X-Accel-Redirect', '@dynamic_page');
-        res.type('text/plain').send('OK');
+        res.set('Cache-Control', 'no-store');
+        res.set('X-Robots-Tag', 'noindex');
+        res.status(found ? 200 : 403).type('text/plain').send(found ? 'Found' : 'Not found');
     } catch (err) {
         console.error('[seo-render] exists', err.message);
         res.status(500).end(); // nginx serves the page as before
