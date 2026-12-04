@@ -107,6 +107,10 @@ const WaStoreCustomers = React.lazy(() => import('./pages/WaStoreManager/WaStore
 const WaStoreAbandonedCart = React.lazy(() => import('./pages/WaStoreManager/WaStoreAbandonedCart'));
 const WaStoreShoppableVideos = React.lazy(() => import('./pages/WaStoreManager/WaStoreShoppableVideos'));
 const WaStoreVisualEditor = React.lazy(() => import('./pages/WaStoreManager/WaStoreVisualEditor'));
+const QuotationList = React.lazy(() => import('./pages/WaStoreManager/Quotations/QuotationList'));
+const QuotationEditor = React.lazy(() => import('./pages/WaStoreManager/Quotations/QuotationEditor'));
+const QuotationDetail = React.lazy(() => import('./pages/WaStoreManager/Quotations/QuotationDetail'));
+const QuotationSettings = React.lazy(() => import('./pages/WaStoreManager/Quotations/QuotationSettings'));
 
 const PublicWaStore = React.lazy(() => import('./pages/PublicWaStore'));
 const PublicWaStoreCategories = React.lazy(() => import('./pages/PublicWaStoreCategories'));
@@ -694,6 +698,11 @@ function App() {
                                                     <Route path="inventory" element={<WaStoreInventory />} />
                                                     <Route path="categories" element={<WaStoreCategories />} />
                                                     <Route path="orders" element={<WaStoreOrders />} />
+                                                    <Route path="quotations" element={<QuotationList />} />
+                                                    <Route path="quotations/new" element={<QuotationEditor />} />
+                                                    <Route path="quotations/settings" element={<QuotationSettings />} />
+                                                    <Route path="quotations/:quotationId" element={<QuotationDetail />} />
+                                                    <Route path="quotations/:quotationId/edit" element={<QuotationEditor />} />
                                                     <Route path="customers" element={<WaStoreCustomers />} />
                                                     <Route path="pos" element={<WaStorePOS />} />
                                                     <Route path="notifications" element={<WaStoreNotifications />} />
