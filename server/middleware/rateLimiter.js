@@ -53,8 +53,11 @@ const globalLimiterInstance = rateLimit({
         return getRealIp(req);
     },
     // Prevent legimate Meta webhook push traffic from getting rate-limited
+    // and the website's own page checks: nginx asks /api/seo-render on every blog and feature page
+    // view, all from one IP, so counting them would soon block real pages
     skip: (req) => {
-        return req.originalUrl?.startsWith('/api/webhook') || req.path?.startsWith('/webhook');
+        return req.originalUrl?.startsWith('/api/webhook') || req.path?.startsWith('/webhook')
+            || req.originalUrl?.startsWith('/api/seo-render/');
     },
     message: { error: 'Too many requests from this IP, please try again later.' },
     standardHeaders: true,

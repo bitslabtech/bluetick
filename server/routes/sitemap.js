@@ -9,6 +9,7 @@ const auth = require('../middleware/auth');
 const admin = require('../middleware/admin');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { storeBaseUrl, productUrl, categoryUrl, storeCategories, isStoreSearchable } = require('../utils/storeSeoMeta');
 
 // ─── Platform-host detection ──────────────────────────────────────────────────
@@ -61,12 +62,12 @@ function urlEntry(loc, { lastmod, imageXml = '' } = {}) {
     </url>`;
 }
 
-function imageEntry(url, title) {
-    if (!url) return '';
+// Google reads only <image:loc>; image:title and image:caption are deprecated
+function imageEntry(url) {
+    if (!/^https?:\/\//i.test(url || '')) return '';
     return `
         <image:image>
             <image:loc>${escapeXml(url)}</image:loc>
-            <image:title>${escapeXml(title || '')}</image:title>
         </image:image>`;
 }
 
@@ -100,14 +101,30 @@ async function storeEntries(store) {
     for (const product of products) {
         xml += urlEntry(productUrl(store, product), {
             lastmod: iso(product.updatedAt),
-            imageXml: imageEntry(firstImage(product, base), product.name)
+            imageXml: imageEntry(firstImage(product, base))
         });
     }
     return xml;
 }
 
 // ─── Helper: resolve base URL for platform ────────────────────────────────────
+// One canonical form for the platform: https://onedash.cloud — https, no www, no path or slash
+function canonicalBase(url) {
+    try {
+        const u = new URL(/^https?:\/\//i.test(url) ? url : `https://${url}`);
+        const host = u.host.toLowerCase().replace(/^www\./, '');
+        const local = /^(localhost|127\.0\.0\.1)(:|$)/.test(host);
+        return `${local ? u.protocol : 'https:'}//${host}`;
+    } catch (_) {
+        return String(url).replace(/\/+$/, '');
+    }
+}
+
 async function resolveBaseUrl(req) {
+    return canonicalBase(await resolveRawBaseUrl(req));
+}
+
+async function resolveRawBaseUrl(req) {
     if (req?.body?.baseUrl && typeof req.body.baseUrl === 'string') {
         const customUrl = req.body.baseUrl.trim();
         if (customUrl && !customUrl.includes('localhost') && !customUrl.includes('127.0.0.1')) {
@@ -168,58 +185,132 @@ async function buildStoreSitemapXml(requestHost) {
     return `${xml}\n</urlset>`;
 }
 
+// ─── Static pages: real <lastmod> dates ──────────────────────────────────────
+// Each page's text (what /api/seo-render shows crawlers) is fingerprinted. The date moves only when
+// that text changes, and is kept in LandingPage.pageDates. A page that still shows only the text
+// built into the app has no fingerprint, so it gets no <lastmod> rather than a made-up one.
+const STATIC_ROUTES = ['/', '/pricing', '/faq', '/about', '/contact', '/partner', '/privacy', '/terms', '/refund-policy'];
+
+const fingerprint = (text) => crypto.createHash('sha1').update(text).digest('hex');
+
+async function staticPageDates(landing, pages) {
+    const { renderBody } = require('./seoRender');
+    const settings = landing.toJSON ? landing.toJSON() : landing;
+    const saved = (landing.pageDates && typeof landing.pageDates === 'object') ? landing.pageDates : {};
+    const next = {};
+    const dates = {};
+    let changed = false;
+    // First sighting of a page with its own text: the settings' last save is the best date we have
+    const firstSeen = new Date(landing.updatedAt || Date.now()).toISOString();
+
+    for (const { path: pagePath, text } of pages) {
+        let body = text;
+        if (body === undefined) {
+            try { body = await renderBody(pagePath, settings); } catch (_) { body = ''; }
+        }
+        if (!body) { if (saved[pagePath]) changed = true; continue; }
+        const hash = fingerprint(body);
+        const old = saved[pagePath];
+        const date = old && old.hash === hash ? old.date : (old ? new Date().toISOString() : firstSeen);
+        next[pagePath] = { hash, date };
+        dates[pagePath] = date;
+        if (!old || old.hash !== hash) changed = true;
+    }
+    if (changed || Object.keys(saved).some(k => !next[k])) {
+        try { await landing.update({ pageDates: next }, { silent: true }); } catch (err) {
+            console.error('[Sitemap] Could not save page dates:', err.message);
+        }
+    }
+    return dates;
+}
+
+const iso = (d) => {
+    const t = d ? new Date(d) : null;
+    return t && !Number.isNaN(t.getTime()) ? t.toISOString() : undefined;
+};
+const latest = (...dates) => dates.map(iso).filter(Boolean).sort().pop();
+const pathSlug = (slug) => encodeURIComponent(String(slug).trim());
+
 // ─── Builder: OneDash Platform Sitemap ────────────────────────────────────────
 // Served when Googlebot visits https://onedash.cloud/sitemap.xml
+// Lists only indexable, canonical pages: published posts, published feature pages, custom pages
+// with text, and searchable stores. App screens (/login, /register, /dashboard …) are never listed.
 // Excludes any store that has a verified custom domain to prevent duplicate content.
 async function buildPlatformSitemapXml(baseUrl) {
-    // /login and /register are left out on purpose: they are app screens, not content pages,
-    // and Google was showing /login as the main result for "onedash"
-    const staticRoutes = ['/', '/pricing', '/blog', '/faq', '/about', '/contact', '/partner', '/privacy', '/terms', '/refund-policy'];
-
+    const seen = new Set();
     let xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"\n        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">`;
+    const add = (pathname, opts) => {
+        const loc = pathname === '/' ? `${baseUrl}/` : `${baseUrl}${pathname.replace(/\/+$/, '')}`;
+        if (seen.has(loc)) return;
+        seen.add(loc);
+        xml += urlEntry(loc, opts);
+    };
 
-    // 1. Static pages (no lastmod: we don't track when they change)
-    staticRoutes.forEach(r => { xml += urlEntry(`${baseUrl}${r}`); });
+    let landing = null;
+    try { landing = await LandingPage.getSettings(); } catch (err) {
+        console.error('[Sitemap] Error loading landing settings:', err.message);
+    }
+
+    // Blog posts (published only), newest change first
+    let blogs = [];
+    try {
+        blogs = await Blog.findAll({
+            where: { isPublished: true, slug: { [Op.ne]: null } },
+            attributes: ['slug', 'coverImage', 'createdAt', 'updatedAt'],
+            order: [['updatedAt', 'DESC']]
+        });
+    } catch (err) {
+        console.error('[Sitemap Platform] Error fetching blog data:', err.message);
+    }
+
+    // Custom pages (/p/:slug) with real text only — an empty page is thin
+    const customPages = (Array.isArray(landing?.customPages) ? landing.customPages : [])
+        .filter(p => p && typeof p.slug === 'string' && p.slug.trim()
+            && String(p.content || '').replace(/<[^>]*>/g, ' ').trim());
+
+    // 1. Static pages
+    let dates = {};
+    if (landing) {
+        try {
+            dates = await staticPageDates(landing, [
+                ...STATIC_ROUTES.map(r => ({ path: r })),
+                ...customPages.map(p => ({ path: `/p/${p.slug}`, text: `${p.title || ''}\n${p.content || ''}` })),
+            ]);
+        } catch (err) {
+            console.error('[Sitemap] Error working out page dates:', err.message);
+        }
+    }
+    STATIC_ROUTES.forEach(r => add(r, { lastmod: dates[r] }));
+
+    // /blog changes whenever a post does
+    add('/blog', { lastmod: blogs.length ? latest(blogs[0].updatedAt, blogs[0].createdAt) : undefined });
 
     // 1b. Superadmin-created custom pages (/p/:slug)
-    try {
-        const landing = await LandingPage.getSettings();
-        for (const page of (Array.isArray(landing.customPages) ? landing.customPages : [])) {
-            if (!page.slug) continue;
-            xml += urlEntry(`${baseUrl}/p/${page.slug}`);
-        }
-    } catch (pagesErr) {
-        console.error('[Sitemap] Error fetching custom pages:', pagesErr.message);
+    for (const page of customPages) {
+        add(`/p/${pathSlug(page.slug)}`, { lastmod: dates[`/p/${page.slug}`] });
     }
 
     // 1c. Published feature pages (/features/:slug)
     try {
         const { publishedPages, pathFor } = require('../utils/featurePages');
-        for (const page of publishedPages(await LandingPage.getSettings())) {
-            xml += urlEntry(`${baseUrl}${pathFor(page.slug)}`, { lastmod: page.updatedAt || undefined });
+        for (const page of publishedPages(landing || {})) {
+            add(pathFor(pathSlug(page.slug)), { lastmod: iso(page.updatedAt) });
         }
     } catch (featureErr) {
         console.error('[Sitemap] Error fetching feature pages:', featureErr.message);
     }
 
     // 2. Blog posts
-    try {
-        const blogs = await Blog.findAll({
-            where: { isPublished: true },
-            attributes: ['id', 'slug', 'title', 'coverImage', 'updatedAt']
+    for (const blog of blogs) {
+        const slug = String(blog.slug || '').trim();
+        if (!slug) continue;
+        const img = blog.coverImage
+            ? (/^https?:\/\//i.test(blog.coverImage) ? blog.coverImage : `${baseUrl}${blog.coverImage.startsWith('/') ? '' : '/'}${blog.coverImage}`)
+            : '';
+        add(`/blog/${pathSlug(slug)}`, {
+            lastmod: latest(blog.updatedAt, blog.createdAt),
+            imageXml: imageEntry(img)
         });
-        for (const blog of blogs) {
-            if (!blog.slug) continue;
-            const img = blog.coverImage
-                ? (blog.coverImage.startsWith('http') ? blog.coverImage : `${baseUrl}${blog.coverImage}`)
-                : '';
-            xml += urlEntry(`${baseUrl}/blog/${blog.slug}`, {
-                lastmod: blog.updatedAt ? new Date(blog.updatedAt).toISOString() : undefined,
-                imageXml: imageEntry(img, blog.title)
-            });
-        }
-    } catch (err) {
-        console.error('[Sitemap Platform] Error fetching blog data:', err.message);
     }
 
     // 3. Stores without a verified custom domain (those are listed in their own domain's sitemap)
@@ -258,7 +349,8 @@ router.get('/', async (req, res) => {
         ).toLowerCase().split(':')[0];
 
         res.header('Content-Type', 'application/xml; charset=utf-8');
-        res.header('Cache-Control', 'public, max-age=3600'); // cache 1 hour
+        // Browsers and CDNs keep it for an hour, then may serve the old copy for a day while refreshing
+        res.header('Cache-Control', 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400');
 
         // If request is from a merchant custom domain, serve their isolated store sitemap
         if (!isPlatformHost(requestHost) && requestHost) {

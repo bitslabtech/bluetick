@@ -330,55 +330,58 @@ function send(res, html) {
 const PAGE_KEYS = { '/about': 'about', '/partner': 'partner', '/privacy': 'privacy', '/terms': 'terms', '/refund-policy': 'refund-policy' };
 const PAGE_TITLES = { about: 'About Us', partner: 'Partner with Us', privacy: 'Privacy Policy', terms: 'Terms of Service', 'refund-policy': 'Cancellation & Refund Policy' };
 
+// The page's main text for crawlers ('' when the page has none, or uses the copy built into the app).
+// Also used by the sitemap to notice when a page's text changes.
+async function renderBody(path, s) {
+    if (path === '/') return await homeBody(s);
+
+    const feature = featureAt(s, path);
+    if (feature) {
+        const related = feature.page ? publishedPages(s).filter(p => p.slug !== feature.page.slug).map(summary) : [];
+        return feature.page ? featureBody(feature.page, related) : '';
+    }
+    if (path === '/blog') return await blogListBody();
+    if (path === '/contact') return contactBody(s);
+    if (path === '/pricing') {
+        const plans = await getPlans();
+        const rates = await getMetaRates().catch(() => null);
+        return plans.length ? pricingBody(plans, rates) : '';
+    }
+
+    if (path === '/faq') {
+        const faqs = (s.faqs || []).filter(f => f && f.question && f.answer);
+        // No FAQs saved → the page shows its built-in list, which the build already wrote
+        return faqs.length ? pageWrap('Frequently Asked Questions', faqHtml(faqs)) : '';
+    }
+
+    const key = PAGE_KEYS[path];
+    if (key) {
+        // Superadmin → Landing page → Pages replaces the built-in text; otherwise use the build copy
+        const override = s.publicPages?.[key];
+        return hasText(override) ? pageWrap(PAGE_TITLES[key], cleanHtml(override)) : '';
+    }
+
+    let m = path.match(/^\/blog\/([^/]+)$/);
+    if (m) {
+        const post = await findPost(m[1]);
+        return post
+            ? blogPostBody(post)
+            : '<section class="mx-auto max-w-3xl px-4 pt-28 pb-12 text-center"><h1 class="text-4xl font-bold">Post Not Found</h1><p><a href="/blog">Return to Blog</a></p></section>';
+    }
+
+    m = path.match(/^\/p\/([^/]+)$/);
+    if (m) {
+        const page = (Array.isArray(s.customPages) ? s.customPages : []).find(p => p && p.slug === m[1]);
+        return page ? pageWrap(page.title, cleanHtml(page.content)) : '';
+    }
+
+    return '';
+}
+
 // @route GET /api/seo-render/body?path=/about
 router.get('/body', async (req, res) => {
     try {
-        const path = cleanPath(req.query.path);
-        const s = await getSettings();
-
-        if (path === '/') return send(res, await homeBody(s));
-
-        const feature = featureAt(s, path);
-        if (feature) {
-            const related = feature.page ? publishedPages(s).filter(p => p.slug !== feature.page.slug).map(summary) : [];
-            return send(res, feature.page ? featureBody(feature.page, related) : '');
-        }
-        if (path === '/blog') return send(res, await blogListBody());
-        if (path === '/contact') return send(res, contactBody(s));
-        if (path === '/pricing') {
-            const plans = await getPlans();
-            const rates = await getMetaRates().catch(() => null);
-            return send(res, plans.length ? pricingBody(plans, rates) : '');
-        }
-
-        if (path === '/faq') {
-            const faqs = (s.faqs || []).filter(f => f && f.question && f.answer);
-            // No FAQs saved → the page shows its built-in list, which the build already wrote
-            return send(res, faqs.length ? pageWrap('Frequently Asked Questions', faqHtml(faqs)) : '');
-        }
-
-        const key = PAGE_KEYS[path];
-        if (key) {
-            // Superadmin → Landing page → Pages replaces the built-in text; otherwise use the build copy
-            const override = s.publicPages?.[key];
-            return send(res, hasText(override) ? pageWrap(PAGE_TITLES[key], cleanHtml(override)) : '');
-        }
-
-        let m = path.match(/^\/blog\/([^/]+)$/);
-        if (m) {
-            const post = await findPost(m[1]);
-            return send(res, post
-                ? blogPostBody(post)
-                : '<section class="mx-auto max-w-3xl px-4 pt-28 pb-12 text-center"><h1 class="text-4xl font-bold">Post Not Found</h1><p><a href="/blog">Return to Blog</a></p></section>');
-        }
-
-        m = path.match(/^\/p\/([^/]+)$/);
-        if (m) {
-            const page = (Array.isArray(s.customPages) ? s.customPages : []).find(p => p && p.slug === m[1]);
-            return send(res, page ? pageWrap(page.title, cleanHtml(page.content)) : '');
-        }
-
-        return send(res, '');
+        send(res, await renderBody(cleanPath(req.query.path), await getSettings()));
     } catch (err) {
         console.error('[seo-render] body', err.message);
         res.status(500).end(); // nginx falls back to the build copy
@@ -467,5 +470,42 @@ router.get('/head', async (req, res) => {
     }
 });
 
+// @route GET /api/seo-render/exists?path=/blog/some-post
+// nginx asks this before serving a blog post, /p/ page or feature page. A page that exists gets
+// X-Accel-Redirect to the page template; a missing one gets 404, so nginx answers with a real
+// HTTP 404 instead of a "not found" screen with status 200 (which Google reports as a soft 404).
+router.get('/exists', async (req, res) => {
+    try {
+        const path = cleanPath(req.query.path);
+        let found = false;
+        const blog = path.match(/^\/blog\/([^/]+)$/);
+        const custom = path.match(/^\/p\/([^/]+)$/);
+        if (blog) {
+            found = !!(await Blog.findOne({ where: { slug: blog[1], isPublished: true }, attributes: ['id'] }));
+        } else if (custom) {
+            const s = await getSettings();
+            found = (Array.isArray(s.customPages) ? s.customPages : []).some(p => p && p.slug === custom[1]);
+        } else {
+            const feature = featureAt(await getSettings(), path);
+            found = !!feature?.page;
+        }
+        if (!found) {
+            res.set('Cache-Control', 'no-store');
+            res.set('X-Robots-Tag', 'noindex');
+            return res.status(404).type('text/plain').send('Not found');
+        }
+        // nginx passes some of these headers on to the page itself, so send none that would
+        // change how the page is cached or indexed (the API-host noindex is removed too)
+        res.removeHeader('X-Robots-Tag');
+        res.set('X-Accel-Redirect', '@dynamic_page');
+        res.type('text/plain').send('OK');
+    } catch (err) {
+        console.error('[seo-render] exists', err.message);
+        res.status(500).end(); // nginx serves the page as before
+    }
+});
+
 module.exports = router;
+module.exports.renderBody = renderBody;
+module.exports.getSettings = getSettings;
 module.exports._test = { pricingBody, cleanHtml, cleanPath, homeBody, faqHtml, contactBody, blogPostBody, headTags, featureBody, featureHead, featureAt };

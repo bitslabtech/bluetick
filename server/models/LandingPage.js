@@ -7,6 +7,12 @@ const LandingPage = sequelize.define('LandingPage', {
         defaultValue: DataTypes.UUIDV4,
         primaryKey: true
     },
+    // When each public page's text last changed, for the sitemap's <lastmod>:
+    // { "/faq": { "hash": "…", "date": "2026-12-04T10:00:00.000Z" } }. Kept by routes/sitemap.js.
+    pageDates: {
+        type: DataTypes.JSON,
+        defaultValue: {}
+    },
     hero: {
         type: DataTypes.JSON,
         defaultValue: {

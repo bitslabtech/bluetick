@@ -238,6 +238,23 @@ app.use('/api/setup', require('./routes/setup'));
 // ── Block all other /api routes if setup is not complete ─────────────────────
 app.use('/api', setupGuard);
 const path = require('path');
+
+// ── Keep the API host out of search results ──────────────────────────────────
+// api.onedash.cloud (and staging-api.…) only serves data, but Google finds it through the Domain
+// property and links in the app's code. Every answer from that host says "noindex", except
+// uploaded images (they may be shown in image search) and the sitemap and robots.txt files.
+// Pages on onedash.cloud and merchant domains arrive with their own host (X-Store-Host /
+// X-Forwarded-Host) and are not affected.
+const API_HOST_RE = /^(?:[a-z0-9-]+-)?api\./i;
+app.use((req, res, next) => {
+    const host = String(req.headers['x-store-host'] || req.headers['x-forwarded-host'] || req.headers.host || '')
+        .split(',')[0].trim();
+    if (API_HOST_RE.test(host) && !/^\/(uploads\/|sitemap[^/]*\.xml$|robots\.txt$)/.test(req.path)) {
+        res.set('X-Robots-Tag', 'noindex, nofollow');
+    }
+    next();
+});
+
 // Serve uploaded files — storageProvider saves to server/public/uploads
 app.use('/uploads', (req, res, next) => {
     res.set('Cross-Origin-Resource-Policy', 'cross-origin');
