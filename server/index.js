@@ -384,6 +384,7 @@ app.use('/api/meta-ads-webhook', require('./routes/meta-ads-webhook')); // Meta 
 app.use('/api/store-customer/:storeSlug', require('./routes/storeCustomerAuth')); // Store Customer Auth
 app.use('/api/vcards', require('./routes/vcards')); // Digital Business Card Config
 app.use('/api/wastore', require('./routes/wastore')); // WhatsApp Store Config
+app.use('/api/feeds', require('./routes/productFeed')); // Google Merchant / Meta catalogue product feeds
 app.use('/api/media', require('./routes/media')); // Media Gallery & Quota Management
 
 app.use('/api/admin/nfc', require('./routes/adminNfc')); // Admin NFC Management

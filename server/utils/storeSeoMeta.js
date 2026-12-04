@@ -249,4 +249,5 @@ module.exports = {
     isStoreSearchable,
     buildStorePageSeo,
     storeCategories,
+    absoluteImage,
 };
