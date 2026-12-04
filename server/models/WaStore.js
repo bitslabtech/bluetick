@@ -287,6 +287,11 @@ const WaStore = sequelize.define('WaStore', {
         },
         comment: 'Store-level invoice numbering preferences'
     },
+    quotationConfig: {
+        type: DataTypes.JSON,
+        defaultValue: {},
+        comment: 'Quotation settings: { title, prefix, validityDays, terms, logo, businessName, address, state, phone, email, gstin, roundOff, showHsn, showAmountInWords, pricesIncludeTax }. Empty fields fall back to the store details (routes/wastoreQuotations.js).'
+    },
     notificationTemplates: {
         type: DataTypes.JSON,
         defaultValue: {},

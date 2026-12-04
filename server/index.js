@@ -48,6 +48,7 @@ require('./models/VcardViewLog');   // vCard per-visit view logs (time-series an
 require('./models/WaStore');        // WhatsApp Store SaaS Module
 require('./models/WaProduct');      // WhatsApp Store Products
 require('./models/WaOrder');        // WhatsApp Store Orders
+require('./models/WaQuotation');    // WhatsApp Store Quotations (estimates + PDF)
 require('./models/StoreCustomer');  // Store Customer Accounts (per-store end-customer auth)
 require('./models/NfcCard');        // Physical NFC Products
 require('./models/NfcOrder');       // Physical NFC Orders
@@ -383,6 +384,7 @@ app.use('/api/meta-ads', require('./routes/meta-ads')); // Meta Ads Maker
 app.use('/api/meta-ads-webhook', require('./routes/meta-ads-webhook')); // Meta Ads Webhook
 app.use('/api/store-customer/:storeSlug', require('./routes/storeCustomerAuth')); // Store Customer Auth
 app.use('/api/vcards', require('./routes/vcards')); // Digital Business Card Config
+app.use('/api/wastore/:storeId/quotations', require('./routes/wastoreQuotations')); // Store Quotations (CRUD + PDF)
 app.use('/api/wastore', require('./routes/wastore')); // WhatsApp Store Config
 app.use('/api/media', require('./routes/media')); // Media Gallery & Quota Management
 
@@ -1198,6 +1200,7 @@ const startServer = async () => {
         try { await sequelize.query(`ALTER TABLE "WaProducts" ADD COLUMN IF NOT EXISTS "isTrending" BOOLEAN DEFAULT false;`); } catch (e) { /* already exists — ignore */ }
         try { await sequelize.query(`ALTER TABLE "WaStores" ADD COLUMN IF NOT EXISTS "shoppableVideosAutoSlide" BOOLEAN DEFAULT false;`); } catch (e) { /* already exists — ignore */ }
         try { await sequelize.query(`ALTER TABLE "WaStores" ADD COLUMN IF NOT EXISTS "pincode" VARCHAR(255) DEFAULT NULL;`); } catch (e) { /* already exists — ignore */ }
+        try { await sequelize.query(`ALTER TABLE "WaStores" ADD COLUMN IF NOT EXISTS "quotationConfig" JSON DEFAULT '{}';`); } catch (e) { /* already exists — ignore */ }
 
         // ── StoreItem enum & column type migration ──────────────────────────────
         // In PostgreSQL, StoreItems.itemType was initially created as an ENUM ('ai_tokens', 'messages', 'contacts', 'templates').
