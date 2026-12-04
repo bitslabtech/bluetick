@@ -1927,11 +1927,11 @@ const Settings = () => {
                                                         <h4 className="text-sm font-medium text-slate-500 dark:text-slate-400 mb-1 relative z-10">Current Tier</h4>
                                                         <p className="text-2xl font-bold text-slate-900 dark:text-white mb-2 relative z-10">{metaStatus.tier?.replace(/_/g, ' ') || 'UNKNOWN'}</p>
                                                         <p className="text-sm text-slate-600 dark:text-slate-400 relative z-10">
-                                                            {metaStatus.tier === 'TIER_1' && '1k business-initiated conversations / 24h'}
-                                                            {metaStatus.tier === 'TIER_2' && '10k business-initiated conversations / 24h'}
-                                                            {metaStatus.tier === 'TIER_3' && '100k business-initiated conversations / 24h'}
-                                                            {metaStatus.tier === 'TIER_4' && 'Unlimited business-initiated conversations'}
-                                                            {metaStatus.tier === 'UNKNOWN' && 'Limit pending Meta review or unverified.'}
+                                                            {!metaStatus.tier || ['UNKNOWN', 'TIER_NOT_SET'].includes(metaStatus.tier)
+                                                                ? 'Meta has not reported a limit yet.'
+                                                                : metaStatus.tier === 'TIER_UNLIMITED'
+                                                                    ? 'Unlimited unique users per 24 hours'
+                                                                    : `${metaStatus.tier.replace('TIER_', '')} unique users per 24 hours`}
                                                         </p>
                                                     </div>
                                                     {/* Quality Card */}

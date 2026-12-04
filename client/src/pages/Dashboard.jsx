@@ -100,11 +100,9 @@ const Dashboard = () => {
         waAccountStatus: 'DISCONNECTED',
         waAccountQuality: 'UNKNOWN',
         waMessagingTier: 'N/A',
-        waMessagingProgress: null,
         waMessagingThreshold: 0,
         waDisplayName: null,
-        waDisplayNameStatus: 'UNKNOWN',
-        waConversationsFetchedAt: null
+        waDisplayNameStatus: 'UNKNOWN'
     });
     const [chartData, setChartData] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -264,11 +262,9 @@ const Dashboard = () => {
                 waAccountStatus: res.data.waAccountStatus ?? 'DISCONNECTED',
                 waAccountQuality: res.data.waAccountQuality ?? 'UNKNOWN',
                 waMessagingTier: res.data.waMessagingTier ?? 'N/A',
-                waMessagingProgress: res.data.waMessagingProgress ?? null,
                 waMessagingThreshold: res.data.waMessagingThreshold ?? 0,
                 waDisplayName: res.data.waDisplayName ?? null,
-                waDisplayNameStatus: res.data.waDisplayNameStatus ?? 'UNKNOWN',
-                waConversationsFetchedAt: res.data.waConversationsFetchedAt ?? null
+                waDisplayNameStatus: res.data.waDisplayNameStatus ?? 'UNKNOWN'
             }));
         } catch (err) {
             console.error("Error fetching stats:", err);
@@ -998,9 +994,9 @@ const Dashboard = () => {
                                         )}
                                         
                                         <div className="flex items-center gap-2 mt-auto">
-                                            {stats.waDisplayNameStatus === 'APPROVED' || stats.waDisplayNameStatus === 'AVAILABLE' ? (
+                                            {stats.waDisplayNameStatus === 'APPROVED' || stats.waDisplayNameStatus === 'AVAILABLE_WITHOUT_REVIEW' ? (
                                                 <div className="flex items-center gap-1.5 px-2 py-1 bg-purple-100 dark:bg-purple-500/10 text-purple-600 dark:text-purple-400 rounded-md text-[10px] font-bold border border-purple-200 dark:border-purple-500/20 shadow-sm">
-                                                    <BadgeCheck className="w-3 h-3" /> Approved
+                                                    <BadgeCheck className="w-3 h-3" /> {stats.waDisplayNameStatus === 'APPROVED' ? 'Approved' : 'Active, no review needed'}
                                                 </div>
                                             ) : stats.waDisplayNameStatus === 'PENDING_REVIEW' ? (
                                                 <div className="flex items-center gap-1.5 px-2 py-1 bg-yellow-100 dark:bg-yellow-500/10 text-yellow-600 dark:text-yellow-400 rounded-md text-[10px] font-bold border border-yellow-200 dark:border-yellow-500/20 shadow-sm">
@@ -1012,7 +1008,7 @@ const Dashboard = () => {
                                                 </div>
                                             ) : (
                                                 <div className="flex items-center gap-1.5 px-2 py-1 bg-slate-200 dark:bg-white/5 text-slate-500 dark:text-slate-400 rounded-md text-[10px] font-bold border border-slate-300 dark:border-white/10 shadow-sm">
-                                                    <Info className="w-3 h-3" /> Unknown
+                                                    <Info className="w-3 h-3" /> {{ NONE: 'Not submitted', EXPIRED: 'Certificate expired' }[stats.waDisplayNameStatus] || 'Unknown'}
                                                 </div>
                                             )}
                                         </div>
@@ -1063,7 +1059,7 @@ const Dashboard = () => {
                                                     </span>
                                                 </p>
                                                 <div className="text-[12px] text-slate-600 dark:text-slate-400">
-                                                    <span className="text-slate-900 dark:text-white font-bold text-sm mr-1">{stats.waMessagingThreshold === 9999999 ? '∞' : stats.waMessagingThreshold.toLocaleString()}</span>
+                                                    <span className="text-slate-900 dark:text-white font-bold text-sm mr-1">{stats.waMessagingTier === 'Unlimited' ? '∞' : stats.waMessagingThreshold ? stats.waMessagingThreshold.toLocaleString() : '—'}</span>
                                                     unique users per 24 hours
                                                 </div>
                                             </div>

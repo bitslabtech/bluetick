@@ -1,5 +1,6 @@
 const express = require('express');
 const { GRAPH_URL } = require('../config/metaGraph');
+const { fetchPhoneDetails, findPhoneNumberId, applyPhoneDetails } = require('../utils/waPhoneStatus');
 const router = express.Router();
 const axios = require('axios');
 const auth = require('../middleware/auth');
@@ -174,22 +175,10 @@ router.post('/exchange-token', auth, async (req, res) => {
             // Best path: we have the exact Phone Number ID from the browser postMessage
             console.log('[WA DEBUG] Using hintPhoneNumberId directly:', phoneIdToUse);
             try {
-                const phoneRes = await axios.get(`${GRAPH_URL}/${phoneIdToUse}`, {
-                    params: {
-                        fields: 'id,display_phone_number,quality_rating,messaging_limit_tier,verified_name,name_status,code_verification_status',
-                        access_token: accessToken
-                    }
-                });
-                const phoneData = phoneRes.data;
+                const phoneData = await fetchPhoneDetails(phoneIdToUse, accessToken);
                 if (phoneData?.id) {
                     console.log('[WA DEBUG] ✅ Phone Data via hintPhoneNumberId:', JSON.stringify(phoneData));
-                    console.log('[WA DEBUG] code_verification_status:', phoneData.code_verification_status);
-                    user.metaPhoneNumberId = phoneData.id;
-                    user.metaDisplayPhoneNumber = phoneData.display_phone_number;
-                    user.metaQualityRating = phoneData.quality_rating;
-                    user.metaTier = phoneData.messaging_limit_tier;
-                    user.metaVerifiedName = phoneData.verified_name;
-                    user.metaNameStatus = phoneData.name_status;
+                    applyPhoneDetails(user, phoneData);
                 }
             } catch (phoneErr) {
                 console.error('[WA DEBUG] Error fetching by hintPhoneNumberId, falling back to WABA list:', phoneErr.response?.data || phoneErr.message);
@@ -200,22 +189,11 @@ router.post('/exchange-token', auth, async (req, res) => {
         if (!user.metaPhoneNumberId && wabaId) {
             console.log('[WA DEBUG] Fetching phone list from WABA:', wabaId);
             try {
-                const phoneResponse = await axios.get(`${GRAPH_URL}/${wabaId}/phone_numbers`, {
-                    params: {
-                        fields: 'id,display_phone_number,quality_rating,messaging_limit_tier,verified_name,name_status,code_verification_status',
-                        access_token: accessToken
-                    }
-                });
-                if (phoneResponse.data?.data?.length > 0) {
-                    const phoneData = phoneResponse.data.data[0];
+                const phoneId = await findPhoneNumberId(wabaId, accessToken, phoneIdToUse);
+                if (phoneId) {
+                    const phoneData = await fetchPhoneDetails(phoneId, accessToken);
                     console.log('[WA DEBUG] Phone Data fetched from WABA list:', JSON.stringify(phoneData));
-                    console.log('[WA DEBUG] code_verification_status:', phoneData.code_verification_status);
-                    user.metaPhoneNumberId = phoneData.id;
-                    user.metaDisplayPhoneNumber = phoneData.display_phone_number;
-                    user.metaQualityRating = phoneData.quality_rating;
-                    user.metaTier = phoneData.messaging_limit_tier;
-                    user.metaVerifiedName = phoneData.verified_name;
-                    user.metaNameStatus = phoneData.name_status;
+                    applyPhoneDetails(user, phoneData);
                 } else {
                     console.warn('[WA DEBUG] ⚠️ No phone numbers found under WABA:', wabaId);
                 }
@@ -511,123 +489,30 @@ router.get('/status', auth, async (req, res) => {
 
         // Fallback: use Settings-based WhatsApp credentials
         if (!accessToken || !wabaId) {
-            if (settings?.metaAccessToken && settings?.metaBusinessAccountId) {
-                accessToken = settings.metaAccessToken;
-                wabaId = settings.metaBusinessAccountId;
-            } else if (settings?.metaAccessToken && settings?.metaPhoneNumberId) {
-                // Settings path without WABA ID — fetch phone number info directly
-                try {
-                    const phoneRes = await axios.get(`${GRAPH_URL}/${settings.metaPhoneNumberId}`, {
-                        params: {
-                            fields: 'id,display_phone_number,quality_rating,messaging_limit_tier,verified_name,name_status',
-                            access_token: settings.metaAccessToken
-                        }
-                    });
-                    const phoneData = phoneRes.data;
-                    if (phoneData && phoneData.id) {
-                        user.metaPhoneNumberId = phoneData.id;
-                        user.metaDisplayPhoneNumber = phoneData.display_phone_number;
-                        user.metaQualityRating = phoneData.quality_rating;
-                        user.metaTier = phoneData.messaging_limit_tier;
-                        user.metaVerifiedName = phoneData.verified_name;
-                        user.metaNameStatus = phoneData.name_status;
-                        user.metaConversations24h = 0;
-                        user.metaConversationsFetchedAt = new Date();
-                        await user.save();
-                        return res.json({
-                            message: 'Status refreshed successfully',
-                            user: {
-                                wabaId: user.wabaId,
-                                metaPhoneNumberId: user.metaPhoneNumberId,
-                                metaDisplayPhoneNumber: user.metaDisplayPhoneNumber,
-                                metaQualityRating: user.metaQualityRating,
-                                metaTier: user.metaTier,
-                                metaVerifiedName: user.metaVerifiedName,
-                                metaNameStatus: user.metaNameStatus
-                            }
-                        });
-                    }
-                } catch (phoneErr) {
-                    console.error('[WA STATUS] Error fetching phone number directly:', phoneErr.response?.data || phoneErr.message);
-                }
-                return res.status(400).json({ error: 'WhatsApp Business Account ID (WABA ID) is not configured. Please re-connect via WhatsApp Settings.' });
-            } else {
+            if (!settings?.metaAccessToken || !(settings.metaBusinessAccountId || settings.metaPhoneNumberId)) {
                 return res.status(400).json({ error: 'WhatsApp is not fully connected. Please complete setup in WhatsApp Settings.' });
             }
+            accessToken = settings.metaAccessToken;
+            wabaId = settings.metaBusinessAccountId || null;
         }
 
-        // Fetch phone numbers from WABA
-        const phoneResponse = await axios.get(`${GRAPH_URL}/${wabaId}/phone_numbers`, {
-            params: {
-                fields: 'id,display_phone_number,quality_rating,messaging_limit_tier,verified_name,name_status',
-                access_token: accessToken
-            }
-        });
+        const phoneId = wabaId
+            ? await findPhoneNumberId(wabaId, accessToken, user.metaPhoneNumberId || settings?.metaPhoneNumberId)
+            : settings.metaPhoneNumberId;
 
-        if (phoneResponse.data?.data?.length > 0) {
-            const phoneData = phoneResponse.data.data[0];
-            user.metaPhoneNumberId = phoneData.id;
-            user.metaDisplayPhoneNumber = phoneData.display_phone_number;
-            user.metaQualityRating = phoneData.quality_rating;
-            user.metaVerifiedName = phoneData.verified_name;
-            user.metaNameStatus = phoneData.name_status;
-
-            // Fetch new portfolio-level messaging limit from WABA
-            let portfolioLimit = null;
-            try {
-                const wabaRes = await axios.get(`${GRAPH_URL}/${wabaId}`, {
-                    params: {
-                        fields: 'whatsapp_business_manager_messaging_limit',
-                        access_token: accessToken
-                    }
-                });
-                if (wabaRes.data && wabaRes.data.whatsapp_business_manager_messaging_limit) {
-                    portfolioLimit = wabaRes.data.whatsapp_business_manager_messaging_limit.toString();
-                }
-            } catch (err) {
-                console.warn('[WA STATUS] Could not fetch WABA portfolio limit, falling back to legacy tier:', err.response?.data?.error?.message || err.message);
-            }
-
-            // Prefer new portfolio limit if available, otherwise fallback to legacy phone tier
-            user.metaTier = portfolioLimit || phoneData.messaging_limit_tier || 'UNKNOWN';
-
-            // ── Fetch 24-hour Conversation Analytics from Meta ──────────────────
-            // This gives us the real count of unique business-initiated conversations opened
-            // in the last 24 hours, which is what the messaging limit tier actually governs.
-            try {
-                const nowTs = Math.floor(Date.now() / 1000);
-                const dayAgoTs = nowTs - (24 * 60 * 60);
-                const analyticsRes = await axios.get(`${GRAPH_URL}/${wabaId}`, {
-                    params: {
-                        fields: `conversation_analytics.start(${dayAgoTs}).end(${nowTs}).granularity(DAILY).conversation_types(["BUSINESS_INITIATED"]).dimensions(["conversation_type"])`,
-                        access_token: accessToken
-                    }
-                });
-                const analyticsData = analyticsRes.data?.conversation_analytics?.data || [];
-                let totalConversations = 0;
-                for (const entry of analyticsData) {
-                    for (const point of (entry.data_points || [])) {
-                        totalConversations += (point.conversation || 0);
-                    }
-                }
-                user.metaConversations24h = totalConversations;
-                user.metaConversationsFetchedAt = new Date();
-                console.log(`[WA STATUS] 24h conversation count fetched: ${totalConversations}`);
-            } catch (analyticsErr) {
-                console.warn('[WA STATUS] Could not fetch 24h conversation analytics:', analyticsErr.response?.data?.error?.message || analyticsErr.message);
-                // Don't block status refresh if analytics fails
-                if (user.metaConversations24h === null) {
-                    user.metaConversations24h = 0;
-                }
-                user.metaConversationsFetchedAt = new Date();
-            }
-
+        if (phoneId) {
+            const phoneData = await fetchPhoneDetails(phoneId, accessToken);
+            console.log(`[WA STATUS] ${phoneId}: name_status=${phoneData.name_status || 'not returned'}, limit=${phoneData.whatsapp_business_manager_messaging_limit || 'not returned'}, legacy tier=${phoneData.messaging_limit_tier || 'not returned'}`);
+            applyPhoneDetails(user, phoneData);
             await user.save();
         }
 
         // Has the WhatsApp account a payment method on Meta? Without one, paid messages fail.
-        const { getWabaPaymentMethod } = require('../utils/wabaPaymentMethod');
-        const billing = await getWabaPaymentMethod(wabaId, accessToken, { force: true });
+        let billing;
+        if (wabaId) {
+            const { getWabaPaymentMethod } = require('../utils/wabaPaymentMethod');
+            billing = await getWabaPaymentMethod(wabaId, accessToken, { force: true });
+        }
 
         res.json({
             message: 'Status refreshed successfully',
@@ -639,9 +524,7 @@ router.get('/status', auth, async (req, res) => {
                 metaQualityRating: user.metaQualityRating,
                 metaTier: user.metaTier,
                 metaVerifiedName: user.metaVerifiedName,
-                metaNameStatus: user.metaNameStatus,
-                metaConversations24h: user.metaConversations24h,
-                metaConversationsFetchedAt: user.metaConversationsFetchedAt
+                metaNameStatus: user.metaNameStatus
             }
         });
     } catch (error) {
