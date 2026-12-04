@@ -10,7 +10,7 @@ const admin = require('../middleware/admin');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { storeBaseUrl, productUrl, categoryUrl, storeCategories, isStoreSearchable } = require('../utils/storeSeoMeta');
+const { storeBaseUrl, productUrl, categoryUrl, storeCategories, isStoreSearchable, isStoreIndexable, isCompleteProduct } = require('../utils/storeSeoMeta');
 
 // ─── Platform-host detection ──────────────────────────────────────────────────
 // Matches the same logic as server/routes/robots.js and server/index.js.
@@ -80,13 +80,16 @@ function firstImage(product, base) {
 }
 
 // Store home, its categories and its in-stock products — the same URLs those pages call canonical.
-// Skipped entirely when the store shouldn't be in search (see isStoreSearchable).
-async function storeEntries(store) {
-    if (!(await isStoreSearchable(store))) return '';
-    const products = await WaProduct.findAll({
+// Skipped entirely when the store shouldn't be in search. A store on onedash.cloud must also meet
+// the quality bar (see isStoreIndexable), and only its products with an image and a description
+// are listed; a store on its own domain lists all its in-stock products in its own sitemap.
+async function storeEntries(store, { onPlatform = false } = {}) {
+    if (!(await (onPlatform ? isStoreIndexable(store) : isStoreSearchable(store)))) return '';
+    let products = await WaProduct.findAll({
         where: { storeId: store.id, inStock: true },
-        attributes: ['id', 'name', 'slug', 'category', 'imageUrls', 'updatedAt']
+        attributes: ['id', 'name', 'slug', 'category', 'description', 'imageUrls', 'inStock', 'updatedAt']
     });
+    if (onPlatform) products = products.filter(isCompleteProduct);
     if (products.length === 0) return ''; // an empty store is a thin page
     const base = storeBaseUrl(store);
     const iso = (d) => (d ? new Date(d).toISOString() : undefined);
@@ -329,7 +332,7 @@ async function buildPlatformSitemapXml(baseUrl) {
         for (const store of stores) {
             if (!store.slug) continue;
             try {
-                xml += await storeEntries(store);
+                xml += await storeEntries(store, { onPlatform: true });
             } catch (storeErr) {
                 console.error(`[Sitemap Platform] Store ${store.slug}:`, storeErr.message);
             }

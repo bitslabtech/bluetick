@@ -95,6 +95,66 @@ function organizationFor(store, base) {
     };
 }
 
+// ── Quality bar for stores on onedash.cloud ─────────────────────────────────
+// A store without its own domain lives on onedash.cloud, so Google judges it as part of the
+// platform's site. It is listed in the sitemap and allowed in search only when it looks like a
+// real shop: meta title, meta description and logo set, and at least MIN_COMPLETE_PRODUCTS
+// in-stock products that each have an image and a description. Other stores still work for
+// customers; their pages just say noindex. Stores on a verified custom domain are their owner's
+// site and are not held to this bar.
+const MIN_COMPLETE_PRODUCTS = 10;
+const MIN_DESCRIPTION_CHARS = 30;
+const QUALITY_TTL_MS = 10 * 60 * 1000;
+const _qualityCache = new Map(); // store id → { result, expiresAt }
+
+const plainText = (html) => String(html || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/\s+/g, ' ').trim();
+const hasImage = (product) => (parseJson(product.imageUrls, []) || []).some(u => typeof u === 'string' && u.trim());
+
+/** An in-stock product with at least one image and a real description. */
+function isCompleteProduct(product) {
+    return !!product.inStock && hasImage(product) && plainText(product.description).length >= MIN_DESCRIPTION_CHARS;
+}
+
+/**
+ * Whether a store meets the quality bar, and what is missing if not.
+ * @returns {Promise<{ ok: boolean, completeProducts: number, missing: string[] }>}
+ */
+async function storeQuality(store) {
+    const cached = _qualityCache.get(store.id);
+    if (cached && cached.expiresAt > Date.now()) return cached.result;
+
+    const seo = parseJson(store.seoConfig, {}) || {};
+    const missing = [];
+    if (!String(seo.metaTitle || '').trim()) missing.push('meta title');
+    if (!String(seo.metaDescription || '').trim()) missing.push('meta description');
+    if (!String(store.logo || '').trim()) missing.push('logo');
+
+    const candidates = await WaProduct.findAll({
+        where: { storeId: store.id, inStock: true, description: { [Op.ne]: null } },
+        attributes: ['id', 'description', 'imageUrls', 'inStock'],
+        order: [['updatedAt', 'DESC']],
+        limit: 500,
+    });
+    const completeProducts = candidates.filter(isCompleteProduct).length;
+    if (completeProducts < MIN_COMPLETE_PRODUCTS) {
+        missing.push(`${MIN_COMPLETE_PRODUCTS} in-stock products with an image and description (has ${completeProducts})`);
+    }
+
+    const result = { ok: missing.length === 0, completeProducts, missing };
+    _qualityCache.set(store.id, { result, expiresAt: Date.now() + QUALITY_TTL_MS });
+    return result;
+}
+
+/**
+ * Whether a store's pages may be in search: it must be searchable (active, on a plan with the
+ * store, not hidden by its owner), and, when it lives on onedash.cloud, meet the quality bar.
+ */
+async function isStoreIndexable(store) {
+    if (!(await isStoreSearchable(store))) return false;
+    if (hasVerifiedDomain(store)) return true;
+    return (await storeQuality(store)).ok;
+}
+
 /**
  * Work out the head tags for one store page.
  * @param {object} store  WaStore instance
@@ -111,7 +171,7 @@ async function buildStorePageSeo(store, path, { viaPlatform = false } = {}) {
     }
 
     const seo = parseJson(store.seoConfig, {}) || {};
-    const searchable = await isStoreSearchable(store);
+    const searchable = await isStoreIndexable(store);
     const robotsIndex = searchable ? 'index, follow' : 'noindex, follow';
     const storeImage = absoluteImage(seo.ogImage) || absoluteImage(store.logo) || absoluteImage(store.coverImage);
     const page = {
@@ -160,6 +220,8 @@ async function buildStorePageSeo(store, path, { viaPlatform = false } = {}) {
         page.canonical = url;
         page.image = absoluteImage(product.ogImage) || images[0] || storeImage;
         page.ogType = 'product';
+        // On onedash.cloud, a product without an image or description stays out of search
+        if (!hasVerifiedDomain(store) && !isCompleteProduct(product)) page.robots = 'noindex, follow';
         page.productMeta = { price, currency: store.currency || 'INR', availability: product.inStock ? 'in stock' : 'out of stock' };
 
         const crumbs = [{ '@type': 'ListItem', position: 1, name: store.name, item: base }];
@@ -247,6 +309,10 @@ module.exports = {
     productUrl,
     categoryUrl,
     isStoreSearchable,
+    isStoreIndexable,
+    isCompleteProduct,
+    storeQuality,
+    MIN_COMPLETE_PRODUCTS,
     buildStorePageSeo,
     storeCategories,
     absoluteImage,
