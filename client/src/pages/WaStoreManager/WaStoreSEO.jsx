@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useOutletContext } from 'react-router-dom';
+import { useOutletContext, Link } from 'react-router-dom';
 import axios from 'axios';
-import { Search, Save, Globe, Code, Image as ImageIcon, Info, ShoppingBag, Copy } from 'lucide-react';
+import { Search, Save, Globe, Code, Image as ImageIcon, Info, ShoppingBag, Copy, CheckCircle2, Circle, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 const ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp'];
@@ -75,6 +75,108 @@ function ImageUploader({ label, endpoint, currentUrl, onUploaded }) {
     );
 }
 
+// What each check means for the owner, and where to fix it (paths are relative to this screen)
+const READINESS_ITEMS = {
+    metaTitle: { label: 'Meta title', hint: 'Fill in "Meta title" below and save.' },
+    metaDescription: { label: 'Meta description', hint: 'Fill in "Meta description" below and save.' },
+    logo: { label: 'Store logo', hint: 'Upload a logo in Store details.', to: '../details', cta: 'Store details' },
+    products: { label: null, hint: null, to: '../products', cta: 'Products' },
+};
+
+const READINESS_STATUS = {
+    listed: { tone: 'emerald', title: 'Your store can appear on Google' },
+    'needs-work': { tone: 'amber', title: 'Not on Google yet' },
+    hidden: { tone: 'slate', title: 'Hidden from search engines' },
+    inactive: { tone: 'slate', title: 'Store is switched off' },
+    plan: { tone: 'slate', title: 'Not on Google: plan does not include the online store' },
+};
+
+const TONES = {
+    emerald: 'bg-emerald-50 dark:bg-emerald-900/10 border-emerald-200 dark:border-emerald-800/40 text-emerald-800 dark:text-emerald-300',
+    amber: 'bg-amber-50 dark:bg-amber-900/10 border-amber-200 dark:border-amber-800/40 text-amber-800 dark:text-amber-300',
+    slate: 'bg-slate-50 dark:bg-white/[0.03] border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300',
+};
+
+function statusText(r) {
+    switch (r.status) {
+        case 'listed':
+            return r.customDomain
+                ? 'Your store is on its own domain, so search engines may list it. Submit your domain\'s sitemap in Google Search Console to speed things up.'
+                : 'Search engines may list your store and its complete products. New stores can take a few days or weeks to show up.';
+        case 'needs-work':
+            return 'Customers can still open and buy from your store. To be listed on Google, finish the items below. Google only lists stores that look complete.';
+        case 'hidden':
+            return '"Hide store from search engines" is ticked below. Untick it and save if you want the store on Google.';
+        case 'inactive':
+            return 'Switch the store on in Settings to make it visible to customers and search engines.';
+        default:
+            return 'Upgrade to a plan that includes the online store to have it listed on Google.';
+    }
+}
+
+function SearchReadiness({ readiness, checking, onRecheck }) {
+    if (!readiness) return null;
+    const status = READINESS_STATUS[readiness.status] || READINESS_STATUS.plan;
+    const showChecks = !readiness.customDomain && readiness.status !== 'inactive' && readiness.status !== 'plan';
+    return (
+        <div className="bg-white dark:bg-surface-dark border border-slate-200 dark:border-white/10 rounded-2xl overflow-hidden shadow-sm">
+            <div className="px-4 md:px-6 py-4 border-b border-slate-100 dark:border-white/5 bg-slate-50 dark:bg-white/[0.02] flex items-center justify-between gap-3">
+                <h3 className="font-bold text-slate-900 dark:text-white flex items-center gap-2 whitespace-nowrap">
+                    <Search className="w-4 h-4 text-indigo-400" /> Google readiness
+                </h3>
+                <button
+                    type="button"
+                    onClick={onRecheck}
+                    disabled={checking}
+                    className="inline-flex items-center gap-1.5 min-h-9 px-3 rounded-lg text-sm font-bold whitespace-nowrap shrink-0 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/20 disabled:opacity-60"
+                >
+                    <RefreshCw className={`w-4 h-4 ${checking ? 'animate-spin' : ''}`} /> {checking ? 'Checking…' : 'Check again'}
+                </button>
+            </div>
+            <div className="p-4 md:p-6 space-y-4">
+                <div className={`p-4 rounded-xl border ${TONES[status.tone]}`}>
+                    <p className="font-bold text-sm">{status.title}</p>
+                    <p className="text-sm mt-1 opacity-90">{statusText(readiness)}</p>
+                </div>
+                {showChecks && (
+                    <ul className="divide-y divide-slate-100 dark:divide-white/5 border border-slate-200 dark:border-white/10 rounded-xl">
+                        {readiness.checks.map(check => {
+                            const item = READINESS_ITEMS[check.key] || {};
+                            const label = check.key === 'products'
+                                ? `At least ${readiness.minProducts} in-stock products with an image and a description`
+                                : item.label;
+                            const hint = check.key === 'products'
+                                ? `${readiness.completeProducts} of ${readiness.minProducts} done. Each product needs at least one image and a description of ${readiness.minDescriptionChars}+ characters, and must be in stock.`
+                                : item.hint;
+                            return (
+                                <li key={check.key} className="flex items-start gap-3 p-3 sm:p-4">
+                                    {check.ok
+                                        ? <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-500" aria-label="Done" />
+                                        : <Circle className="w-5 h-5 shrink-0 text-slate-300 dark:text-slate-600" aria-label="To do" />}
+                                    <div className="flex-1 min-w-0">
+                                        <p className={`text-sm font-bold ${check.ok ? 'text-slate-900 dark:text-white' : 'text-slate-700 dark:text-slate-300'}`}>{label}</p>
+                                        {!check.ok && <p className="text-xs text-slate-500 mt-0.5">{hint}</p>}
+                                    </div>
+                                    {!check.ok && item.to && (
+                                        <Link to={item.to} relative="path" className="shrink-0 text-sm font-bold text-indigo-600 dark:text-indigo-400 hover:underline py-0.5">
+                                            {item.cta}
+                                        </Link>
+                                    )}
+                                </li>
+                            );
+                        })}
+                    </ul>
+                )}
+                {showChecks && readiness.status === 'listed' && readiness.completeProducts > 0 && (
+                    <p className="text-xs text-slate-500">
+                        Products without an image or description stay off Google until you complete them.
+                    </p>
+                )}
+            </div>
+        </div>
+    );
+}
+
 export default function WaStoreSEO() {
     const { storeId } = useOutletContext();
     const [store, setStore] = useState(null);
@@ -89,6 +191,23 @@ export default function WaStoreSEO() {
         googleAnalyticsId: '',
         facebookPixelId: ''
     });
+
+    const [readiness, setReadiness] = useState(null);
+    const [checking, setChecking] = useState(false);
+
+    const checkReadiness = async () => {
+        setChecking(true);
+        try {
+            const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/${storeId}/search-readiness`);
+            setReadiness(res.data);
+        } catch {
+            // optional: the rest of the screen works without it
+        } finally {
+            setChecking(false);
+        }
+    };
+
+    useEffect(() => { checkReadiness(); }, [storeId]); // eslint-disable-line react-hooks/exhaustive-deps
 
     useEffect(() => {
         const fetchStore = async () => {
@@ -116,6 +235,7 @@ export default function WaStoreSEO() {
                 seoConfig: seo
             });
             toast.success('SEO Settings saved successfully!');
+            checkReadiness();
         } catch (error) {
             toast.error(error.response?.data?.error || 'Failed to save SEO settings');
         } finally {
@@ -158,6 +278,8 @@ export default function WaStoreSEO() {
                 </div>
             ) : (
             <form onSubmit={handleSave} className="space-y-6">
+                <SearchReadiness readiness={readiness} checking={checking} onRecheck={checkReadiness} />
+
                 {/* Search Engine Optimization */}
                 <div className="bg-white dark:bg-surface-dark border border-slate-200 dark:border-white/10 rounded-2xl overflow-hidden shadow-sm">
                     <div className="px-4 md:px-6 py-4 border-b border-slate-100 dark:border-white/5 bg-slate-50 dark:bg-white/[0.02]">

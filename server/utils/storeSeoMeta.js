@@ -116,19 +116,17 @@ function isCompleteProduct(product) {
 }
 
 /**
- * Whether a store meets the quality bar, and what is missing if not.
- * @returns {Promise<{ ok: boolean, completeProducts: number, missing: string[] }>}
+ * Whether a store meets the quality bar, item by item.
+ * @param {object} store
+ * @param {{ fresh?: boolean }} [opts]  fresh: skip the 10-minute cache (and refresh it), so an owner
+ *                                      who just fixed something sees it, and search follows at once
+ * @returns {Promise<{ ok: boolean, completeProducts: number, checks: {key: string, ok: boolean}[], missing: string[] }>}
  */
-async function storeQuality(store) {
+async function storeQuality(store, { fresh = false } = {}) {
     const cached = _qualityCache.get(store.id);
-    if (cached && cached.expiresAt > Date.now()) return cached.result;
+    if (!fresh && cached && cached.expiresAt > Date.now()) return cached.result;
 
     const seo = parseJson(store.seoConfig, {}) || {};
-    const missing = [];
-    if (!String(seo.metaTitle || '').trim()) missing.push('meta title');
-    if (!String(seo.metaDescription || '').trim()) missing.push('meta description');
-    if (!String(store.logo || '').trim()) missing.push('logo');
-
     const candidates = await WaProduct.findAll({
         where: { storeId: store.id, inStock: true, description: { [Op.ne]: null } },
         attributes: ['id', 'description', 'imageUrls', 'inStock'],
@@ -136,13 +134,45 @@ async function storeQuality(store) {
         limit: 500,
     });
     const completeProducts = candidates.filter(isCompleteProduct).length;
-    if (completeProducts < MIN_COMPLETE_PRODUCTS) {
-        missing.push(`${MIN_COMPLETE_PRODUCTS} in-stock products with an image and description (has ${completeProducts})`);
-    }
 
-    const result = { ok: missing.length === 0, completeProducts, missing };
+    const checks = [
+        { key: 'metaTitle', label: 'meta title', ok: !!String(seo.metaTitle || '').trim() },
+        { key: 'metaDescription', label: 'meta description', ok: !!String(seo.metaDescription || '').trim() },
+        { key: 'logo', label: 'logo', ok: !!String(store.logo || '').trim() },
+        {
+            key: 'products',
+            label: `${MIN_COMPLETE_PRODUCTS} in-stock products with an image and description (has ${completeProducts})`,
+            ok: completeProducts >= MIN_COMPLETE_PRODUCTS,
+        },
+    ];
+    const missing = checks.filter(c => !c.ok).map(c => c.label);
+    const result = { ok: missing.length === 0, completeProducts, checks: checks.map(({ key, ok }) => ({ key, ok })), missing };
     _qualityCache.set(store.id, { result, expiresAt: Date.now() + QUALITY_TTL_MS });
     return result;
+}
+
+/**
+ * Everything the store owner needs to see about whether Google may list the store.
+ * status: 'listed' | 'needs-work' | 'hidden' (owner ticked "Hide") | 'inactive' (store switched off)
+ *       | 'plan' (owner's plan doesn't include the store, or has expired)
+ */
+async function storeSearchReadiness(store) {
+    const seo = parseJson(store.seoConfig, {}) || {};
+    const quality = await storeQuality(store, { fresh: true });
+    const customDomain = hasVerifiedDomain(store);
+    let status;
+    if (!store.isActive) status = 'inactive';
+    else if (seo.noindex === true) status = 'hidden';
+    else if (!(await isStoreSearchable(store))) status = 'plan';
+    else status = (customDomain || quality.ok) ? 'listed' : 'needs-work';
+    return {
+        status,
+        customDomain,
+        minProducts: MIN_COMPLETE_PRODUCTS,
+        minDescriptionChars: MIN_DESCRIPTION_CHARS,
+        completeProducts: quality.completeProducts,
+        checks: quality.checks,
+    };
 }
 
 /**
@@ -312,6 +342,7 @@ module.exports = {
     isStoreIndexable,
     isCompleteProduct,
     storeQuality,
+    storeSearchReadiness,
     MIN_COMPLETE_PRODUCTS,
     buildStorePageSeo,
     storeCategories,

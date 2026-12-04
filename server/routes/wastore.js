@@ -1555,6 +1555,19 @@ const checkStoreOwnership = async (req, res, next) => {
     }
 };
 
+// GET /api/wastore/:id/search-readiness — whether Google may list the store, and what is missing.
+// Also refreshes the cached result, so a fix shows up in search tags and the sitemap at once.
+router.get('/:id/search-readiness', checkStoreOwnership, async (req, res) => {
+    try {
+        const store = await WaStore.findByPk(req.storeId);
+        const { storeSearchReadiness } = require('../utils/storeSeoMeta');
+        res.json(await storeSearchReadiness(store));
+    } catch (error) {
+        console.error('Store search readiness error:', error);
+        res.status(500).json({ error: 'Could not check the store' });
+    }
+});
+
 // POST /api/wastore/:id/upload/logo  — Upload store logo image
 router.post('/:id/upload/logo', checkStoreOwnership, storageProvider('logos', { fileFilter: storageProvider.generalImageFilter, convertToWebp: true, trackMedia: true, mediaSource: 'wastore' }).single('logo'), async (req, res) => {
     try {
