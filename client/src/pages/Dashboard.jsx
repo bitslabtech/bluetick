@@ -118,6 +118,17 @@ const Dashboard = () => {
     const [customStart, setCustomStart] = useState(new Date(new Date().setDate(new Date().getDate() - 7)));
     const [customEnd, setCustomEnd] = useState(new Date());
     const [refreshingStatus, setRefreshingStatus] = useState(false);
+    // Payment method on the WhatsApp account, from Meta: true / false, null = unknown, undefined = loading
+    const [waPaymentMethod, setWaPaymentMethod] = useState(undefined);
+    const fetchPaymentMethod = useCallback(async (force = false) => {
+        try {
+            const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/whatsapp/payment-method${force ? '?force=1' : ''}`);
+            setWaPaymentMethod(res.data?.hasPaymentMethod ?? null);
+        } catch {
+            setWaPaymentMethod(null);
+        }
+    }, []);
+    useEffect(() => { fetchPaymentMethod(); }, [fetchPaymentMethod]);
     const [activeTab, setActiveTab] = useState('whatsapp');
 
     // ── Quality Insights Modal state ──────────────────────────────────────────
@@ -228,6 +239,7 @@ const Dashboard = () => {
             localStorage.setItem('lastWaStatusSync', Date.now().toString());
             showToast({ type: 'success', title: 'WhatsApp', message: 'Status refreshed from Meta successfully' });
             fetchStats(); // re-fetch stats to update UI
+            fetchPaymentMethod(); // the status call above already re-checked Meta
         } catch (err) {
             console.error(err);
             showToast({ type: 'error', title: 'WhatsApp', message: 'Failed to refresh status' });
@@ -1006,7 +1018,41 @@ const Dashboard = () => {
                                         </div>
                                     </div>
 
-                                    {/* 4. Messaging Limit & Progress */}
+                                    {/* 4. Payment Method on Meta */}
+                                    <div className="col-span-3 flex justify-between items-center gap-3 p-3 bg-slate-50 dark:bg-[#1a2634] rounded-xl border border-slate-200 dark:border-[#2f455a]">
+                                        <div className="min-w-0">
+                                            <p className="text-slate-500 dark:text-text-secondary text-[10px] font-medium uppercase tracking-wider flex items-center gap-1.5 mb-1">
+                                                Meta Payment Method
+                                                <span title="Whether a payment method is added to your WhatsApp account on Meta. Without one, Meta delivers only free replies and paid templates fail. Meta does not share the balance, so a payment method with no funds left still shows as added." className="cursor-help flex items-center">
+                                                    <Info className="w-3.5 h-3.5 text-slate-400 hover:text-primary transition-colors" />
+                                                </span>
+                                            </p>
+                                            <div className="text-[12px] text-slate-600 dark:text-slate-400">
+                                                {waPaymentMethod === false ? (
+                                                    <>Paid messages will fail.{' '}
+                                                        <a href="https://business.facebook.com/billing_hub/payment_methods" target="_blank" rel="noopener noreferrer" className="text-primary font-semibold hover:underline">Add one in Meta Billing Hub</a>
+                                                    </>
+                                                ) : waPaymentMethod === true ? 'Meta can charge for paid messages.'
+                                                  : waPaymentMethod === undefined ? 'Checking with Meta...'
+                                                  : stats.waAccountStatus === 'CONNECTED' ? 'Could not check with Meta right now.' : 'Connect WhatsApp to check.'}
+                                            </div>
+                                        </div>
+                                        {waPaymentMethod === true ? (
+                                            <div className="flex items-center gap-1.5 px-2 py-1 bg-green-100 dark:bg-green-500/10 text-green-600 dark:text-green-400 rounded-md text-[11px] font-bold border border-green-200 dark:border-green-500/20 shadow-sm shrink-0">
+                                                <CreditCard className="w-3 h-3" /> Added
+                                            </div>
+                                        ) : waPaymentMethod === false ? (
+                                            <div className="flex items-center gap-1.5 px-2 py-1 bg-red-100 dark:bg-red-500/10 text-red-600 dark:text-red-400 rounded-md text-[11px] font-bold border border-red-200 dark:border-red-500/20 shadow-sm shrink-0">
+                                                <AlertTriangle className="w-3 h-3" /> Missing
+                                            </div>
+                                        ) : (
+                                            <div className="flex items-center gap-1.5 px-2 py-1 bg-slate-200 dark:bg-white/5 text-slate-500 dark:text-slate-400 rounded-md text-[11px] font-bold border border-slate-300 dark:border-white/10 shadow-sm shrink-0">
+                                                <Info className="w-3 h-3" /> {waPaymentMethod === undefined ? 'Checking' : 'Unknown'}
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    {/* 5. Messaging Limit & Progress */}
                                     <div className="col-span-3 flex flex-col p-3 bg-slate-50 dark:bg-[#1a2634] rounded-xl border border-slate-200 dark:border-[#2f455a] relative overflow-hidden justify-center">
                                         <div className="flex justify-between items-center w-full">
                                             <div>

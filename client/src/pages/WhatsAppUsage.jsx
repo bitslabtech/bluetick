@@ -6,6 +6,7 @@ import { formatShortDate, formatDateTime, dateKey } from '../utils/dateFormat';
 
 const API_BASE = import.meta.env.VITE_API_URL;
 const BILLING_HUB_URL = 'https://business.facebook.com/billing_hub/payment_activity';
+const PAYMENT_METHODS_URL = 'https://business.facebook.com/billing_hub/payment_methods';
 
 const RANGES = [
     { id: 'today', label: 'Today' },
@@ -172,6 +173,18 @@ export default function WhatsAppUsage() {
                             {data.syncError === 'token_expired'
                                 ? 'Your WhatsApp connection has expired. Reconnect it in WhatsApp Settings to refresh these numbers. Showing the last saved data.'
                                 : 'Could not refresh from Meta right now. Showing the last saved data.'}
+                        </p>
+                    </div>
+                )}
+
+                {data?.hasPaymentMethod === false && (
+                    <div className="flex items-start gap-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800/40 rounded-2xl p-4 mb-6">
+                        <AlertCircle className="w-5 h-5 text-red-500 shrink-0 mt-0.5" />
+                        <p className="text-sm text-red-700 dark:text-red-300">
+                            Your WhatsApp account has no payment method on Meta. Until you add one, only free replies are delivered;
+                            marketing, utility and authentication templates will fail. Add a card in{' '}
+                            <a href={PAYMENT_METHODS_URL} target="_blank" rel="noopener noreferrer" className="underline font-medium">Meta Billing Hub</a>,
+                            then press refresh here.
                         </p>
                     </div>
                 )}

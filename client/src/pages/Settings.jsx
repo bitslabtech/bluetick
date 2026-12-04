@@ -214,7 +214,9 @@ const Settings = () => {
                     tier: userData.metaTier || 'UNKNOWN',
                     displayPhoneNumber: userData.metaDisplayPhoneNumber || '',
                     verifiedName: userData.metaVerifiedName || '',
-                    nameStatus: userData.metaNameStatus || ''
+                    nameStatus: userData.metaNameStatus || '',
+                    // true / false from Meta, null when it could not be read
+                    hasPaymentMethod: res.data?.billing?.hasPaymentMethod ?? null
                 });
             }
         } catch (err) {
@@ -1975,6 +1977,21 @@ const Settings = () => {
                                                              metaStatus.qualityRating === 'YELLOW' ? 'Warning: Recent messages had lower quality.' :
                                                              metaStatus.qualityRating === 'RED' ? 'Critical: High block/report rate. Risk of ban.' :
                                                              'Quality rating not yet available from Meta.'}
+                                                        </p>
+                                                    </div>
+                                                </div>
+                                            )}
+                                            {!metaStatusLoading && metaStatus?.hasPaymentMethod === false && (
+                                                <div className="mt-6 flex items-start gap-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800/40 rounded-2xl p-4">
+                                                    <CreditCard className="w-5 h-5 text-red-500 shrink-0 mt-0.5" />
+                                                    <div className="text-sm text-red-700 dark:text-red-300">
+                                                        <p className="font-semibold mb-1">No payment method on your WhatsApp account</p>
+                                                        <p>
+                                                            Meta delivers only free replies until a payment method is added. Marketing, utility and authentication templates will fail.
+                                                            Add a card in{' '}
+                                                            <a href="https://business.facebook.com/billing_hub/payment_methods" target="_blank" rel="noopener noreferrer" className="underline font-medium">Meta Billing Hub</a>,
+                                                            then{' '}
+                                                            <button type="button" onClick={fetchMetaStatus} className="underline font-medium">check again</button>.
                                                         </p>
                                                     </div>
                                                 </div>

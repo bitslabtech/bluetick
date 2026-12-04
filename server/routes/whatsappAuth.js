@@ -479,6 +479,26 @@ router.post('/exchange-token', auth, async (req, res) => {
 // Supports both setup paths:
 //   A) Embedded Signup (OAuth) → fbAccessToken + wabaId on User model
 //   B) Manual Settings page  → metaAccessToken + metaBusinessAccountId on Settings model
+/**
+ * GET /api/whatsapp/payment-method[?force=1]
+ * Whether the workspace's WhatsApp account has a payment method on Meta (primary_funding_id).
+ * hasPaymentMethod: true / false from Meta, null when not connected or Meta could not be asked.
+ */
+router.get('/payment-method', auth, async (req, res) => {
+    try {
+        const ownerId = req.user.parentUserId || req.user.id;
+        const { getCredentials } = require('../utils/waUsage');
+        const creds = await getCredentials(ownerId);
+        if (!creds) return res.json({ connected: false, hasPaymentMethod: null });
+        const { getWabaPaymentMethod } = require('../utils/wabaPaymentMethod');
+        const r = await getWabaPaymentMethod(creds.wabaId, creds.token, { force: req.query.force === '1' });
+        res.json({ connected: true, ...r });
+    } catch (err) {
+        console.error('[WA PAYMENT METHOD]', err.message);
+        res.json({ connected: true, hasPaymentMethod: null });
+    }
+});
+
 router.get('/status', auth, async (req, res) => {
     try {
         const user = await User.findByPk(req.user.id);
@@ -605,8 +625,13 @@ router.get('/status', auth, async (req, res) => {
             await user.save();
         }
 
+        // Has the WhatsApp account a payment method on Meta? Without one, paid messages fail.
+        const { getWabaPaymentMethod } = require('../utils/wabaPaymentMethod');
+        const billing = await getWabaPaymentMethod(wabaId, accessToken, { force: true });
+
         res.json({
             message: 'Status refreshed successfully',
+            billing,
             user: {
                 wabaId: user.wabaId,
                 metaPhoneNumberId: user.metaPhoneNumberId,

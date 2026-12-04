@@ -341,6 +341,9 @@ async function getUsageSummary(userId, rawFrom, rawTo, opts = {}) {
     const { byFeature, loggedDelivered } = await require('../services/outbound/metrics')
         .byFeature({ ownerId: userId, start: windowStart, end: windowEnd, includePlatform: true });
 
+    const { getWabaPaymentMethod } = require('./wabaPaymentMethod');
+    const { hasPaymentMethod } = await getWabaPaymentMethod(creds.wabaId, creds.token, { force: !!opts.force });
+
     const costSource = costKnown ? 'meta' : (estimate ? 'rate_card' : 'none');
     // Meta's rates and COST exclude tax; Facebook India adds GST (18%) to INR invoices.
     const gstPercent = (currency || card?.currency) === 'INR' && costSource !== 'none' ? (card?.gstPercent ?? (await loadRateCard())?.gstPercent ?? 18) : 0;
@@ -353,6 +356,8 @@ async function getUsageSummary(userId, rawFrom, rawTo, opts = {}) {
         // Meta's day starts this many minutes after UTC midnight (e.g. 420 = Pacific midnight in summer)
         dayOffsetMinutes: Math.round(offset / 60000),
         onlyConnectedNumber: !!creds.phoneNumberId,
+        // true / false from Meta (primary_funding_id on the WhatsApp account), null when it could not be read
+        hasPaymentMethod,
         syncedAt: sync?.at ? new Date(sync.at).toISOString() : null,
         syncError: sync?.error || null,
         costAvailable: costSource !== 'none',
@@ -371,4 +376,4 @@ async function getUsageSummary(userId, rawFrom, rawTo, opts = {}) {
     };
 }
 
-module.exports = { getUsageSummary, ensureFresh, syncRange, clampRange, ymd, metaDayOffsetMs, MAX_RANGE_DAYS };
+module.exports = { getUsageSummary, getCredentials, ensureFresh, syncRange, clampRange, ymd, metaDayOffsetMs, MAX_RANGE_DAYS };
