@@ -3,9 +3,11 @@ import { MapPin, Phone, Mail, MessageCircle, ChevronRight, ChevronDown, ChevronU
 import { useUI } from '../context/UIContext';
 import { Link } from 'react-router-dom';
 import { getStoreRoute } from '../utils/storeRouting';
+import { poweredByHref } from '../utils/poweredBy';
 
 export default function WaStoreFooter({ store, theme }) {
     const { publicSettings } = useUI();
+    const madeByHref = poweredByHref(publicSettings, 'store', store?.slug) || '/';
     const [openSections, setOpenSections] = useState({
         information: false,
         shop: false,
@@ -276,12 +278,12 @@ export default function WaStoreFooter({ store, theme }) {
                                 {store.customFooterText}
                             </p>
                             <p className="text-center font-medium">
-                                Made by <a href="/" className={`font-bold hover:underline ${fHeadingColor}`}>{publicSettings?.appName || 'OneDash.cloud'}</a>
+                                Made by <a href={madeByHref} target="_blank" rel="noopener" className={`font-bold hover:underline ${fHeadingColor}`}>{publicSettings?.appName || 'OneDash.cloud'}</a>
                             </p>
                         </>
                     ) : (
                         <p className="text-center sm:text-right font-medium">
-                            Made by <a href="/" className={`font-bold hover:underline ${fHeadingColor}`}>{publicSettings?.appName || 'OneDash.cloud'}</a>
+                            Made by <a href={madeByHref} target="_blank" rel="noopener" className={`font-bold hover:underline ${fHeadingColor}`}>{publicSettings?.appName || 'OneDash.cloud'}</a>
                         </p>
                     )}
                 </div>

@@ -56,6 +56,8 @@ const invalidatePublicSettingsCache = () => {
 };
 
 // PUBLIC ROUTE: Get global branding settings (unauthenticated)
+const { platformUrl } = require('../utils/platformUrl');
+
 router.get('/public', async (req, res) => {
     try {
         // Return cached result if still fresh
@@ -76,6 +78,7 @@ router.get('/public', async (req, res) => {
                     showLockedMenus: systemConfig.settings?.showLockedMenus !== false && systemConfig.settings?.showLockedMenus !== 'false'
                 }
             };
+            result.platformUrl = await platformUrl(); // "Made by" links on stores and forms point here
             result.metaGraphVersion = GRAPH_VERSION; // the browser's FB SDK uses the same version as the server
             _publicSettingsCache.set(result);
             return res.json(result); // No admin found, return with default name
@@ -91,6 +94,7 @@ router.get('/public', async (req, res) => {
                     showLockedMenus: systemConfig.settings?.showLockedMenus !== false && systemConfig.settings?.showLockedMenus !== 'false'
                 }
             };
+            result.platformUrl = await platformUrl(); // "Made by" links on stores and forms point here
             result.metaGraphVersion = GRAPH_VERSION; // the browser's FB SDK uses the same version as the server
             _publicSettingsCache.set(result);
             return res.json(result);
@@ -114,6 +118,7 @@ router.get('/public', async (req, res) => {
                 showLockedMenus: systemConfig.settings?.showLockedMenus !== false && systemConfig.settings?.showLockedMenus !== 'false'
             }
         };
+        result.platformUrl = await platformUrl(); // "Made by" links on stores and forms point here
         result.metaGraphVersion = GRAPH_VERSION;
         _publicSettingsCache.set(result);
         res.json(result);
