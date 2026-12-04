@@ -25,11 +25,17 @@ module.exports = async function storeCustomerAuth(req, res, next) {
         // Fetch fresh customer data from DB
         const StoreCustomer = require('../models/StoreCustomer');
         const customer = await StoreCustomer.findByPk(decoded.storeCustomer.id, {
-            attributes: ['id', 'storeId', 'name', 'email', 'phone', 'isVerified', 'savedAddresses'],
+            attributes: ['id', 'storeId', 'name', 'email', 'phone', 'isVerified', 'savedAddresses', 'passwordChangedAt'],
         });
 
         if (!customer) {
             return res.status(401).json({ error: 'Customer account no longer exists' });
+        }
+
+        // Signed in before the store owner reset the password: sign out (iat is in seconds)
+        if (customer.passwordChangedAt
+            && decoded.iat < Math.floor(new Date(customer.passwordChangedAt).getTime() / 1000)) {
+            return res.status(401).json({ error: 'Your password was changed. Please sign in again.' });
         }
 
         req.storeCustomer = customer;

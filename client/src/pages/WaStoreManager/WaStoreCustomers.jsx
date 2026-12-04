@@ -4,7 +4,8 @@ import axios from 'axios';
 import {
     Users, Search, RefreshCw, X, Mail, Phone,
     ShoppingBag, TrendingUp, UserPlus, ChevronLeft, ChevronRight,
-    Calendar, MessageCircle, CreditCard
+    Calendar, MessageCircle, CreditCard, KeyRound, Eye, EyeOff,
+    Copy, Check, Wand2, ShieldCheck, AlertTriangle
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { formatDate } from '../../utils/dateFormat';
@@ -35,22 +36,301 @@ function MetricCard({ icon: Icon, label, value, sub, color }) {
 }
 
 // ─── Auth Method Badge ────────────────────────────────────────────────────────
+// hasPassword comes from the server; older responses without it fall back to email/phone
 function AuthBadge({ customer }) {
-    const isWhatsApp = !customer.email && customer.phone;
+    const isWhatsApp = customer.hasPassword === undefined
+        ? (!customer.email && customer.phone)
+        : !customer.hasPassword;
     return isWhatsApp ? (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 text-xs font-semibold border border-green-200 dark:border-green-800">
             <MessageCircle className="w-3 h-3" /> WhatsApp OTP
         </span>
     ) : (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 text-xs font-semibold border border-blue-200 dark:border-blue-800">
-            <Mail className="w-3 h-3" /> Email
+            {customer.email ? <Mail className="w-3 h-3" /> : <KeyRound className="w-3 h-3" />}
+            {customer.email ? 'Email' : 'Password'}
         </span>
     );
 }
 
+// ─── Reset Password Modal ─────────────────────────────────────────────────────
+const MIN_PASSWORD = 6;  // same as storefront sign-up
+const MAX_PASSWORD_BYTES = 72;
+const PASSWORD_CHARS = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O, 1/l/I
+
+function generatePassword(length = 12) {
+    const out = [];
+    const buf = new Uint8Array(1);
+    const limit = 256 - (256 % PASSWORD_CHARS.length); // avoid modulo bias
+    while (out.length < length) {
+        window.crypto.getRandomValues(buf);
+        if (buf[0] < limit) out.push(PASSWORD_CHARS[buf[0] % PASSWORD_CHARS.length]);
+    }
+    return out.join('');
+}
+
+async function copyText(text) {
+    try {
+        await navigator.clipboard.writeText(text);
+        return true;
+    } catch {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        let ok = false;
+        try { ok = document.execCommand('copy'); } catch { ok = false; }
+        document.body.removeChild(ta);
+        return ok;
+    }
+}
+
+function ResetPasswordModal({ customer, storeId, onClose }) {
+    const [password, setPassword] = useState('');
+    const [show, setShow]         = useState(false);
+    const [copied, setCopied]     = useState(false);
+    const [step, setStep]         = useState('edit'); // edit | confirm
+    const [saving, setSaving]     = useState(false);
+    const [error, setError]       = useState('');
+
+    useEffect(() => {
+        const onKey = (e) => { if (e.key === 'Escape' && !saving) onClose(); };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [onClose, saving]);
+
+    const tooShort = password.length < MIN_PASSWORD;
+    const tooLong  = new TextEncoder().encode(password).length > MAX_PASSWORD_BYTES;
+    const invalid  = tooShort || tooLong;
+
+    const generate = () => {
+        setPassword(generatePassword());
+        setShow(true);
+        setCopied(false);
+        setError('');
+    };
+
+    const copy = async () => {
+        if (!password) return;
+        if (await copyText(password)) {
+            setCopied(true);
+            toast.success('Password copied');
+            setTimeout(() => setCopied(false), 2000);
+        } else {
+            toast.error('Could not copy. Select the password and copy it yourself.');
+        }
+    };
+
+    const save = async () => {
+        setSaving(true);
+        setError('');
+        try {
+            await axios.post(`${API}/api/wastore/${storeId}/customers/${customer.id}/reset-password`, { password });
+            toast.success(`Password reset for ${customer.name}`);
+            onClose();
+        } catch (err) {
+            setError(err.response?.data?.error || 'Failed to reset password. Please try again.');
+            setStep('edit');
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const contact = customer.email || (customer.phone ? `+${customer.phone}` : '');
+
+    return (
+        <div className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="reset-pw-title">
+            <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm" onClick={() => !saving && onClose()} />
+            <div className="relative w-full sm:max-w-md bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden animate-in fade-in zoom-in-95 duration-200 max-h-[100dvh] overflow-y-auto">
+                {/* Header */}
+                <div className="flex items-start gap-3 px-5 sm:px-6 pt-5 pb-4 border-b border-slate-100 dark:border-slate-800">
+                    <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                        <KeyRound className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                        <h3 id="reset-pw-title" className="text-lg font-black text-slate-900 dark:text-white tracking-tight">Reset password</h3>
+                        <p className="text-sm text-slate-500 dark:text-slate-400 truncate">
+                            {customer.name}{contact && <span className="text-slate-400 dark:text-slate-500"> · {contact}</span>}
+                        </p>
+                    </div>
+                    <button
+                        onClick={onClose}
+                        disabled={saving}
+                        aria-label="Close"
+                        className="p-2 -mr-2 -mt-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full transition-colors disabled:opacity-40"
+                    >
+                        <X className="w-5 h-5" />
+                    </button>
+                </div>
+
+                {step === 'edit' ? (
+                    <form
+                        onSubmit={(e) => { e.preventDefault(); if (!invalid) setStep('confirm'); }}
+                        className="px-5 sm:px-6 py-5 space-y-4"
+                    >
+                        <div>
+                            <label htmlFor="reset-pw-input" className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">New password</label>
+                            <div className="flex items-stretch gap-2">
+                                <div className="relative flex-1 min-w-0">
+                                    <input
+                                        id="reset-pw-input"
+                                        type={show ? 'text' : 'password'}
+                                        value={password}
+                                        onChange={(e) => { setPassword(e.target.value); setCopied(false); setError(''); }}
+                                        autoComplete="new-password"
+                                        autoCapitalize="off"
+                                        autoCorrect="off"
+                                        spellCheck={false}
+                                        autoFocus
+                                        placeholder={`At least ${MIN_PASSWORD} characters`}
+                                        className="w-full pl-3 pr-10 py-2.5 text-sm font-mono bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-100 placeholder:font-sans placeholder-slate-400"
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={() => setShow((v) => !v)}
+                                        aria-label={show ? 'Hide password' : 'Show password'}
+                                        title={show ? 'Hide password' : 'Show password'}
+                                        className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg"
+                                    >
+                                        {show ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                                    </button>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={copy}
+                                    disabled={!password}
+                                    aria-label="Copy password"
+                                    title="Copy password"
+                                    className="px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                                >
+                                    {copied ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
+                                </button>
+                            </div>
+                            <div className="flex items-center justify-between gap-3 mt-2">
+                                <p className={`text-xs ${password && invalid ? 'text-rose-600 dark:text-rose-400' : 'text-slate-400 dark:text-slate-500'}`}>
+                                    {tooLong ? 'Too long. Use at most 72 characters.' : `At least ${MIN_PASSWORD} characters.`}
+                                </p>
+                                <button
+                                    type="button"
+                                    onClick={generate}
+                                    className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 shrink-0"
+                                >
+                                    <Wand2 className="w-3.5 h-3.5" /> Generate
+                                </button>
+                            </div>
+                        </div>
+
+                        <p className="text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 rounded-xl px-3 py-2.5 leading-relaxed">
+                            Copy the password before you save and share it with the customer yourself. It is not shown again, and the customer is not told automatically.
+                        </p>
+
+                        {error && (
+                            <p className="flex items-start gap-2 text-sm text-rose-600 dark:text-rose-400">
+                                <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" /> {error}
+                            </p>
+                        )}
+
+                        <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-1">
+                            <button
+                                type="button"
+                                onClick={onClose}
+                                className="px-4 py-2.5 rounded-xl text-sm font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="submit"
+                                disabled={invalid}
+                                className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                            >
+                                Continue
+                            </button>
+                        </div>
+                    </form>
+                ) : (
+                    <div className="px-5 sm:px-6 py-5 space-y-4">
+                        <div className="flex items-start gap-3 p-3 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/60">
+                            <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                            <div className="text-sm text-amber-900 dark:text-amber-200 space-y-1">
+                                <p className="font-bold">Reset {customer.name}'s password?</p>
+                                <p className="text-amber-800 dark:text-amber-300/90">
+                                    Their old password stops working and they are signed out on every device. They need the new password to sign in again.
+                                </p>
+                            </div>
+                        </div>
+                        <div className="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                            <code className="flex-1 min-w-0 truncate text-sm font-mono text-slate-800 dark:text-slate-100 px-1">
+                                {show ? password : '•'.repeat(Math.min(password.length, 16))}
+                            </code>
+                            <button type="button" onClick={() => setShow((v) => !v)} aria-label={show ? 'Hide password' : 'Show password'} className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg">
+                                {show ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                            </button>
+                            <button type="button" onClick={copy} aria-label="Copy password" className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg">
+                                {copied ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
+                            </button>
+                        </div>
+                        <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-1">
+                            <button
+                                type="button"
+                                onClick={() => setStep('edit')}
+                                disabled={saving}
+                                className="px-4 py-2.5 rounded-xl text-sm font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-40"
+                            >
+                                Back
+                            </button>
+                            <button
+                                type="button"
+                                onClick={save}
+                                disabled={saving}
+                                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold disabled:opacity-60 transition-colors"
+                            >
+                                {saving && <RefreshCw className="w-4 h-4 animate-spin" />}
+                                {saving ? 'Resetting…' : 'Yes, reset password'}
+                            </button>
+                        </div>
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+}
+
+// ─── Sign-in card (customer detail) ───────────────────────────────────────────
+function SignInCard({ customer, onReset }) {
+    const hasPassword = Boolean(customer.hasPassword);
+    return (
+        <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50">
+                <h4 className="font-bold text-sm text-slate-800 dark:text-white flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-slate-400" /> Sign-in
+                </h4>
+            </div>
+            <div className="p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+                <p className="flex-1 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {hasPassword
+                        ? 'Signs in to your store with a password. If they forgot it, you can set a new one.'
+                        : 'Signs in with a one-time WhatsApp code, so there is no password to reset. They can sign in any time with their WhatsApp number.'}
+                </p>
+                {hasPassword && (
+                    <button
+                        onClick={onReset}
+                        className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-sm font-bold transition-colors shrink-0"
+                    >
+                        <KeyRound className="w-4 h-4" /> Reset password
+                    </button>
+                )}
+            </div>
+        </div>
+    );
+}
+
 // ─── Customer Detail Modal (Advanced UI) ──────────────────────────────────────────
-function CustomerDrawer({ customer, currency, onClose }) {
+function CustomerDrawer({ customer, currency, storeId, onClose }) {
     const [activeTab, setActiveTab] = useState('overview');
+    const [resetOpen, setResetOpen] = useState(false);
 
     useEffect(() => {
         const orig = document.body.style.overflow;
@@ -177,6 +457,8 @@ function CustomerDrawer({ customer, currency, onClose }) {
                                     )}
                                 </div>
                             </div>
+
+                            <SignInCard customer={customer} onReset={() => setResetOpen(true)} />
                         </div>
                     )}
 
@@ -232,6 +514,14 @@ function CustomerDrawer({ customer, currency, onClose }) {
                     </button>
                 </div>
             </div>
+
+            {resetOpen && (
+                <ResetPasswordModal
+                    customer={customer}
+                    storeId={storeId}
+                    onClose={() => setResetOpen(false)}
+                />
+            )}
         </div>
     );
 }
@@ -475,6 +765,7 @@ export default function WaStoreCustomers() {
                 <CustomerDrawer
                     customer={selected}
                     currency={currency}
+                    storeId={storeId}
                     onClose={() => setSelected(null)}
                 />
             )}

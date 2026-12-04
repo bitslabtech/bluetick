@@ -58,6 +58,11 @@ const StoreCustomer = sequelize.define('StoreCustomer', {
         type: DataTypes.DATE,
         allowNull: true,
     },
+    passwordChangedAt: {
+        type: DataTypes.DATE,
+        allowNull: true,
+        comment: 'Set when the store owner resets the password; storefront tokens issued before this are refused',
+    },
 }, {
     timestamps: true,
     indexes: [

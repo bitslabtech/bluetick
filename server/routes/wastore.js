@@ -1835,7 +1835,8 @@ router.get('/:storeId/customers', async (req, res) => {
         // Fetch paginated customers
         const { count, rows: customers } = await StoreCustomer.findAndCountAll({
             where: whereClause,
-            attributes: ['id', 'name', 'email', 'phone', 'isVerified', 'createdAt'],
+            // password is read only to tell whether the customer can sign in with one; never sent
+            attributes: ['id', 'name', 'email', 'phone', 'isVerified', 'createdAt', 'password'],
             order: [['createdAt', 'DESC']],
             limit,
             offset,
@@ -1871,11 +1872,15 @@ router.get('/:storeId/customers', async (req, res) => {
             };
         });
 
-        const enriched = customers.map(c => ({
-            ...c.toJSON(),
-            orderCount: statsMap[c.id]?.orderCount || 0,
-            totalSpend: statsMap[c.id]?.totalSpend  || 0,
-        }));
+        const enriched = customers.map(c => {
+            const { password, ...rest } = c.toJSON();
+            return {
+                ...rest,
+                hasPassword: Boolean(password),
+                orderCount: statsMap[c.id]?.orderCount || 0,
+                totalSpend: statsMap[c.id]?.totalSpend  || 0,
+            };
+        });
 
         // Summary metrics
         const totalCustomers  = await StoreCustomer.count({ where: { storeId: store.id } });
