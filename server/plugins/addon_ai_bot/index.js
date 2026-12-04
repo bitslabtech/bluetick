@@ -133,7 +133,7 @@ const processMessage = async (messageBody, userId, conversationId, config, allSe
         const apiKey = process.env.GEMINI_API_KEY;
         if (!apiKey) {
             console.error('[AI BOT] GEMINI_API_KEY is not set in environment variables.');
-            return "I am unable to respond at the moment due to an API configuration issue.";
+            return null; // no Gemini key configured: stay silent rather than message the customer
         }
 
         // Build advanced system prompt from all config settings
@@ -242,9 +242,11 @@ const processMessage = async (messageBody, userId, conversationId, config, allSe
             const multiplier = sysConfig?.settings?.aiTokenMultipliers?.ai_chatbot ?? 1;
             const finalCost = Math.ceil(cost * multiplier);
 
-            await user.decrement('aiTokenBalance', { by: finalCost });
-            const newBal = (user.aiTokenBalance - finalCost);
-            console.log(`[AI BOT] Generated reply. Deducted ${finalCost} tokens (base: ${cost}, x${multiplier}) from user ${userId}. New Balance: ${newBal}`);
+            // Never take the balance below zero
+            const charge = Math.min(finalCost, Math.max(0, user.aiTokenBalance || 0));
+            await user.decrement('aiTokenBalance', { by: charge });
+            const newBal = (user.aiTokenBalance - charge);
+            console.log(`[AI BOT] Generated reply. Deducted ${charge} tokens (base: ${cost}, x${multiplier}) from user ${userId}. New Balance: ${newBal}`);
 
             // Log token usage event
             try {
@@ -252,7 +254,7 @@ const processMessage = async (messageBody, userId, conversationId, config, allSe
                 await AiTokenLog.create({
                     userId,
                     feature: 'ai_chatbot',
-                    tokensUsed: finalCost,
+                    tokensUsed: charge,
                     balanceAfter: Math.max(0, newBal)
                 });
             } catch (logErr) {
@@ -268,12 +270,8 @@ const processMessage = async (messageBody, userId, conversationId, config, allSe
         const errorDetail = err.response?.data || err.message;
         console.error('[AI BOT] Processing Error:', JSON.stringify(errorDetail));
         
-        // If it's a 404, it might be the model name or API path
-        if (err.response?.status === 404) {
-            return "AI Error: The requested AI model was not found. Please check your configuration.";
-        }
-        
-        return "I encountered an error while trying to process your request. (Debug: " + (err.response?.data?.error?.message || err.message) + ")";
+        // Never send error text to the customer on WhatsApp: no reply this time, the error stays in the log.
+        return null;
     }
 };
 

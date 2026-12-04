@@ -310,7 +310,9 @@ class PaymentService {
                 .update(`${razorpay_order_id}|${razorpay_payment_id}`)
                 .digest('hex');
 
-            if (expectedSignature !== razorpay_signature) {
+            const a = Buffer.from(expectedSignature);
+            const b = Buffer.from(String(razorpay_signature || ''));
+            if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
                 throw new Error('Payment verification failed. Invalid signature.');
             }
             return true;
@@ -388,6 +390,34 @@ class PaymentService {
         }
 
         throw new Error('Unknown payment gateway');
+    }
+
+    /**
+     * Ask the gateway whether an order (by the reference stored on the Transaction) has been paid.
+     * Used by the recovery job for orders whose browser step never reached verify. Any error = false
+     * (the job simply tries again on its next run).
+     */
+    static async isOrderPaid(gateway, ref) {
+        if (!gateway || !ref) return false;
+        try {
+            if (gateway === 'razorpay') {
+                const adminUser = await User.findOne({ where: { isAdmin: true }, order: [['createdAt', 'ASC']] });
+                const settings = adminUser ? await Settings.findOne({ where: { userId: adminUser.id } }) : null;
+                const rz = settings?.paymentGateways?.razorpay || {};
+                const keyId = rz.keyId || process.env.RAZORPAY_KEY_ID;
+                const keySecret = rz.keySecret || process.env.RAZORPAY_KEY_SECRET;
+                if (!keyId || !keySecret) return false;
+                const order = await new Razorpay({ key_id: keyId, key_secret: keySecret }).orders.fetch(ref);
+                return order?.status === 'paid';
+            }
+            const payload = gateway === 'stripe' ? { session_id: ref }
+                : gateway === 'phonepe' ? { txn_id: ref }
+                : { order_id: ref };
+            await this.verifyPayment({ gateway, payload });
+            return true;
+        } catch {
+            return false;
+        }
     }
 }
 

@@ -395,7 +395,7 @@ Everything in Parts 1–3 is implemented, except the one item marked below. The 
 | L1–L4 | Fixed | |
 | N1 invisible senders | Fixed: all 13 low-level senders go through the gateway | |
 | N3 / N4 credentials | Fixed: one resolver (manual keys, then Facebook sign-in), also used by inbox and developer API | `services/outbound/credentials.js` |
-| N5 Graph API versions | Fixed: one constant `v22.0` (`META_GRAPH_API_VERSION`) for every call. The usage-page analytics sync keeps its own `META_GRAPH_VERSION` (default v25.0) | `config/metaGraph.js` |
+| N5 Graph API versions | Fixed: one version for the whole app, `META_GRAPH_API_VERSION` in the server .env (default v25.0). Server calls, the usage sync and the browser's FB SDK (via `/api/settings/public`) all use it | `config/metaGraph.js`, `client/src/utils/metaGraph.js` |
 | N6 source labels | Fixed: 31 registered sources | `services/outbound/sources.js` |
 | N7 / P1 Bluetick's own number | Fixed: ledgered as platform, kept out of customer stats, shown in a superadmin panel | `SuperAdminDashboard.jsx` |
 | P2 duplicate platform messenger | Fixed: `utils/systemMessenger.js` delegates | |

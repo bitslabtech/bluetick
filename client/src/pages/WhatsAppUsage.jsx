@@ -6,11 +6,18 @@ import { formatShortDate, formatDateTime, dateKey } from '../utils/dateFormat';
 
 const API_BASE = import.meta.env.VITE_API_URL;
 const BILLING_HUB_URL = 'https://business.facebook.com/billing_hub/payment_activity';
+const PAYMENT_METHODS_URL = 'https://business.facebook.com/billing_hub/payment_methods';
 
 const RANGES = [
+    { id: 'today', label: 'Today' },
+    { id: 'last_7', label: 'Last 7 days' },
+    { id: 'last_15', label: 'Last 15 days' },
+    { id: 'last_30', label: 'Last 1 month' },
+    { id: 'last_3m', label: 'Last 3 months' },
+    { id: 'last_6m', label: 'Last 6 months' },
+    { id: 'last_12m', label: 'Last 1 year' },
     { id: 'this_month', label: 'This month' },
     { id: 'last_month', label: 'Last month' },
-    { id: 'last_30', label: 'Last 30 days' },
     { id: 'custom', label: 'Custom range' }
 ];
 
@@ -46,9 +53,11 @@ export default function WhatsAppUsage() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
     const today = dateKey(new Date());
+    // Meta keeps usage data for 1 year only.
+    const oldest = dateKey(new Date(Date.now() - 365 * 86400000));
 
     const load = useCallback(async (refresh = false) => {
-        if (range === 'custom' && !(from && to && from <= to)) return;
+        if (range === 'custom' && !(from && to && from <= to && from >= oldest && to <= today)) return;
         setLoading(true);
         setError(null);
         try {
@@ -82,6 +91,13 @@ export default function WhatsAppUsage() {
     const totals = data?.totals || { spend: 0, volume: 0, paid: 0, free: 0 };
     const allowance = data?.freeAllowance;
     const allowancePct = allowance ? Math.min(100, (allowance.used / allowance.limit) * 100) : 0;
+    const allowanceMonth = allowance?.month
+        ? new Date(`${allowance.month}-01T00:00:00Z`).toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' })
+        : '';
+    // Meta's reporting day starts at its own hour (often midnight Pacific time); show it in local time.
+    const metaDayStart = data && data.dayOffsetMinutes
+        ? new Date(Date.UTC(2026, 0, 1) + data.dayOffsetMinutes * 60000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+        : null;
     const chartData = (data?.daily || []).map(d => ({
         label: formatShortDate(d.date),
         cost: Number(d.cost.toFixed(2)),
@@ -114,11 +130,14 @@ export default function WhatsAppUsage() {
                         </div>
                         {range === 'custom' && (
                             <>
-                                <input type="date" value={from} max={today} onChange={e => setFrom(e.target.value)}
+                                <input type="date" value={from} min={oldest} max={to || today} title="Meta keeps usage data for the last 12 months" onChange={e => setFrom(e.target.value)}
                                     className="h-10 px-3 rounded-xl text-sm bg-white dark:bg-[#1a2332] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-white" />
                                 <span className="text-slate-400 text-sm">to</span>
-                                <input type="date" value={to} max={today} onChange={e => setTo(e.target.value)}
+                                <input type="date" value={to} min={from || oldest} max={today} title="Meta keeps usage data for the last 12 months" onChange={e => setTo(e.target.value)}
                                     className="h-10 px-3 rounded-xl text-sm bg-white dark:bg-[#1a2332] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-white" />
+                                {from && from < oldest && (
+                                    <span className="text-xs text-amber-600 dark:text-amber-400">Meta keeps only the last 12 months. Pick a date from {oldest}.</span>
+                                )}
                             </>
                         )}
                         <button
@@ -154,6 +173,18 @@ export default function WhatsAppUsage() {
                             {data.syncError === 'token_expired'
                                 ? 'Your WhatsApp connection has expired. Reconnect it in WhatsApp Settings to refresh these numbers. Showing the last saved data.'
                                 : 'Could not refresh from Meta right now. Showing the last saved data.'}
+                        </p>
+                    </div>
+                )}
+
+                {data?.hasPaymentMethod === false && (
+                    <div className="flex items-start gap-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800/40 rounded-2xl p-4 mb-6">
+                        <AlertCircle className="w-5 h-5 text-red-500 shrink-0 mt-0.5" />
+                        <p className="text-sm text-red-700 dark:text-red-300">
+                            Your WhatsApp account has no payment method on Meta. Until you add one, only free replies are delivered;
+                            marketing, utility and authentication templates will fail. Add a card in{' '}
+                            <a href={PAYMENT_METHODS_URL} target="_blank" rel="noopener noreferrer" className="underline font-medium">Meta Billing Hub</a>,
+                            then press refresh here.
                         </p>
                     </div>
                 )}
@@ -199,7 +230,7 @@ export default function WhatsAppUsage() {
                         {allowance && (
                             <div className={`${card} p-5 mb-6`}>
                                 <div className="flex items-center justify-between mb-2">
-                                    <p className="text-sm font-semibold text-slate-800 dark:text-white">Free chat replies this month</p>
+                                    <p className="text-sm font-semibold text-slate-800 dark:text-white">Free chat replies in {allowanceMonth}</p>
                                     <p className="text-sm text-slate-500 dark:text-slate-400">
                                         <span className="font-bold text-slate-900 dark:text-white">{num(allowance.used)}</span> of {num(allowance.limit)} used
                                     </p>
@@ -208,7 +239,8 @@ export default function WhatsAppUsage() {
                                     <div className={`h-full rounded-full ${allowancePct >= 90 ? 'bg-amber-500' : 'bg-emerald-500'}`} style={{ width: `${allowancePct}%` }} />
                                 </div>
                                 <p className="text-xs text-slate-400 dark:text-slate-500 mt-2">
-                                    Your first 1,000 chat replies each month are free. Replies after that are charged. Resets on the 1st.
+                                    Your number's first 1,000 chat replies each month are free (inbox, chatbot, AI bot and automations together). Replies after that are charged. Resets on the 1st.
+                                    {allowance.charged > 0 && ` ${num(allowance.charged)} replies were charged in ${allowanceMonth}.`}
                                 </p>
                             </div>
                         )}
@@ -325,6 +357,11 @@ export default function WhatsAppUsage() {
                             <p>
                                 Amounts are Meta's estimates and may differ slightly from your invoice. Only delivered messages are charged. For official invoices and payment history, open{' '}
                                 <a href={BILLING_HUB_URL} target="_blank" rel="noopener noreferrer" className="text-indigo-500 hover:underline">Meta Billing Hub</a>.
+                                {' '}{data?.onlyConnectedNumber
+                                    ? 'Shows only the WhatsApp number connected to OneDash.'
+                                    : 'Shows every number in your connected WhatsApp Business Account.'}
+                                {' '}Messages sent through other WhatsApp Business Accounts (another provider, or your own app) are not included; Meta bills those separately.
+                                {metaDayStart && <> Days follow Meta's reporting day, which starts at {metaDayStart} your time.</>}
                                 {data?.syncedAt && <> Last updated {formatDateTime(data.syncedAt)}.</>}
                             </p>
                         </div>

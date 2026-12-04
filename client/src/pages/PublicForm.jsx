@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import axios from 'axios';
 import { Loader2, Send, CheckCircle2, Star, Calendar, Clock, PenTool, UploadCloud, ChevronRight, ChevronLeft, AlertCircle } from 'lucide-react';
 import Confetti from 'react-confetti';
+import { poweredByHref } from '../utils/poweredBy';
 
 // Specialized Input Components
 const countryCodes = [
@@ -186,6 +187,7 @@ const PublicForm = () => {
     const [submitError, setSubmitError] = useState('');
     const [paymentProcessing, setPaymentProcessing] = useState(false);
     const [platformName, setPlatformName] = useState(null); // null = not yet loaded
+    const [platformHref, setPlatformHref] = useState(null);
     const [fieldErrors, setFieldErrors] = useState({}); // { fieldId: 'error message' }
 
     // Multi-step state
@@ -222,7 +224,10 @@ const PublicForm = () => {
 
         // Fetch platform branding name from public settings
         axios.get(`${import.meta.env.VITE_API_URL}/api/settings/public`)
-            .then(res => { if (res.data?.appName) setPlatformName(res.data.appName); })
+            .then(res => {
+                if (res.data?.appName) setPlatformName(res.data.appName);
+                setPlatformHref(poweredByHref(res.data, 'form'));
+            })
             .catch(() => { });
     }, [id]);
 
@@ -685,7 +690,7 @@ const PublicForm = () => {
                         </span>
                         <span>Powered by</span>
                         <a
-                            href={window.location.origin}
+                            href={platformHref || window.location.origin}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="font-bold hover:underline underline-offset-2 transition-colors"

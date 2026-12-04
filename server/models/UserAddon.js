@@ -45,6 +45,11 @@ const UserAddon = sequelize.define('UserAddon', {
     currentPeriodEnd: {
         type: DataTypes.DATE,
         allowNull: true
+    },
+    reminderState: {
+        type: DataTypes.STRING(64),
+        allowNull: true,
+        comment: "Last expiry reminder sent, as '<period end ISO>|soon' or '|expired', so each is sent once per period"
     }
 }, {
     timestamps: true

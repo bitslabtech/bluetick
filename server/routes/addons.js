@@ -6,7 +6,6 @@ const User = require('../models/User');
 const Settings = require('../models/Settings');
 const auth = require('../middleware/auth');
 const logActivity = require('../utils/logger');
-const crypto = require('crypto');
 
 const PaymentService = require('../services/PaymentService');
 const Transaction = require('../models/Transaction');
@@ -15,28 +14,101 @@ const { sendAdminAlert } = require('../services/systemMessenger');
 // Protect all addon routes
 router.use(auth);
 
-// GET all active addons for the marketplace
+const { getAddonAccess, hasAddon, canBuy, grantPeriod, RENEW_WINDOW_DAYS } = require('../utils/addonAccess');
+const { completeAddonOrder, itemRefFor } = require('../services/addonOrders');
+const Plan = require('../models/Plan');
+
+// Buying add-ons and changing their settings is for the account owner only. Team members act on the
+// owner's workspace (auth sets req.user.id to the owner), so this checks who is actually signed in.
+const ownerOnly = (req, res, next) => {
+    if (req.user.parentUserId) {
+        return res.status(403).json({ error: 'Only the account owner can buy add-ons or change their settings.', code: 'OWNER_ONLY' });
+    }
+    next();
+};
+
+const MAX_KB_CHARS = 50000;
+const MAX_CONFIG_BYTES = 100 * 1024;
+
+const maskConfig = (config) => {
+    const safe = { ...(config || {}) };
+    if (safe.apiKey) {
+        const val = String(safe.apiKey);
+        safe.apiKey = val.length > 4 ? '••••••••' + val.slice(-4) : '••••••••';
+    }
+    return safe;
+};
+
+// GET add-ons to show in the marketplace: everything for sale, plus hidden ones this account
+// bought before or gets from its plan (so owners can still open, configure and renew them). `forSale` = on sale to new buyers.
 router.get('/', async (req, res) => {
     try {
+        const owned = await UserAddonModel.findAll({
+            where: { userId: req.user.id, status: ['active', 'expired'] },
+            attributes: ['addonId']
+        });
+        // ...and hidden ones the account's live plan includes
+        let planKeys = [];
+        const user = await User.findByPk(req.user.id, { attributes: ['plan', 'planStatus', 'planExpiry'] });
+        if (user && ['Active', 'Trial'].includes(user.planStatus) && (!user.planExpiry || new Date(user.planExpiry) > new Date())) {
+            const plan = await Plan.findOne({ where: { name: user.plan }, attributes: ['includedAddons'] });
+            planKeys = Array.isArray(plan?.includedAddons) ? plan.includedAddons : [];
+        }
+        const { Op } = require('sequelize');
         const addons = await AddonModel.findAll({
-            where: { isActive: true },
+            where: { [Op.or]: [{ isActive: true }, { id: owned.map(o => o.addonId) }, { module_key: planKeys }] },
             order: [['createdAt', 'DESC']]
         });
-        res.json(addons);
+        res.json(addons.map(a => ({ ...a.toJSON(), forSale: !!a.isActive })));
     } catch (err) {
         console.error("GET Active Addons Error:", err);
         res.status(500).json({ error: 'Server Error' });
     }
 });
 
-// GET user's purchased addons
+// GET the account's add-ons: bought ones (active or expired) and the ones its current plan includes.
+// Each entry: { addonId, status, source: 'purchase'|'plan', currentPeriodEnd, renewFrom, Addon }.
 router.get('/my', async (req, res) => {
     try {
-        const userAddons = await UserAddonModel.findAll({
-            where: { userId: req.user.id },
-            include: [{ model: AddonModel }]
-        });
-        res.json(userAddons);
+        const ownerId = req.user.id;
+        const rows = await UserAddonModel.findAll({ where: { userId: ownerId }, include: [{ model: AddonModel }] });
+        const now = new Date();
+        const out = [];
+        const liveIds = new Set();
+        for (const row of rows) {
+            if (!row.Addon || row.status === 'included') continue;
+            const end = row.currentPeriodEnd ? new Date(row.currentPeriodEnd) : null;
+            const live = row.status === 'active' && (!end || end > now);
+            if (live) liveIds.add(row.addonId);
+            out.push({
+                ...row.toJSON(),
+                config: undefined,
+                status: live ? 'active' : 'expired',
+                source: 'purchase',
+                renewFrom: end ? new Date(end.getTime() - RENEW_WINDOW_DAYS * 86400000) : null
+            });
+        }
+
+        // Plan-included add-ons (only while the plan itself is live)
+        const user = await User.findByPk(ownerId, { attributes: ['plan', 'planStatus', 'planExpiry'] });
+        const planLive = user && ['Active', 'Trial'].includes(user.planStatus) && (!user.planExpiry || new Date(user.planExpiry) > now);
+        if (planLive) {
+            const plan = await Plan.findOne({ where: { name: user.plan }, attributes: ['includedAddons'] });
+            const keys = Array.isArray(plan?.includedAddons) ? plan.includedAddons : [];
+            if (keys.length) {
+                const included = await AddonModel.findAll({ where: { module_key: keys } });
+                for (const addon of included) {
+                    if (liveIds.has(addon.id)) continue; // a live purchase already shows it
+                    const i = out.findIndex(e => e.addonId === addon.id);
+                    const entry = {
+                        addonId: addon.id, userId: ownerId, status: 'active', source: 'plan',
+                        currentPeriodEnd: user.planExpiry || null, renewFrom: null, Addon: addon.toJSON()
+                    };
+                    if (i >= 0) out[i] = entry; else out.push(entry);
+                }
+            }
+        }
+        res.json(out);
     } catch (err) {
         console.error("GET User Addons Error:", err);
         res.status(500).json({ error: 'Server Error' });
@@ -46,29 +118,16 @@ router.get('/my', async (req, res) => {
 // GET user's config for a specific addon
 router.get('/my/:module_key/config', async (req, res) => {
     try {
-        const addon = await AddonModel.findOne({ where: { module_key: req.params.module_key } });
-        if (!addon) return res.status(404).json({ error: 'Add-on not found' });
-
-        const userAddon = await UserAddonModel.findOne({ where: { userId: req.user.id, addonId: addon.id } });
-
-        // Status must be active AND period must not be expired (safety-net for scheduler lag)
-        const isAddonExpired = userAddon?.currentPeriodEnd && new Date(userAddon.currentPeriodEnd) < new Date();
-        if (!userAddon || userAddon.status !== 'active' || isAddonExpired) {
-            return res.status(403).json({
-                error: 'Not authorized',
-                code: 'ADDON_EXPIRED',
-                expiredAt: userAddon?.currentPeriodEnd || null
-            });
+        const access = await getAddonAccess(req.user.id, req.params.module_key);
+        if (!access.addon) return res.status(404).json({ error: 'Add-on not found' });
+        if (!access.active) {
+            return res.status(403).json({ error: 'Not authorized', code: 'ADDON_EXPIRED', expiredAt: access.endsAt || null });
         }
-
-        // Mask any sensitive fields before returning to browser
-        const safeConfig = { ...(userAddon.config || {}) };
-        if (safeConfig.apiKey) {
-            const val = safeConfig.apiKey;
-            safeConfig.apiKey = val.length > 4 ? '••••••••' + val.slice(-4) : '••••••••';
-        }
-
-        res.json({ ...safeConfig, currentPeriodEnd: userAddon.currentPeriodEnd });
+        res.json({
+            ...maskConfig(access.userAddon?.config),
+            currentPeriodEnd: access.endsAt || null,
+            source: access.source
+        });
     } catch (err) {
         console.error("GET Addon Config Error:", err);
         res.status(500).json({ error: 'Server Error' });
@@ -76,106 +135,72 @@ router.get('/my/:module_key/config', async (req, res) => {
 });
 
 // PUT Save user's config for a specific addon
-router.put('/my/:module_key/config', async (req, res) => {
+router.put('/my/:module_key/config', ownerOnly, async (req, res) => {
     try {
-        const { module_key } = req.params;
-        const configData = { ...req.body };
-
-        const addon = await AddonModel.findOne({ where: { module_key } });
-        if (!addon) return res.status(404).json({ error: 'Add-on not found' });
-
-        const userAddon = await UserAddonModel.findOne({
-            where: { userId: req.user.id, addonId: addon.id }
-        });
-
-        // Status must be active AND period must not be expired (safety-net for scheduler lag)
-        const isAddonExpiredW = userAddon?.currentPeriodEnd && new Date(userAddon.currentPeriodEnd) < new Date();
-        if (!userAddon || userAddon.status !== 'active' || isAddonExpiredW) {
-            return res.status(403).json({
-                error: 'Your add-on subscription has expired. Please renew to continue.',
-                code: 'ADDON_EXPIRED'
-            });
+        const access = await getAddonAccess(req.user.id, req.params.module_key);
+        if (!access.addon) return res.status(404).json({ error: 'Add-on not found' });
+        if (!access.active) {
+            return res.status(403).json({ error: 'Your add-on subscription has expired. Please renew to continue.', code: 'ADDON_EXPIRED' });
         }
 
+        const configData = { ...(req.body || {}) };
+        delete configData.currentPeriodEnd;
+        delete configData.source;
+        if (typeof configData.knowledgeBase === 'string' && configData.knowledgeBase.length > MAX_KB_CHARS) {
+            return res.status(400).json({ error: `The knowledge base can be at most ${MAX_KB_CHARS.toLocaleString()} characters.` });
+        }
         // Preserve existing apiKey if client sent back a masked value
         if (configData.apiKey && typeof configData.apiKey === 'string' && configData.apiKey.startsWith('••••••••')) {
-            configData.apiKey = userAddon.config?.apiKey || '';
+            configData.apiKey = access.userAddon?.config?.apiKey || '';
         }
 
-        userAddon.config = { ...(userAddon.config || {}), ...configData };
-        await userAddon.save();
-
-        // Mask sensitive fields before returning to browser
-        const responseConfig = { ...(userAddon.config || {}) };
-        if (responseConfig.apiKey) {
-            const val = responseConfig.apiKey;
-            responseConfig.apiKey = val.length > 4 ? '••••••••' + val.slice(-4) : '••••••••';
+        const merged = { ...(access.userAddon?.config || {}), ...configData };
+        if (Buffer.byteLength(JSON.stringify(merged)) > MAX_CONFIG_BYTES) {
+            return res.status(400).json({ error: 'These settings are too large to save.' });
         }
 
-        res.json({ message: 'Configuration saved successfully', config: responseConfig });
+        let userAddon = access.userAddon;
+        if (userAddon) {
+            userAddon.config = merged;
+            await userAddon.save();
+        } else {
+            // Plan-included add-on with no row yet: store settings only ('included' never grants access)
+            userAddon = await UserAddonModel.create({ userId: req.user.id, addonId: access.addon.id, status: 'included', config: merged });
+        }
+        res.json({ message: 'Configuration saved successfully', config: maskConfig(userAddon.config) });
     } catch (err) {
         console.error("Save Addon Config Error:", err);
         res.status(500).json({ error: 'Server Error' });
     }
 });
 
-// POST Create Order for Addon
-router.post('/:id/create-order', async (req, res) => {
+// Where the gateway sends the customer back: the app origin that made the request (already checked by
+// CORS, so custom white-label domains work), never a URL taken from the request body.
+const returnUrlFor = (req, addon) => {
+    const origin = req.get('origin') || process.env.FRONTEND_URL || 'http://localhost:5173';
+    return `${origin}/marketplace/${encodeURIComponent(addon.slug || addon.id)}`;
+};
+
+// POST Create Order for Addon (new purchase or renewal)
+router.post('/:id/create-order', ownerOnly, async (req, res) => {
     try {
         const addon = await AddonModel.findByPk(req.params.id);
+        if (!addon) return res.status(404).json({ error: 'Add-on not found or unavailable' });
 
-        if (!addon || !addon.isActive) {
-            return res.status(404).json({ error: 'Add-on not found or unavailable' });
+        const access = await getAddonAccess(req.user.id, addon);
+        const allowed = canBuy(access);
+        if (!allowed.ok) {
+            return res.status(allowed.status).json({ error: allowed.error, code: allowed.code, renewFrom: allowed.renewFrom });
         }
-
-        // Check if already purchased
-        const existing = await UserAddonModel.findOne({
-            where: {
-                userId: req.user.id,
-                addonId: addon.id
-            }
-        });
-
-        // Block purchase only if addon is currently active AND not expired
-        const isExistingExpired = existing?.currentPeriodEnd && new Date(existing.currentPeriodEnd) < new Date();
-        if (existing && existing.status === 'active' && !isExistingExpired) {
-            return res.status(400).json({ error: 'You already own this add-on and it is still active.' });
-        }
-        // If expired or status is not active, allow re-purchase (fall through)
 
         const SystemConfig = require('../models/SystemConfig');
         const sysConfig = await SystemConfig.getConfig();
         const isGodMode = sysConfig?.settings?.linkedAdminUserId === req.user.id || req.user.plan === 'System CRM';
 
-        // If it's a FREE add-on OR user is the System CRM account, activate instantly without Stripe/Razorpay
+        // FREE add-on, or the System CRM account: activate instantly, no payment
         if (!addon.price || parseFloat(addon.price) === 0 || isGodMode) {
-            let nextEnd = null;
-            if (addon.isRecurring && addon.recurringInterval) {
-                const now = new Date();
-                nextEnd = new Date(now);
-                if (addon.recurringInterval === 'month') nextEnd.setMonth(nextEnd.getMonth() + 1);
-                else if (addon.recurringInterval === 'year') nextEnd.setFullYear(nextEnd.getFullYear() + 1);
-            }
-
-            if (existing) {
-                existing.status = 'active';
-                if (nextEnd) {
-                    existing.currentPeriodStart = new Date();
-                    existing.currentPeriodEnd = nextEnd;
-                }
-                await existing.save();
-            } else {
-                await UserAddonModel.create({
-                    userId: req.user.id,
-                    addonId: addon.id,
-                    status: 'active',
-                    currentPeriodStart: nextEnd ? new Date() : null,
-                    currentPeriodEnd: nextEnd
-                });
-            }
+            await grantPeriod(req.user.id, addon);
             await logActivity(req, 'Addon Activated', `User activated free add-on: ${addon.name}`);
-
-            // 🚨 WA ADMIN NOTIFICATION - ADDON INSTALLED (free)
             try {
                 const user = await User.findByPk(req.user.id);
                 await sendAdminAlert('addon_installed', `${user?.name || req.user.email} installed ${addon.name}`, {
@@ -183,28 +208,28 @@ router.post('/:id/create-order', async (req, res) => {
                     addonName: addon.name
                 });
             } catch (waErr) { console.error('[WA ALERT] addon_installed failed:', waErr.message); }
-
             return res.json({ instant: true, message: 'Free add-on activated instantly.' });
         }
 
-        // It is a PAID add-on -> Generate Order via PaymentService
+        // PAID add-on -> order via PaymentService; the price and currency come from the database only
         const finalPriceToCharge = parseFloat(addon.price);
-        const { successUrl, cancelUrl } = req.body;
-        
+        const currency = addon.currency || 'INR';
+        const returnUrl = returnUrlFor(req, addon);
+
         const paymentIntent = await PaymentService.createPaymentIntent({
             amount: finalPriceToCharge,
-            currency: addon.currency || 'USD',
+            currency,
             description: `Add-on: ${addon.name}`,
             orderNotes: { userId: req.user.id, addonId: addon.id },
             userEmail: req.user.email,
             userName: req.user.name,
             userPhone: req.user.phone || '', // PaymentService will DB-lookup if empty
-            successUrl: successUrl || `${process.env.FRONTEND_URL || 'http://localhost:5173'}/app/marketplace/${addon.id}`,
-            cancelUrl: cancelUrl || `${process.env.FRONTEND_URL || 'http://localhost:5173'}/app/marketplace/${addon.id}`
+            successUrl: returnUrl,
+            cancelUrl: returnUrl
         });
 
-        // Record the order so verify-payment can bind the payment to THIS add-on, THIS user,
-        // and use it only once. Logged as FAILED until verified (same pattern as plan checkout).
+        // Record the order so verify (or the recovery job) can bind the payment to THIS add-on and THIS
+        // account, once. Logged as FAILED until paid (same pattern as plan checkout).
         const gatewayRef = PaymentService.getIntentReference(paymentIntent);
         if (!gatewayRef) {
             console.error('[ADDON] create-order: gateway returned no order reference', paymentIntent?.gateway);
@@ -213,8 +238,9 @@ router.post('/:id/create-order', async (req, res) => {
         await Transaction.create({
             userId: req.user.id,
             amount: finalPriceToCharge,
-            currency: addon.currency || 'USD', // same currency the gateway order was created in
+            currency,
             planName: `Addon: ${addon.name}`,
+            itemRef: itemRefFor(addon),
             status: 'FAILED',
             paymentGateway: paymentIntent.gateway,
             transactionReference: gatewayRef,
@@ -223,12 +249,7 @@ router.post('/:id/create-order', async (req, res) => {
             userPhone: req.user.phone || null
         });
 
-        res.json({
-            ...paymentIntent,
-            addonName: addon.name,
-            instant: false
-        });
-
+        res.json({ ...paymentIntent, addonName: addon.name, instant: false });
     } catch (err) {
         console.error("Create Addon Order Error:", err);
         res.status(500).json({ error: err.message || 'Server Error' });
@@ -236,10 +257,9 @@ router.post('/:id/create-order', async (req, res) => {
 });
 
 // POST Verify Payment and Activate Addon
-router.post('/:id/verify-payment', async (req, res) => {
+router.post('/:id/verify-payment', ownerOnly, async (req, res) => {
     try {
         const { gateway, payload } = req.body;
-
         if (!gateway || !payload) {
             return res.status(400).json({ error: 'Missing payment verification fields.' });
         }
@@ -248,8 +268,6 @@ router.post('/:id/verify-payment', async (req, res) => {
         if (!addon) return res.status(404).json({ error: 'Addon not found' });
 
         // ── SECURITY: bind the payment to the order create-order recorded ──────
-        // A valid gateway signature only proves *some* payment happened. The order
-        // record proves it was for this add-on, by this user, and not used before.
         const transactionRef = PaymentService.getPayloadReference(gateway, payload);
         if (!transactionRef) return res.status(400).json({ error: 'Missing payment reference.' });
 
@@ -262,8 +280,13 @@ router.post('/:id/verify-payment', async (req, res) => {
             console.warn(`[SECURITY] addon verify rejected — owner mismatch. Owner: ${orderRecord.userId}, Requester: ${req.user.id}`);
             return res.status(403).json({ error: 'Payment order does not belong to this account.' });
         }
-        if (orderRecord.paymentGateway !== gateway || orderRecord.planName !== `Addon: ${addon.name}`) {
-            console.warn(`[SECURITY] addon verify rejected — order is for '${orderRecord.planName}' via ${orderRecord.paymentGateway}, request is '${addon.name}' via ${gateway}. User: ${req.user.id}`);
+        // Match on the add-on's id (renaming an add-on mid-checkout no longer breaks this).
+        // Orders created before itemRef existed are matched by name, once, and get their itemRef filled in.
+        const sameItem = orderRecord.itemRef
+            ? orderRecord.itemRef === itemRefFor(addon)
+            : orderRecord.planName === `Addon: ${addon.name}`;
+        if (orderRecord.paymentGateway !== gateway || !sameItem) {
+            console.warn(`[SECURITY] addon verify rejected — order is for '${orderRecord.itemRef || orderRecord.planName}' via ${orderRecord.paymentGateway}, request is '${addon.id}' via ${gateway}. User: ${req.user.id}`);
             return res.status(400).json({ error: 'This payment was not made for this add-on.' });
         }
         if (orderRecord.status === 'COMPLETED') {
@@ -276,80 +299,14 @@ router.post('/:id/verify-payment', async (req, res) => {
             return res.status(400).json({ error: e.message || 'Payment verification failed.' });
         }
 
-        // Atomic lock: only one request can move the order out of FAILED
-        const [lockedRows] = await Transaction.update(
-            { status: 'PROCESSING' },
-            { where: { id: orderRecord.id, status: 'FAILED' } }
-        );
-        if (lockedRows === 0) {
-            return res.status(409).json({ error: 'This payment has already been processed.' });
+        if (!orderRecord.itemRef) await orderRecord.update({ itemRef: itemRefFor(addon) });
+        const result = await completeAddonOrder(orderRecord, { payload });
+        if (result.already) {
+            // The recovery job (or another tab) completed it first: the add-on is already on.
+            return res.json({ success: true, message: 'Payment verified and add-on activated!' });
         }
-
-        // Signature is valid and the order is ours, activate the addon!
-        const buyer = await User.findByPk(req.user.id);
-        const existing = await UserAddonModel.findOne({
-            where: {
-                userId: req.user.id,
-                addonId: addon.id
-            }
-        });
-
-        let nextEnd = null;
-        if (addon.isRecurring && addon.recurringInterval) {
-            const now = new Date();
-            nextEnd = new Date(now);
-            if (addon.recurringInterval === 'month') nextEnd.setMonth(nextEnd.getMonth() + 1);
-            else if (addon.recurringInterval === 'year') nextEnd.setFullYear(nextEnd.getFullYear() + 1);
-        }
-
-        if (existing) {
-            existing.status = 'active';
-            if (nextEnd) {
-                existing.currentPeriodStart = new Date();
-                existing.currentPeriodEnd = nextEnd;
-            }
-            await existing.save();
-        } else {
-            await UserAddonModel.create({
-                userId: req.user.id,
-                addonId: addon.id,
-                status: 'active',
-                currentPeriodStart: nextEnd ? new Date() : null,
-                currentPeriodEnd: nextEnd
-            });
-        }
-
-        // ── Complete the order record (the amount is what the gateway was asked to charge) ──
-        const completedTxn = await orderRecord.update({
-            status: 'COMPLETED',
-            razorpayOrderId: payload.razorpay_order_id || null,
-            razorpayPaymentId: payload.razorpay_payment_id || null,
-            userName: buyer?.name || orderRecord.userName || null,
-            userEmail: buyer?.email || orderRecord.userEmail || null,
-            userPhone: buyer?.phone || orderRecord.userPhone || null
-        });
-
-        await logActivity(req, 'Addon Purchased', `User securely purchased add-on: ${addon.name} via Razorpay`);
-
-        // ≈≈ INVOICE GENERATION (Addon purchase) ≈≈
-        try {
-            const InvoiceService = require('../services/InvoiceService');
-            await InvoiceService.generateAndDeliverInvoice(completedTxn.id);
-        } catch (invoiceErr) {
-            console.error('[INVOICE] Addon invoice generation error:', invoiceErr.message);
-        }
-
-        // 🚨 WA ADMIN NOTIFICATION - ADDON INSTALLED (paid)
-        try {
-            await sendAdminAlert('addon_installed', `${buyer?.name || req.user.email} installed ${addon.name}`, {
-                name: buyer?.name || req.user.email,
-                addonName: addon.name
-            });
-        } catch (waErr) { console.error('[WA ALERT] addon_installed failed:', waErr.message); }
-
-        // Return success
+        await logActivity(req, 'Addon Purchased', `User purchased add-on: ${addon.name} via ${gateway}`);
         res.json({ success: true, message: 'Payment verified and add-on activated!' });
-
     } catch (err) {
         console.error('Verify Addon Payment Error:', err);
         res.status(500).json({ error: err.message || 'Payment verification failed' });
@@ -373,7 +330,14 @@ const kbUpload = multer({
     }
 });
 
-router.post('/my/ai_bot/parse-knowledge-file', kbUpload.single('file'), async (req, res) => {
+const requireAiBot = async (req, res, next) => {
+    try {
+        if (await hasAddon(req.user.id, 'ai_bot')) return next();
+        return res.status(403).json({ error: 'Add-on Required', code: 'ADDON_EXPIRED' });
+    } catch (e) { return res.status(500).json({ error: 'Server Error' }); }
+};
+
+router.post('/my/ai_bot/parse-knowledge-file', ownerOnly, requireAiBot, kbUpload.single('file'), async (req, res) => {
     try {
         if (!req.file) {
             return res.status(400).json({ error: 'No file uploaded.' });
@@ -402,7 +366,7 @@ router.post('/my/ai_bot/parse-knowledge-file', kbUpload.single('file'), async (r
         }
 
         // Truncate if excessively long (keep under ~50k chars to avoid huge prompts)
-        const maxLength = 50000;
+        const maxLength = MAX_KB_CHARS;
         if (extractedText.length > maxLength) {
             extractedText = extractedText.substring(0, maxLength) + '\n\n... (content truncated — file exceeds 50,000 character limit)';
         }

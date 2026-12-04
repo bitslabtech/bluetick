@@ -48,6 +48,7 @@ require('./models/VcardViewLog');   // vCard per-visit view logs (time-series an
 require('./models/WaStore');        // WhatsApp Store SaaS Module
 require('./models/WaProduct');      // WhatsApp Store Products
 require('./models/WaOrder');        // WhatsApp Store Orders
+require('./models/WaQuotation');    // WhatsApp Store Quotations (estimates + PDF)
 require('./models/StoreCustomer');  // Store Customer Accounts (per-store end-customer auth)
 require('./models/NfcCard');        // Physical NFC Products
 require('./models/NfcOrder');       // Physical NFC Orders
@@ -383,7 +384,9 @@ app.use('/api/meta-ads', require('./routes/meta-ads')); // Meta Ads Maker
 app.use('/api/meta-ads-webhook', require('./routes/meta-ads-webhook')); // Meta Ads Webhook
 app.use('/api/store-customer/:storeSlug', require('./routes/storeCustomerAuth')); // Store Customer Auth
 app.use('/api/vcards', require('./routes/vcards')); // Digital Business Card Config
+app.use('/api/wastore/:storeId/quotations', require('./routes/wastoreQuotations')); // Store Quotations (CRUD + PDF)
 app.use('/api/wastore', require('./routes/wastore')); // WhatsApp Store Config
+app.use('/api/feeds', require('./routes/productFeed')); // Google Merchant / Meta catalogue product feeds
 app.use('/api/media', require('./routes/media')); // Media Gallery & Quota Management
 
 app.use('/api/admin/nfc', require('./routes/adminNfc')); // Admin NFC Management
@@ -1198,6 +1201,7 @@ const startServer = async () => {
         try { await sequelize.query(`ALTER TABLE "WaProducts" ADD COLUMN IF NOT EXISTS "isTrending" BOOLEAN DEFAULT false;`); } catch (e) { /* already exists — ignore */ }
         try { await sequelize.query(`ALTER TABLE "WaStores" ADD COLUMN IF NOT EXISTS "shoppableVideosAutoSlide" BOOLEAN DEFAULT false;`); } catch (e) { /* already exists — ignore */ }
         try { await sequelize.query(`ALTER TABLE "WaStores" ADD COLUMN IF NOT EXISTS "pincode" VARCHAR(255) DEFAULT NULL;`); } catch (e) { /* already exists — ignore */ }
+        try { await sequelize.query(`ALTER TABLE "WaStores" ADD COLUMN IF NOT EXISTS "quotationConfig" JSON DEFAULT '{}';`); } catch (e) { /* already exists — ignore */ }
 
         // ── StoreItem enum & column type migration ──────────────────────────────
         // In PostgreSQL, StoreItems.itemType was initially created as an ENUM ('ai_tokens', 'messages', 'contacts', 'templates').
@@ -1216,6 +1220,10 @@ const startServer = async () => {
         try { await sequelize.query(`ALTER TABLE "StoreItems" ADD COLUMN IF NOT EXISTS "validityMonths" INTEGER DEFAULT 12;`); } catch (e) { /* ignore */ }
         try { await sequelize.query(`ALTER TABLE "Users" ADD COLUMN IF NOT EXISTS "extraTopupTeamMembers" INTEGER DEFAULT 0;`); } catch (e) { /* ignore */ }
         try { await sequelize.query(`ALTER TABLE "Users" ADD COLUMN IF NOT EXISTS "teamMemberTopupExpiry" TIMESTAMP WITH TIME ZONE DEFAULT NULL;`); } catch (e) { /* ignore */ }
+
+        // WhatsApp usage rows now record their WhatsApp account and number: the old unique index without
+        // those columns would block a second account's rows, so drop it (sync adds the new one).
+        try { await sequelize.query(`DROP INDEX IF EXISTS "wa_usage_dailies_user_id_date_pricing_category_pricing_type_cou";`); } catch (e) { /* ignore */ }
 
         await sequelize.sync({ alter: { drop: false } }); // Sync models — never drop constraints/columns
         console.log('Database synced.');
@@ -1237,12 +1245,15 @@ const startServer = async () => {
                     description: 'Customers call your WhatsApp Business number and your team answers from the OneDash mobile app. Requires a messaging limit of 2,000 or more.',
                     features: ['Incoming WhatsApp calls in the mobile app', 'Rings the assigned team member first', 'Call history', 'Automatic missed-call message'],
                     price: 0,
+                    currency: 'INR',
                     isActive: false,
                     isRecurring: true,
                     recurringInterval: 'month',
                     badge: 'New',
                 },
             });
+            // It used to be created with the model's old USD default; while it is still unpriced, move it to INR.
+            await Addon.update({ currency: 'INR' }, { where: { module_key: 'voice_calling', currency: 'USD', price: 0 } });
             require('./services/CallService').startSweep();
         } catch (e) {
             console.error('[CALL] startup setup failed (calls unavailable until fixed):', e.message);

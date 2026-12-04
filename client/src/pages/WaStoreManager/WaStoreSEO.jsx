@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import axios from 'axios';
-import { Search, Save, Globe, Code, Image as ImageIcon, Info } from 'lucide-react';
+import { Search, Save, Globe, Code, Image as ImageIcon, Info, ShoppingBag, Copy } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 const ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp'];
@@ -296,6 +296,52 @@ export default function WaStoreSEO() {
                         </div>
                     </div>
                 </div>
+
+                {/* Product feeds for Google Merchant Center and Meta catalogues */}
+                {store?.slug && (() => {
+                    const apiBase = (import.meta.env.VITE_API_URL || window.location.origin).replace(/\/+$/, '');
+                    const feedUrl = `${apiBase}/api/feeds/${store.slug}/products.xml`;
+                    const copyFeed = () => navigator.clipboard?.writeText(feedUrl)
+                        .then(() => toast.success('Feed link copied'))
+                        .catch(() => toast.error('Could not copy. Select the link and copy it.'));
+                    return (
+                        <div className="bg-white dark:bg-surface-dark border border-slate-200 dark:border-white/10 rounded-2xl overflow-hidden shadow-sm">
+                            <div className="px-4 md:px-6 py-4 border-b border-slate-100 dark:border-white/5 bg-slate-50 dark:bg-white/[0.02]">
+                                <h3 className="font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                                    <ShoppingBag className="w-4 h-4 text-indigo-400" /> Product Feed
+                                </h3>
+                            </div>
+                            <div className="p-4 md:p-6 space-y-4">
+                                <p className="text-sm text-slate-600 dark:text-slate-400">
+                                    Show your products in Google Shopping and in Facebook and Instagram shops. Add this link as a scheduled feed in
+                                    {' '}<strong>Google Merchant Center</strong> (Products → Add products → Add from a file → Enter a link) and in
+                                    {' '}<strong>Meta Commerce Manager</strong> (Catalogue → Data sources → Data feed → Scheduled feed). It updates on its own as you change products.
+                                </p>
+                                <div className="flex flex-col sm:flex-row gap-2">
+                                    <input
+                                        type="text"
+                                        readOnly
+                                        value={feedUrl}
+                                        onFocus={e => e.target.select()}
+                                        aria-label="Product feed link"
+                                        className="flex-1 min-w-0 px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white text-sm font-mono"
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={copyFeed}
+                                        className="flex items-center justify-center gap-2 px-4 py-2.5 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/5"
+                                    >
+                                        <Copy className="w-4 h-4" /> Copy link
+                                    </button>
+                                </div>
+                                <p className="text-xs text-slate-500">
+                                    Products need a price and at least one image to be included. Prices include GST when your store adds tax at checkout.
+                                    {seo.noindex && <strong className="block mt-1 text-amber-600">The feed is switched off while "Hide store from search engines" is on.</strong>}
+                                </p>
+                            </div>
+                        </div>
+                    );
+                })()}
 
                 <div className="flex justify-end pt-4">
                     <button

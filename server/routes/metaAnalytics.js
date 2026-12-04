@@ -14,13 +14,20 @@ function resolveRange(range, from, to) {
         const last = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 0));
         return { from: ymd(first), to: ymd(last) };
     }
-    if (range === 'last_30') return { from: ymd(new Date(now.getTime() - 29 * 86400000)), to: today };
+    const DAYS = { today: 1, last_7: 7, last_15: 15, last_30: 30 };
+    if (DAYS[range]) return { from: ymd(new Date(now.getTime() - (DAYS[range] - 1) * 86400000)), to: today };
+    // Calendar months back from today; "last_12m" is trimmed to Meta's 1-year window by clampRange.
+    const MONTHS = { last_3m: 3, last_6m: 6, last_12m: 12 };
+    if (MONTHS[range]) {
+        const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - MONTHS[range], now.getUTCDate() + 1));
+        return { from: ymd(start), to: today };
+    }
     if (range === 'custom' && DATE_RE.test(from || '') && DATE_RE.test(to || '')) return { from, to };
     return { from: monthStart, to: today };
 }
 
 /**
- * GET /api/whatsapp/meta-analytics?range=this_month|last_month|last_30|custom&from=YYYY-MM-DD&to=YYYY-MM-DD&refresh=1
+ * GET /api/whatsapp/meta-analytics?range=today|last_7|last_15|last_30|last_3m|last_6m|last_12m|this_month|last_month|custom&from=YYYY-MM-DD&to=YYYY-MM-DD&refresh=1
  *
  * Usage & estimated spend for the workspace's WhatsApp number. Money and volume come from
  * Meta's pricing_analytics (copied into WaUsageDaily); the by-feature table comes from our own
@@ -45,3 +52,4 @@ router.get('/', auth, async (req, res) => {
 });
 
 module.exports = router;
+module.exports.resolveRange = resolveRange;

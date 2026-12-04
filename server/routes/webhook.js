@@ -1436,19 +1436,19 @@ router.post('/:userId', (req, res, next) => {
                                     
                                     // Check if user has ai_bot active
                                     let aiReplyText = null;
-                                    const addon = await Addon.findOne({ where: { module_key: 'ai_bot', isActive: true } });
-                                    if (addon) {
-                                        const userAddon = await UserAddon.findOne({ where: { userId, addonId: addon.id, status: 'active' } });
-                                        const isAddonExpired = userAddon?.currentPeriodEnd && new Date(userAddon.currentPeriodEnd) < new Date();
-                                        if (userAddon && !isAddonExpired && await senderIsApiNumber()) {
+                                    // Bought or included in the live plan (utils/addonAccess.js). Hidden add-ons keep working.
+                                    const aiAccess = await require('../utils/addonAccess').getAddonAccess(userId, 'ai_bot');
+                                    const userAddon = aiAccess.userAddon;
+                                    if (aiAccess.active) {
+                                        if (await senderIsApiNumber()) {
                                             // Don't generate an AI reply (and spend tokens) that Meta would never deliver
                                             console.log(`[WEBHOOK-AI] Skipped for ${contactWaId} — WhatsApp API number`);
-                                        } else if (userAddon && !isAddonExpired) {
+                                        } else {
                                             const aiBotPluginPath = path.join(__dirname, '../plugins/addon_ai_bot/index.js');
                                             if (fs.existsSync(aiBotPluginPath)) {
                                                 const aiBot = require(aiBotPluginPath); // correct requiring
                                                 if (typeof aiBot.processMessage === 'function') {
-                                                    const aiResponse = await aiBot.processMessage(messageBody, userId, conversation.id, userAddon.config || {}, settings);
+                                                    const aiResponse = await aiBot.processMessage(messageBody, userId, conversation.id, userAddon?.config || {}, settings);
                                                     if (aiResponse) {
                                                         aiReplyText = aiResponse;
                                                     }

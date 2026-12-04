@@ -24,6 +24,7 @@ import UserDropdown from '../components/UserDropdown';
 import GlobalSearch from '../components/GlobalSearch';
 import EmbeddedSignupChecklist from '../components/EmbeddedSignupChecklist';
 import { formatDate, formatMonth } from '../utils/dateFormat';
+import { graphVersion, loadGraphVersion } from '../utils/metaGraph';
 
 // Common account time zones (any IANA zone works on the server)
 const ACCOUNT_TIMEZONES = ['Asia/Kolkata', 'Asia/Dubai', 'Asia/Singapore', 'Asia/Riyadh', 'Asia/Dhaka', 'Asia/Kathmandu', 'Asia/Karachi', 'Asia/Jakarta', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Chicago', 'America/Los_Angeles', 'Australia/Sydney', 'UTC'];
@@ -213,7 +214,9 @@ const Settings = () => {
                     tier: userData.metaTier || 'UNKNOWN',
                     displayPhoneNumber: userData.metaDisplayPhoneNumber || '',
                     verifiedName: userData.metaVerifiedName || '',
-                    nameStatus: userData.metaNameStatus || ''
+                    nameStatus: userData.metaNameStatus || '',
+                    // true / false from Meta, null when it could not be read
+                    hasPaymentMethod: res.data?.billing?.hasPaymentMethod ?? null
                 });
             }
         } catch (err) {
@@ -236,61 +239,62 @@ const Settings = () => {
             }
         })();
 
-        // Initialize Facebook JS SDK
-
-        if (window.FB) {
-            window.FB.init({
-                appId: import.meta.env.VITE_FB_APP_ID,
-                cookie: true,
-                xfbml: true,
-                version: 'v22.0'
-            });
-            window.__fbSDKReady = true;
-        } else {
-            window.fbAsyncInit = function () {
+        // Initialize Facebook JS SDK once the server's Graph API version is known
+        loadGraphVersion().then(() => {
+            if (window.FB) {
                 window.FB.init({
                     appId: import.meta.env.VITE_FB_APP_ID,
                     cookie: true,
                     xfbml: true,
-                    version: 'v22.0'
+                    version: graphVersion()
                 });
                 window.__fbSDKReady = true;
-            };
-
-            if (!document.getElementById('facebook-jssdk')) {
-                const js = document.createElement('script');
-                js.id = 'facebook-jssdk';
-                js.src = 'https://connect.facebook.net/en_US/sdk.js';
-                js.async = true;
-                js.onload = () => {
-                };
-                js.onerror = (e) => {
-                    window.__fbSDKFailed = true;
-                };
-                document.body.appendChild(js);
             } else {
-                let pollCount = 0;
-                const checkFB = setInterval(() => {
-                    pollCount++;
-                    if (window.FB) {
-                        clearInterval(checkFB);
-                        window.FB.init({
-                            appId: import.meta.env.VITE_FB_APP_ID,
-                            cookie: true,
-                            xfbml: true,
-                            version: 'v22.0'
-                        });
-                        window.__fbSDKReady = true;
-                    }
-                }, 200);
-                setTimeout(() => {
-                    clearInterval(checkFB);
-                    if (!window.FB) {
+                window.fbAsyncInit = function () {
+                    window.FB.init({
+                        appId: import.meta.env.VITE_FB_APP_ID,
+                        cookie: true,
+                        xfbml: true,
+                        version: graphVersion()
+                    });
+                    window.__fbSDKReady = true;
+                };
+
+                if (!document.getElementById('facebook-jssdk')) {
+                    const js = document.createElement('script');
+                    js.id = 'facebook-jssdk';
+                    js.src = 'https://connect.facebook.net/en_US/sdk.js';
+                    js.async = true;
+                    js.onload = () => {
+                    };
+                    js.onerror = (e) => {
                         window.__fbSDKFailed = true;
-                    }
-                }, 15000);
+                    };
+                    document.body.appendChild(js);
+                } else {
+                    let pollCount = 0;
+                    const checkFB = setInterval(() => {
+                        pollCount++;
+                        if (window.FB) {
+                            clearInterval(checkFB);
+                            window.FB.init({
+                                appId: import.meta.env.VITE_FB_APP_ID,
+                                cookie: true,
+                                xfbml: true,
+                                version: graphVersion()
+                            });
+                            window.__fbSDKReady = true;
+                        }
+                    }, 200);
+                    setTimeout(() => {
+                        clearInterval(checkFB);
+                        if (!window.FB) {
+                            window.__fbSDKFailed = true;
+                        }
+                    }, 15000);
+                }
             }
-        }
+        });
     }, []);
 
     // Initialize profile data from user
@@ -1923,11 +1927,11 @@ const Settings = () => {
                                                         <h4 className="text-sm font-medium text-slate-500 dark:text-slate-400 mb-1 relative z-10">Current Tier</h4>
                                                         <p className="text-2xl font-bold text-slate-900 dark:text-white mb-2 relative z-10">{metaStatus.tier?.replace(/_/g, ' ') || 'UNKNOWN'}</p>
                                                         <p className="text-sm text-slate-600 dark:text-slate-400 relative z-10">
-                                                            {metaStatus.tier === 'TIER_1' && '1k business-initiated conversations / 24h'}
-                                                            {metaStatus.tier === 'TIER_2' && '10k business-initiated conversations / 24h'}
-                                                            {metaStatus.tier === 'TIER_3' && '100k business-initiated conversations / 24h'}
-                                                            {metaStatus.tier === 'TIER_4' && 'Unlimited business-initiated conversations'}
-                                                            {metaStatus.tier === 'UNKNOWN' && 'Limit pending Meta review or unverified.'}
+                                                            {!metaStatus.tier || ['UNKNOWN', 'TIER_NOT_SET'].includes(metaStatus.tier)
+                                                                ? 'Meta has not reported a limit yet.'
+                                                                : metaStatus.tier === 'TIER_UNLIMITED'
+                                                                    ? 'Unlimited unique users per 24 hours'
+                                                                    : `${metaStatus.tier.replace('TIER_', '')} unique users per 24 hours`}
                                                         </p>
                                                     </div>
                                                     {/* Quality Card */}
@@ -1973,6 +1977,21 @@ const Settings = () => {
                                                              metaStatus.qualityRating === 'YELLOW' ? 'Warning: Recent messages had lower quality.' :
                                                              metaStatus.qualityRating === 'RED' ? 'Critical: High block/report rate. Risk of ban.' :
                                                              'Quality rating not yet available from Meta.'}
+                                                        </p>
+                                                    </div>
+                                                </div>
+                                            )}
+                                            {!metaStatusLoading && metaStatus?.hasPaymentMethod === false && (
+                                                <div className="mt-6 flex items-start gap-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800/40 rounded-2xl p-4">
+                                                    <CreditCard className="w-5 h-5 text-red-500 shrink-0 mt-0.5" />
+                                                    <div className="text-sm text-red-700 dark:text-red-300">
+                                                        <p className="font-semibold mb-1">No payment method on your WhatsApp account</p>
+                                                        <p>
+                                                            Meta delivers only free replies until a payment method is added. Marketing, utility and authentication templates will fail.
+                                                            Add a card in{' '}
+                                                            <a href="https://business.facebook.com/billing_hub/payment_methods" target="_blank" rel="noopener noreferrer" className="underline font-medium">Meta Billing Hub</a>,
+                                                            then{' '}
+                                                            <button type="button" onClick={fetchMetaStatus} className="underline font-medium">check again</button>.
                                                         </p>
                                                     </div>
                                                 </div>

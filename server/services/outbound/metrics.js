@@ -47,14 +47,17 @@ function withRates(c) {
 }
 
 // Build the WHERE clause shared by every query
-function buildWhere({ ownerId, start, end, campaignId, campaignIds, sources, includePlatform = false, includeExternal = false }) {
+// timeColumn 'deliveredAt' puts a message in the period it was delivered (how Meta counts and bills);
+// the default 'createdAt' is when it was sent.
+function buildWhere({ ownerId, start, end, campaignId, campaignIds, sources, includePlatform = false, includeExternal = false, timeColumn = 'createdAt' }) {
+    const t = timeColumn === 'deliveredAt' ? 'COALESCE("deliveredAt", "createdAt")' : '"createdAt"';
     const parts = ['"deletedAt" IS NULL'];
     const rep = {};
     if (ownerId) { parts.push('"ownerId" = :ownerId'); rep.ownerId = ownerId; }
     if (campaignId) { parts.push('"campaignId" = :campaignId'); rep.campaignId = campaignId; }
     if (campaignIds) { parts.push('"campaignId" IN (:campaignIds)'); rep.campaignIds = campaignIds.length ? campaignIds : ['00000000-0000-0000-0000-000000000000']; }
-    if (start) { parts.push('"createdAt" >= :start'); rep.start = start; }
-    if (end) { parts.push('"createdAt" < :end'); rep.end = end; }
+    if (start) { parts.push(`${t} >= :start`); rep.start = start; }
+    if (end) { parts.push(`${t} < :end`); rep.end = end; }
     if (sources?.length) { parts.push('source IN (:sources)'); rep.sources = sources; }
     if (!includePlatform) parts.push('platform = false');
     if (!includeExternal) parts.push(`source <> 'external'`);
@@ -153,11 +156,13 @@ async function failedReasons(filter) {
     return { total, breakdown: rows.map(r => ({ reason: r.reason, count: r.count, pct: pct(r.count, total) })) };
 }
 
-// Delivered messages per feature group (usage page), with how many Meta marked billable
+// Delivered messages per feature group (usage page), by delivery time like Meta, with how many were paid.
+// Paid = Meta's pricing type REGULAR; the older `billable` flag (which Meta is retiring) only for rows without one.
 async function byFeature(filter) {
-    const { sql, rep } = buildWhere({ ...filter, includeExternal: true });
+    const { sql, rep } = buildWhere({ ...filter, includeExternal: true, timeColumn: 'deliveredAt' });
     const rows = await sequelize.query(`
-        SELECT source, COUNT(*)::int AS delivered, COUNT(*) FILTER (WHERE billable = true)::int AS paid
+        SELECT source, COUNT(*)::int AS delivered,
+               COUNT(*) FILTER (WHERE "pricingType" = 'REGULAR' OR ("pricingType" IS NULL AND billable = true))::int AS paid
           FROM "OutboundMessages" WHERE ${sql} AND status IN ('delivered','read','clicked')
          GROUP BY source`, { replacements: rep, type: QueryTypes.SELECT });
     const groups = new Map();

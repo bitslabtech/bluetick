@@ -1,4 +1,5 @@
 const express = require('express');
+const { parseMessagingLimit } = require('../utils/callEligibility');
 const router = express.Router();
 const Contact = require('../models/Contact');
 const Template = require('../models/Template');
@@ -78,12 +79,10 @@ router.get('/stats', async (req, res) => {
             if (universalFlow) {
                 hasActiveBots = true;
             } else {
-                const aiAddon = await Addon.findOne({ where: { module_key: 'ai_bot', isActive: true } });
-                if (aiAddon) {
-                    const activeAi = await UserAddon.findOne({ where: { userId, addonId: aiAddon.id, status: 'active' } });
-                    const isAiExpired = activeAi?.currentPeriodEnd && new Date(activeAi.currentPeriodEnd) < new Date();
-                    if (activeAi && !isAiExpired) {
-                        const config = activeAi.config || {};
+                const aiAccess = await require('../utils/addonAccess').getAddonAccess(userId, 'ai_bot');
+                if (aiAccess.addon) {
+                    if (aiAccess.active) {
+                        const config = aiAccess.userAddon?.config || {};
                         const mode = config.operatingMode || 'always';
                         let isEffectivelyActive = true;
                         if (mode === 'manual') {
@@ -124,42 +123,12 @@ router.get('/stats', async (req, res) => {
             include: [Template]
         });
 
-        let waMessagingThreshold = 250;
-        let parsedTier = '250 Limit';
-        if (user.metaTier) {
-            const tierStr = String(user.metaTier).toUpperCase();
-            if (tierStr.includes('UNLIMITED')) { 
-                waMessagingThreshold = 9999999; 
-                parsedTier = 'Unlimited'; 
-            } else if (tierStr.includes('100K')) { 
-                waMessagingThreshold = 100000; 
-                parsedTier = '100K Limit'; 
-            } else if (tierStr.includes('10K')) { 
-                waMessagingThreshold = 10000; 
-                parsedTier = '10K Limit'; 
-            } else if (tierStr.includes('1K')) { 
-                waMessagingThreshold = 1000; 
-                parsedTier = '1K Limit'; 
-            } else {
-                // Attempt to extract dynamic tiers like "TIER_2K" or "2000"
-                const matchK = tierStr.match(/(\d+)K/);
-                if (matchK) {
-                    waMessagingThreshold = parseInt(matchK[1], 10) * 1000;
-                    parsedTier = `${matchK[1]}K Limit`;
-                } else {
-                    const matchNum = tierStr.match(/\d+/);
-                    if (matchNum) {
-                        waMessagingThreshold = parseInt(matchNum[0], 10);
-                        // Convert to K if >= 1000 for nicer display
-                        if (waMessagingThreshold >= 1000 && waMessagingThreshold % 1000 === 0) {
-                            parsedTier = `${waMessagingThreshold / 1000}K Limit`;
-                        } else {
-                            parsedTier = `${waMessagingThreshold} Limit`;
-                        }
-                    }
-                }
-            }
-        }
+        // 0 = Meta has not told us the limit yet
+        const waMessagingThreshold = parseMessagingLimit(user.metaTier);
+        let parsedTier = 'Unknown';
+        if (waMessagingThreshold === Number.MAX_SAFE_INTEGER) parsedTier = 'Unlimited';
+        else if (waMessagingThreshold >= 1000) parsedTier = `${waMessagingThreshold / 1000}K Limit`;
+        else if (waMessagingThreshold > 0) parsedTier = `${waMessagingThreshold} Limit`;
 
         // WhatsApp Account Stats — enrich from User model fields (populated by status refresh)
         // These are set on User model by /api/whatsapp/status regardless of setup path
@@ -199,13 +168,9 @@ router.get('/stats', async (req, res) => {
             waAccountStatus: isWhatsappConfigured ? 'CONNECTED' : 'DISCONNECTED',
             waAccountQuality: isWhatsappConfigured ? waQuality : 'UNKNOWN',
             waMessagingTier: isWhatsappConfigured ? parsedTier : 'N/A',
-            // Real 24-hour business-initiated conversation count from Meta analytics API
-            // Fetched and cached during status refresh; null means not yet synced
-            waMessagingProgress: isWhatsappConfigured ? (user.metaConversations24h ?? null) : null,
             waMessagingThreshold: isWhatsappConfigured ? waMessagingThreshold : 0,
             waDisplayName: isWhatsappConfigured ? waDisplayName : null,
-            waDisplayNameStatus: isWhatsappConfigured ? waDisplayNameStatus : 'UNKNOWN',
-            waConversationsFetchedAt: user.metaConversationsFetchedAt || null
+            waDisplayNameStatus: isWhatsappConfigured ? waDisplayNameStatus : 'UNKNOWN'
         });
     } catch (err) {
         console.error("Error fetching stats:", err);

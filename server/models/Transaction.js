@@ -108,6 +108,11 @@ const Transaction = sequelize.define('Transaction', {
         allowNull: true,
         unique: true,
         comment: 'Short random human-readable reference ID shown to user (e.g. A3X7K2M). Non-sequential, unambiguous alphabet, DB-unique enforced.'
+    },
+    itemRef: {
+        type: DataTypes.STRING(80),
+        allowNull: true,
+        comment: "What this order buys, by id, e.g. 'addon:<uuid>'. Verify and recovery match on this, not on the display name."
     }
 
 }, {

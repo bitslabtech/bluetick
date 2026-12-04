@@ -21,7 +21,8 @@ const storage = multer.diskStorage({
         cb(null, dest);
     },
     filename: (req, file, cb) => {
-        cb(null, `plugin-${Date.now()}-${file.originalname}`);
+        // Never use the uploaded name on disk (it could contain path parts)
+        cb(null, `plugin-${Date.now()}-${require('crypto').randomBytes(6).toString('hex')}.zip`);
     }
 });
 const upload = multer({
@@ -50,23 +51,41 @@ const imageUpload = multer({
 
 router.use(auth, admin);
 
+// Currencies an add-on can be priced in (the same list the edit page offers).
+const ALLOWED_CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'AUD', 'SGD'];
+const ALLOWED_INTERVALS = ['month', 'year'];
+const MODULE_KEY_RE = /^[a-z0-9_]{2,40}$/;
+// Plugin code ships with the app (server/plugins/addon_<key>/). An upload only registers or updates an
+// add-on's details, so a zip may not carry anything the server could run.
+const CODE_FILE_RE = /\.(m?js|cjs|ts|node|sh|bash|py|php|rb|pl|exe|dll|so|bat|cmd|ps1|jar|html?)$/i;
+
+const platformCurrency = async () => {
+    try {
+        const adminUser = await require('../models/User').findOne({ where: { isAdmin: true }, order: [['createdAt', 'ASC']] });
+        const settings = adminUser ? await require('../models/Settings').findOne({ where: { userId: adminUser.id } }) : null;
+        const c = String(settings?.currency || '').toUpperCase();
+        return ALLOWED_CURRENCIES.includes(c) ? c : 'INR';
+    } catch { return 'INR'; }
+};
+
 // GET all addons
 router.get('/', async (req, res) => {
     try {
         const addons = await AddonModel.findAll();
-        // Calculate users bound to each addon
-        let userAddons = [];
+        // Buyers with an active add-on, counted in the database
+        const counts = new Map();
         try {
-            userAddons = await require('../models/UserAddon').findAll();
-        } catch (e) { console.error("Could not fetch user addons for count", e); }
+            const { sequelize } = require('../config/database');
+            const rows = await require('../models/UserAddon').findAll({
+                where: { status: 'active' },
+                attributes: ['addonId', [sequelize.fn('COUNT', sequelize.col('id')), 'n']],
+                group: ['addonId'],
+                raw: true
+            });
+            for (const r of rows) counts.set(r.addonId, Number(r.n));
+        } catch (e) { console.error("Could not count user addons", e); }
 
-        const addonsWithCount = addons.map(addon => {
-            const count = userAddons.filter(ua => ua.addonId === addon.id && ua.status === 'active').length;
-            return {
-                ...addon.toJSON(),
-                usersCount: count
-            };
-        });
+        const addonsWithCount = addons.map(addon => ({ ...addon.toJSON(), usersCount: counts.get(addon.id) || 0 }));
 
         res.json(addonsWithCount);
     } catch (err) {
@@ -88,66 +107,66 @@ router.post('/upload', (req, res) => {
             }
 
             const zipPath = req.file.path;
+            const cleanup = () => { try { fs.unlinkSync(zipPath); } catch (e) { /* ignore */ } };
             const zip = new admZip(zipPath);
             const zipEntries = zip.getEntries();
 
-            let manifest = null;
-
-            // Find manifest.json
-            for (const entry of zipEntries) {
-                if (entry.entryName === 'manifest.json') {
-                    manifest = JSON.parse(zip.readAsText(entry));
-                    break;
-                }
+            const codeFiles = zipEntries.filter(e => !e.isDirectory && CODE_FILE_RE.test(e.entryName)).map(e => e.entryName);
+            if (codeFiles.length) {
+                cleanup();
+                return res.status(400).json({
+                    error: `This package contains code (${codeFiles.slice(0, 3).join(', ')}${codeFiles.length > 3 ? '…' : ''}). Plugin code ships with the app; upload a zip with only manifest.json.`
+                });
             }
+
+            let manifest = null;
+            const manifestEntry = zipEntries.find(e => e.entryName === 'manifest.json');
+            if (manifestEntry) {
+                try { manifest = JSON.parse(zip.readAsText(manifestEntry)); } catch { manifest = null; }
+            }
+            cleanup();
 
             if (!manifest || !manifest.module_key || !manifest.name) {
-                try { fs.unlinkSync(zipPath); } catch (e) {} // cleanup safely
                 return res.status(400).json({ error: 'Invalid plugin package: missing or invalid manifest.json' });
             }
+            const moduleKey = String(manifest.module_key);
+            if (!MODULE_KEY_RE.test(moduleKey)) {
+                return res.status(400).json({ error: 'module_key may only use lowercase letters, digits and _ (2–40 characters).' });
+            }
 
-            const extractPath = path.join(__dirname, `../plugins/addon_${manifest.module_key}`);
-
-            // Extract to plugins directory
-            zip.extractAllTo(extractPath, true);
-            try { fs.unlinkSync(zipPath); } catch (e) { /* Windows adm-zip lock ignore */ } // cleanup temp zip
+            // Only the manifest is written; existing plugin code in the folder is left as it is.
+            const pluginsRoot = path.join(__dirname, '../plugins');
+            const extractPath = path.join(pluginsRoot, `addon_${moduleKey}`);
+            if (!extractPath.startsWith(pluginsRoot + path.sep)) {
+                return res.status(400).json({ error: 'Invalid module_key.' });
+            }
+            fs.mkdirSync(extractPath, { recursive: true });
+            fs.writeFileSync(path.join(extractPath, 'manifest.json'), JSON.stringify(manifest, null, 2));
 
             // Check if addon already exists in DB
-            let addon = await AddonModel.findOne({ where: { module_key: manifest.module_key } });
+            let addon = await AddonModel.findOne({ where: { module_key: moduleKey } });
 
             if (addon) {
-                // Update existing addon details if necessary, but typically keep pricing from DB, just update code.
+                // Keep pricing from the database; just note that the package changed
                 try {
-                    addon.moduleHash = Date.now().toString(); // Trigger a potential reload hook if implemented
+                    addon.moduleHash = Date.now().toString();
                     await addon.save();
                 } catch (saveErr) {
-                    // If moduleHash column is missing in DB schema, ignore the error and proceed
                     console.warn('Could not save moduleHash, might need DB alter:', saveErr.message);
                 }
             } else {
-                // Fetch global currency from Settings
-                let globalCurrency = 'USD';
-                try {
-                    const adminUser = await require('../models/User').findOne({ where: { isAdmin: true } });
-                    if (adminUser) {
-                        const settings = await require('../models/Settings').findOne({ where: { userId: adminUser.id } });
-                        if (settings && settings.currency) {
-                            globalCurrency = settings.currency;
-                        }
-                    }
-                } catch (e) { console.error(e); }
-
-                // Create new record
+                const bodyCurrency = String(req.body.currency || '').toUpperCase();
+                const interval = req.body.recurringInterval || manifest.recurring_interval || 'month';
                 addon = await AddonModel.create({
                     name: manifest.name,
                     description: manifest.description || '',
-                    module_key: manifest.module_key,
-                    price: parseFloat(req.body.price || manifest.default_price || 0),
-                    currency: req.body.currency || globalCurrency,
-                    isRecurring: req.body.isRecurring === 'true' || manifest.is_recurring,
-                    recurringInterval: req.body.recurringInterval || manifest.recurring_interval || 'month',
+                    module_key: moduleKey,
+                    price: Math.max(0, parseFloat(req.body.price || manifest.default_price || 0) || 0),
+                    currency: ALLOWED_CURRENCIES.includes(bodyCurrency) ? bodyCurrency : await platformCurrency(),
+                    isRecurring: req.body.isRecurring === 'true' || !!manifest.is_recurring,
+                    recurringInterval: ALLOWED_INTERVALS.includes(interval) ? interval : 'month',
                     isActive: true,
-                    features: manifest.features || []
+                    features: Array.isArray(manifest.features) ? manifest.features : []
                 });
             }
 
@@ -166,14 +185,25 @@ router.put('/:id', async (req, res) => {
         const addon = await AddonModel.findByPk(req.params.id);
         if (!addon) return res.status(404).json({ error: 'Addon not found' });
 
-        const { name, slug, description, shortDescription, longDescription, price, isActive, isRecurring, recurringInterval, features, bannerUrl, demoVideoUrl, badge } = req.body;
+        const { name, slug, description, shortDescription, longDescription, price, currency, isActive, isRecurring, recurringInterval, features, bannerUrl, demoVideoUrl, badge } = req.body;
+
+        if (currency !== undefined && !ALLOWED_CURRENCIES.includes(String(currency).toUpperCase())) {
+            return res.status(400).json({ error: `Currency must be one of ${ALLOWED_CURRENCIES.join(', ')}.` });
+        }
+        if (recurringInterval !== undefined && recurringInterval !== null && !ALLOWED_INTERVALS.includes(recurringInterval)) {
+            return res.status(400).json({ error: 'Billing interval must be month or year.' });
+        }
+        if (price !== undefined && (!Number.isFinite(Number(price)) || Number(price) < 0)) {
+            return res.status(400).json({ error: 'Price must be 0 or more.' });
+        }
 
         if (name !== undefined) addon.name = name;
         if (slug !== undefined) addon.slug = slug === '' ? null : slug;
         if (description !== undefined) addon.description = description;
         if (shortDescription !== undefined) addon.shortDescription = shortDescription;
         if (longDescription !== undefined) addon.longDescription = longDescription;
-        if (price !== undefined) addon.price = price;
+        if (price !== undefined) addon.price = Number(price);
+        if (currency !== undefined) addon.currency = String(currency).toUpperCase();
         if (isActive !== undefined) addon.isActive = isActive;
         if (isRecurring !== undefined) addon.isRecurring = isRecurring;
         if (recurringInterval !== undefined) addon.recurringInterval = recurringInterval;
@@ -243,20 +273,28 @@ router.delete('/:id', async (req, res) => {
         const addon = await AddonModel.findByPk(req.params.id);
         if (!addon) return res.status(404).json({ error: 'Addon not found' });
 
-        // Manually cascade delete to prevent SequelizeForeignKeyConstraintError
+        // Never erase customers' purchases: refuse while anyone has it active or a plan includes it.
+        // (Turning the add-on off hides it from new buyers and keeps it working for existing ones.)
+        const UserAddon = require('../models/UserAddon');
+        const activeCount = await UserAddon.count({ where: { addonId: addon.id, status: 'active' } });
+        const Plan = require('../models/Plan');
+        const plans = await Plan.findAll({ attributes: ['name', 'includedAddons'] });
+        const inPlans = plans.filter(p => Array.isArray(p.includedAddons) && p.includedAddons.includes(addon.module_key)).map(p => p.name);
+        if (activeCount > 0 || inPlans.length) {
+            const reasons = [];
+            if (activeCount) reasons.push(`${activeCount} customer(s) have it active`);
+            if (inPlans.length) reasons.push(`it is included in plan(s): ${inPlans.join(', ')}`);
+            return res.status(409).json({ error: `Cannot delete ${addon.name}: ${reasons.join('; ')}. Turn it off to stop new sales instead.` });
+        }
+
+        // Remove leftover expired / settings-only rows (keeps the foreign key happy)
         try {
-            await require('../models/UserAddon').destroy({ where: { addonId: addon.id } });
+            await UserAddon.destroy({ where: { addonId: addon.id } });
         } catch (e) { console.error("Could not cascade delete UserAddons", e); }
 
         await addon.destroy();
 
-        // Clean up the extracted plugin folder
-        try {
-            const extractPath = path.join(__dirname, `../plugins/addon_${addon.module_key}`);
-            if (fs.existsSync(extractPath)) {
-                fs.rmSync(extractPath, { recursive: true, force: true });
-            }
-        } catch (e) { console.error("Could not delete plugin folder", e); }
+        // The plugin folder (server/plugins/addon_<key>) is part of the app and is left in place.
 
         await logActivity(req, 'Addon Deleted', `Admin deleted addon: ${addon.name}`);
         res.json({ message: 'Addon deleted' });

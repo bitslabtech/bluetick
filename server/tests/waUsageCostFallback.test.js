@@ -6,6 +6,7 @@ jest.mock('../models/Settings', () => ({ findOne: jest.fn() }));
 jest.mock('../models/WaUsageDaily', () => ({ destroy: jest.fn(), bulkCreate: jest.fn(), findAll: jest.fn() }));
 jest.mock('../models/SystemConfig', () => ({ getConfig: jest.fn() }));
 jest.mock('../services/outbound/metrics', () => ({ byFeature: jest.fn(async () => ({ byFeature: [], loggedDelivered: 0 })) }));
+jest.mock('../config/database', () => ({ sequelize: { transaction: jest.fn(async (fn) => fn({ id: 'tx' })), query: jest.fn() } }));
 
 const axios = require('axios');
 const Settings = require('../models/Settings');
@@ -16,7 +17,7 @@ const { syncRange, getUsageSummary } = require('../utils/waUsage');
 const denied = () => Object.assign(new Error('403'), {
     response: { data: { error: { code: 10, message: 'Application does not have permission for this action' } } }
 });
-const point = { start: 1795977000, pricing_category: 'UTILITY', pricing_type: 'REGULAR', country: 'IN', volume: 4 };
+const point = { start: Date.UTC(2026, 11, 1, 7) / 1000, pricing_category: 'UTILITY', pricing_type: 'REGULAR', country: 'IN', volume: 4 };
 
 beforeEach(() => {
     jest.clearAllMocks();
@@ -34,7 +35,7 @@ test('falls back to VOLUME when COST is refused', async () => {
     const r = await syncRange('u1', '2026-12-01', '2026-12-02');
 
     expect(r).toMatchObject({ ok: true, rows: 1, costMissing: true });
-    expect(WaUsageDaily.bulkCreate).toHaveBeenCalledWith([expect.objectContaining({ volume: 4, pricingCategory: 'UTILITY' })]);
+    expect(WaUsageDaily.bulkCreate).toHaveBeenCalledWith([expect.objectContaining({ volume: 4, pricingCategory: 'UTILITY' })], expect.anything());
 
     // Second sync for the same WABA skips the COST request entirely.
     axios.get.mockClear();
@@ -56,7 +57,7 @@ test('other Meta errors still fail the sync with the real message', async () => 
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining('Invalid parameter'));
 });
 
-test('estimates spend from the Superadmin rate card plus GST when Meta withholds COST', async () => {
+test('estimates spend from the Superadmin rate card plus GST, using Meta\'s own free/paid split', async () => {
     Settings.findOne.mockResolvedValue({ metaAccessToken: 't', metaBusinessAccountId: 'waba-3' });
     axios.get.mockImplementation(async (url, { params }) => {
         if (params.fields === 'currency') return { data: { currency: 'INR' } };
@@ -82,10 +83,107 @@ test('estimates spend from the Superadmin rate card plus GST when Meta withholds
     expect(s.costSource).toBe('rate_card');
     expect(s.gstPercent).toBe(18);
     expect(s.unpricedVolume).toBe(5);                       // US marketing: no rate for that country
-    // 100 x 0.8631 + 10 x 0.115 + (1200 - 1000 free) x 0.115 = 86.31 + 1.15 + 23
-    expect(s.totals.spend).toBeCloseTo(110.46, 4);
-    expect(s.totals.gst).toBeCloseTo(19.8828, 4);
-    expect(s.totals.payable).toBeCloseTo(130.3428, 4);
-    expect(s.totals.free).toBe(1050);
-    expect(s.totals.paid).toBe(315);
+    // Meta already applied the free tier: its REGULAR service messages are all charged.
+    // 100 x 0.8631 + 10 x 0.115 + 1200 x 0.115 = 86.31 + 1.15 + 138
+    expect(s.totals.spend).toBeCloseTo(225.46, 4);
+    expect(s.totals.gst).toBeCloseTo(40.5828, 4);
+    expect(s.totals.payable).toBeCloseTo(266.0428, 4);
+    expect(s.totals.free).toBe(50);
+    expect(s.totals.paid).toBe(1315);
+    expect(s.freeAllowance).toMatchObject({ month: '2026-11', used: 50, charged: 1200 });
+});
+
+test('never asks Meta for days older than its 1-year window', async () => {
+    const { ymd, MAX_RANGE_DAYS } = require('../utils/waUsage');
+    Settings.findOne.mockResolvedValue({ metaAccessToken: 't', metaBusinessAccountId: 'waba-4' });
+    axios.get.mockImplementation(async (url, { params }) => {
+        if (params.fields === 'currency') return { data: { currency: 'INR' } };
+        return { data: { pricing_analytics: { data: [] } } };
+    });
+    SystemConfig.getConfig.mockResolvedValue({ settings: {} });
+    WaUsageDaily.findAll.mockResolvedValue([]);
+
+    const oldest = ymd(new Date(Date.now() - MAX_RANGE_DAYS * 86400000));
+    const s = await getUsageSummary('u4', '2020-01-15', ymd(new Date()));
+
+    expect(s.range.from).toBe(oldest);
+    const starts = axios.get.mock.calls
+        .map(([, o]) => o.params.fields.match(/pricing_analytics\.start\((\d+)\)/)?.[1])
+        .filter(Boolean).map(Number);
+    expect(Math.min(...starts)).toBeGreaterThanOrEqual(Math.floor(new Date(`${oldest}T00:00:00Z`).getTime() / 1000));
+});
+
+const rateCard = () => SystemConfig.getConfig.mockResolvedValue({ settings: { metaRatesCache: {
+    currency: 'INR', country: 'India', gstPercent: 18, serviceAfterFree: 0.115,
+    rates: { marketing: '0.8631', utility: '0.115', authentication: '0.115', service: 'Free' }
+} } });
+const volumeOnly = (points) => axios.get.mockImplementation(async (url, { params }) => {
+    if (params.fields === 'currency') return { data: { currency: 'INR' } };
+    if (params.fields === 'display_phone_number') return { data: { display_phone_number: '+91 98765 43210' } };
+    if (params.fields.includes('"COST"')) throw denied();
+    return { data: { pricing_analytics: { data: [{ data_points: points }] } } };
+});
+
+test('1,500 inbox replies in a month: 1,000 free (Meta\'s free tier) and 500 charged', async () => {
+    Settings.findOne.mockResolvedValue({ metaAccessToken: 't', metaBusinessAccountId: 'waba-5' });
+    volumeOnly([]);
+    rateCard();
+    const rows = [
+        { id: 1, date: '2026-11-10', pricingCategory: 'SERVICE', pricingType: 'FREE_CUSTOMER_SERVICE', country: 'IN', volume: 1000, cost: 0, currency: 'INR' },
+        { id: 2, date: '2026-11-20', pricingCategory: 'SERVICE', pricingType: 'REGULAR', country: 'IN', volume: 500, cost: 0, currency: 'INR' },
+    ];
+    WaUsageDaily.findAll.mockResolvedValue(rows);
+    const s = await getUsageSummary('u5', '2026-11-01', '2026-11-30');
+    expect(s.totals).toMatchObject({ volume: 1500, free: 1000, paid: 500 });
+    expect(s.totals.spend).toBeCloseTo(57.5, 4);
+    expect(s.totals.payable).toBeCloseTo(67.85, 4);
+    expect(s.freeAllowance).toMatchObject({ used: 1000, limit: 1000, charged: 500 });
+});
+
+test('a Meta day returned by two requests is counted once; a day starting before the window is left out', async () => {
+    Settings.findOne.mockResolvedValue({ metaAccessToken: 't', metaBusinessAccountId: 'waba-6' });
+    const at7 = (d) => Date.UTC(2026, 10, d, 7) / 1000; // Meta's days start 07:00 UTC (midnight Pacific)
+    const pt = (d, volume) => ({ start: at7(d), end: at7(d + 1), pricing_category: 'MARKETING', pricing_type: 'REGULAR', country: 'IN', volume });
+    volumeOnly([pt(0, 9), pt(30, 50)]); // every 30-day request also returns the day that spans the boundary
+    await syncRange('u6', '2026-11-01', '2026-12-02');
+    const stored = WaUsageDaily.bulkCreate.mock.calls[0][0];
+    expect(stored.map(r => [r.date, r.volume])).toEqual([['2026-11-30', 50]]);
+    expect(stored[0].periodStart.toISOString()).toBe('2026-11-30T07:00:00.000Z');
+});
+
+test('only the connected number is kept, and rows record the WhatsApp account and number', async () => {
+    Settings.findOne.mockResolvedValue({ userId: 'u7', metaAccessToken: 't', metaBusinessAccountId: 'waba-7', metaPhoneNumberId: 'pn-7' });
+    const p = (phone, volume) => ({ start: Date.UTC(2026, 10, 3) / 1000, pricing_category: 'UTILITY', pricing_type: 'REGULAR', country: 'IN', phone_number: phone, volume });
+    volumeOnly([p('919876543210', 4), p('919999999999', 70)]);
+    await syncRange('u7', '2026-11-01', '2026-11-05');
+    const analytics = axios.get.mock.calls.map(([, o]) => o.params.fields).find(f => f.startsWith('pricing_analytics'));
+    expect(analytics).toContain('"PHONE"');
+    expect(WaUsageDaily.bulkCreate.mock.calls[0][0]).toEqual([
+        expect.objectContaining({ volume: 4, wabaId: 'waba-7', phoneNumberId: 'pn-7' })
+    ]);
+});
+
+test('the window is replaced inside one locked transaction', async () => {
+    const { sequelize } = require('../config/database');
+    Settings.findOne.mockResolvedValue({ metaAccessToken: 't', metaBusinessAccountId: 'waba-8' });
+    volumeOnly([{ start: Date.UTC(2026, 10, 3) / 1000, pricing_category: 'UTILITY', pricing_type: 'REGULAR', country: 'IN', volume: 1 }]);
+    await syncRange('u8', '2026-11-01', '2026-11-05');
+    expect(sequelize.query).toHaveBeenCalledWith(expect.stringContaining('pg_advisory_xact_lock'), expect.objectContaining({ transaction: { id: 'tx' } }));
+    expect(WaUsageDaily.destroy).toHaveBeenCalledWith(expect.objectContaining({ transaction: { id: 'tx' } }));
+    expect(WaUsageDaily.bulkCreate).toHaveBeenCalledWith(expect.any(Array), { transaction: { id: 'tx' } });
+});
+
+test('by-feature counts use the same hours as Meta\'s days', async () => {
+    const metrics = require('../services/outbound/metrics');
+    Settings.findOne.mockResolvedValue({ metaAccessToken: 't', metaBusinessAccountId: 'waba-9' });
+    volumeOnly([]);
+    SystemConfig.getConfig.mockResolvedValue({ settings: {} });
+    WaUsageDaily.findAll.mockResolvedValue([
+        { id: 1, date: '2026-11-03', periodStart: new Date('2026-11-03T08:00:00Z'), pricingCategory: 'UTILITY', pricingType: 'REGULAR', country: 'IN', volume: 3, cost: 0 }
+    ]);
+    const s = await getUsageSummary('u9', '2026-11-01', '2026-11-30');
+    expect(s.dayOffsetMinutes).toBe(480);
+    const { start, end } = metrics.byFeature.mock.calls[0][0];
+    expect(start.toISOString()).toBe('2026-11-01T08:00:00.000Z');
+    expect(end.toISOString()).toBe('2026-12-01T08:00:00.000Z');
 });
