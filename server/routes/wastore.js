@@ -307,7 +307,7 @@ router.get('/public-seo', async (req, res) => {
         res.setHeader('Cache-Control', 'public, max-age=300');
         if (!store) return res.status(404).json({ status: 404, robots: 'noindex, follow', title: 'Store not found' });
 
-        res.json(await buildStorePageSeo(store, path, { viaPlatform: !!slug }));
+        res.json(await buildStorePageSeo(store, path, { viaPlatform: !!slug, requestHost: slug ? '' : domain }));
     } catch (error) {
         console.error('Public store SEO error:', error.message);
         res.status(500).json({ error: 'Server error' });

@@ -55,8 +55,19 @@ router.get('/', async (req, res) => {
         // The sitemap URL is built from the exact domain Googlebot used to
         // reach us — this ensures the Sitemap directive always points to the
         // correct domain, never to onedash.cloud.
-        const proto = req.headers['x-forwarded-proto'] || 'https';
-        const storeOrigin = `${proto}://${requestHost}`;
+        // The store's saved domain wins (www or not), so the Sitemap line never points at the
+        // host that only redirects
+        let storeOrigin = `https://${requestHost}`;
+        try {
+            const WaStore = require('../models/WaStore');
+            const { storeDomainHost } = require('../utils/storeSeoMeta');
+            const bare = requestHost.startsWith('www.') ? requestHost.slice(4) : requestHost;
+            const store = await WaStore.findOne({
+                where: { customDomain: [bare, `www.${bare}`], domainStatus: 'verified', isActive: true },
+                attributes: ['customDomain']
+            });
+            if (store && storeDomainHost(store)) storeOrigin = `https://${storeDomainHost(store)}`;
+        } catch (_) { /* keep the request host */ }
 
         res.setHeader('Cache-Control', 'public, max-age=3600'); // 1 h — refreshes quickly if domain changes
 

@@ -10,7 +10,7 @@ const admin = require('../middleware/admin');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { storeBaseUrl, productUrl, categoryUrl, storeCategories, isStoreSearchable, isStoreIndexable, isCompleteProduct } = require('../utils/storeSeoMeta');
+const { storeBaseUrl, productUrl, categoryUrl, storeCategories, isStoreSearchable, isStoreIndexable, isCompleteProduct, absoluteImage, storeDomainHost } = require('../utils/storeSeoMeta');
 
 // ─── Platform-host detection ──────────────────────────────────────────────────
 // Matches the same logic as server/routes/robots.js and server/index.js.
@@ -63,49 +63,91 @@ function urlEntry(loc, { lastmod, imageXml = '' } = {}) {
 }
 
 // Google reads only <image:loc>; image:title and image:caption are deprecated
-function imageEntry(url) {
-    if (!/^https?:\/\//i.test(url || '')) return '';
-    return `
+function imageEntry(urls) {
+    return [].concat(urls || []).filter(u => /^https?:\/\//i.test(u || '')).map(u => `
         <image:image>
-            <image:loc>${escapeXml(url)}</image:loc>
-        </image:image>`;
+            <image:loc>${escapeXml(u)}</image:loc>
+        </image:image>`).join('');
 }
 
-function firstImage(product, base) {
+// A product's images as absolute URLs (uploads live on the API host, not the store's domain).
+// Google reads up to 1,000 per page; 10 is plenty and keeps the file small.
+function productImages(product) {
     let images = product.imageUrls || [];
     if (typeof images === 'string') { try { images = JSON.parse(images); } catch (_) { images = []; } }
-    const img = Array.isArray(images) ? images[0] : null;
-    if (!img) return '';
-    return img.startsWith('http') ? img : `${base}${img.startsWith('/') ? '' : '/'}${img}`;
+    return (Array.isArray(images) ? images : []).map(absoluteImage).filter(Boolean).slice(0, 10);
 }
 
-// Store home, its categories and its in-stock products — the same URLs those pages call canonical.
-// Skipped entirely when the store shouldn't be in search. A store on onedash.cloud must also meet
-// the quality bar (see isStoreIndexable), and only its products with an image and a description
-// are listed; a store on its own domain lists all its in-stock products in its own sitemap.
+// The store pages built from the store's own text (/pages/<slug>), listed only when they have text
+const STORE_INFO_PAGES = [
+    ['about-us', 'aboutUs'], ['privacy-policy', 'privacyPolicy'], ['terms-and-conditions', 'termsConditions'],
+    ['return-policy', 'returnPolicy'], ['shipping-policy', 'shippingPolicy'],
+];
+const hasText = (html) => String(html || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/gi, ' ').trim().length > 0;
+const parseList = (v) => {
+    if (Array.isArray(v)) return v;
+    if (typeof v === 'string') { try { const p = JSON.parse(v); return Array.isArray(p) ? p : []; } catch (_) { return []; } }
+    return [];
+};
+const isoDate = (d) => {
+    const t = d ? new Date(d) : null;
+    return t && !Number.isNaN(t.getTime()) ? t.toISOString() : undefined;
+};
+const newest = (...dates) => dates.map(isoDate).filter(Boolean).sort().pop();
+const MAX_SITEMAP_URLS = 50000; // the sitemap protocol's limit per file
+
+// A store's pages — the same URLs those pages call canonical. Skipped entirely when the store
+// shouldn't be in search.
+//   onPlatform (onedash.cloud/store/<slug>): the store must meet the quality bar (isStoreIndexable),
+//     and only its in-stock products with an image and a description are listed.
+//   own domain: every product is listed, in stock or not, because every product page is
+//     indexable there (an out-of-stock page says so in its product data).
+// Categories the owner hid from the menu, and categories with nothing listed, are left out.
 async function storeEntries(store, { onPlatform = false } = {}) {
     if (!(await (onPlatform ? isStoreIndexable(store) : isStoreSearchable(store)))) return '';
     let products = await WaProduct.findAll({
-        where: { storeId: store.id, inStock: true },
-        attributes: ['id', 'name', 'slug', 'category', 'description', 'imageUrls', 'inStock', 'updatedAt']
+        where: onPlatform ? { storeId: store.id, inStock: true } : { storeId: store.id },
+        attributes: ['id', 'name', 'slug', 'category', 'description', 'imageUrls', 'inStock', 'updatedAt'],
+        order: [['updatedAt', 'DESC']],
+        limit: MAX_SITEMAP_URLS - 100,
     });
     if (onPlatform) products = products.filter(isCompleteProduct);
     if (products.length === 0) return ''; // an empty store is a thin page
     const base = storeBaseUrl(store);
-    const iso = (d) => (d ? new Date(d).toISOString() : undefined);
 
-    let xml = urlEntry(base, { lastmod: iso(store.updatedAt) });
-    const categories = new Set([...storeCategories(store), ...products.map(p => p.category).filter(Boolean)]);
-    const withProducts = new Set(products.map(p => p.category).filter(Boolean));
-    for (const cat of categories) {
-        if (!withProducts.has(cat)) continue; // empty category pages are thin
-        xml += urlEntry(categoryUrl(store, cat), { lastmod: iso(store.updatedAt) });
+    // Store home: changes with the store's settings and with any product
+    let xml = urlEntry(base, { lastmod: newest(store.updatedAt, products[0].updatedAt) });
+
+    // Categories: dated by their newest product
+    const hidden = new Set(parseList(store.hiddenCategories));
+    const categoryDates = new Map();
+    for (const p of products) {
+        if (!p.category || hidden.has(p.category)) continue;
+        const d = isoDate(p.updatedAt);
+        if (!categoryDates.has(p.category) || (d && d > categoryDates.get(p.category))) categoryDates.set(p.category, d);
     }
+    const ordered = [...storeCategories(store), ...categoryDates.keys()];
+    for (const cat of new Set(ordered)) {
+        if (!categoryDates.has(cat)) continue;
+        xml += urlEntry(categoryUrl(store, cat), { lastmod: categoryDates.get(cat) });
+    }
+
+    // Products, with all their images
     for (const product of products) {
         xml += urlEntry(productUrl(store, product), {
-            lastmod: iso(product.updatedAt),
-            imageXml: imageEntry(firstImage(product, base))
+            lastmod: isoDate(product.updatedAt),
+            imageXml: imageEntry(productImages(product))
         });
+    }
+
+    // About and policy pages with text, and the owner's own pages
+    for (const [slug, field] of STORE_INFO_PAGES) {
+        if (hasText(store[field])) xml += urlEntry(`${base}/pages/${slug}`, { lastmod: isoDate(store.updatedAt) });
+    }
+    for (const page of parseList(store.customPages)) {
+        if (page && typeof page.slug === 'string' && page.slug.trim() && hasText(page.content)) {
+            xml += urlEntry(`${base}/pages/${encodeURIComponent(page.slug.trim())}`, { lastmod: isoDate(store.updatedAt) });
+        }
     }
     return xml;
 }
@@ -173,17 +215,17 @@ async function resolveRawBaseUrl(req) {
 // Contains ONLY that specific store's pages, categories, and products.
 async function buildStoreSitemapXml(requestHost) {
     const lookupHostname = requestHost.startsWith('www.') ? requestHost.slice(4) : requestHost;
+    // Only a verified domain is the store's address; before that its pages live on onedash.cloud
     const store = await WaStore.findOne({
-        where: { customDomain: [lookupHostname, `www.${lookupHostname}`], isActive: true }
+        where: { customDomain: [lookupHostname, `www.${lookupHostname}`], domainStatus: 'verified', isActive: true }
     });
+    if (!store) return null;
 
     let xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"\n        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">`;
-    if (store) {
-        try {
-            xml += await storeEntries(store);
-        } catch (err) {
-            console.error('[Sitemap Store] Error building store entries:', err.message);
-        }
+    try {
+        xml += await storeEntries(store);
+    } catch (err) {
+        console.error('[Sitemap Store] Error building store entries:', err.message);
     }
     return `${xml}\n</urlset>`;
 }
@@ -344,6 +386,15 @@ async function buildPlatformSitemapXml(baseUrl) {
     return `${xml}\n</urlset>`;
 }
 
+async function canonicalStoreHost(requestHost) {
+    const host = requestHost.startsWith('www.') ? requestHost.slice(4) : requestHost;
+    const store = await WaStore.findOne({
+        where: { customDomain: [host, `www.${host}`], domainStatus: 'verified', isActive: true },
+        attributes: ['customDomain']
+    });
+    return store ? storeDomainHost(store) : '';
+}
+
 // ─── Main Route: GET /sitemap.xml ─────────────────────────────────────────────
 router.get('/', async (req, res) => {
     try {
@@ -357,7 +408,16 @@ router.get('/', async (req, res) => {
 
         // If request is from a merchant custom domain, serve their isolated store sitemap
         if (!isPlatformHost(requestHost) && requestHost) {
+            // The store's pages live on one host (www or not): a sitemap asked for on the other one
+            // points to the right address, so it never lists URLs of a different host
+            const canonical = await canonicalStoreHost(requestHost);
+            if (canonical && canonical !== requestHost) {
+                return res.redirect(301, `https://${canonical}/sitemap.xml`);
+            }
             const xml = await buildStoreSitemapXml(requestHost);
+            if (xml === null) {
+                return res.status(404).type('text/plain').set('Cache-Control', 'public, max-age=300').send('No sitemap for this domain.');
+            }
             return res.send(xml);
         }
 

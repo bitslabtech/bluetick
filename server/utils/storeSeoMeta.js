@@ -41,10 +41,14 @@ const parseJson = (v, fallback) => {
 
 const hasVerifiedDomain = (store) => !!(store.customDomain && store.domainStatus === 'verified');
 
+// The store's own host as saved (e.g. "www.mystore.in"), lower-case, without scheme or slash
+const storeDomainHost = (store) => String(store.customDomain || '').trim().toLowerCase()
+    .replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+
 // Where the store's pages live: its verified custom domain, otherwise onedash.cloud/store/<slug>
 function storeBaseUrl(store) {
     return hasVerifiedDomain(store)
-        ? `https://${store.customDomain.replace(/^https?:\/\//, '').replace(/\/+$/, '')}`
+        ? `https://${storeDomainHost(store)}`
         : `${PLATFORM_ORIGIN}/store/${store.slug}`;
 }
 
@@ -191,12 +195,18 @@ async function isStoreIndexable(store) {
  * @param {string} path   path inside the store: "/", "/product/x", "/category/y", "/pages/z", ...
  * @param {boolean} viaPlatform  true when the request came in on onedash.cloud/store/<slug>
  */
-async function buildStorePageSeo(store, path, { viaPlatform = false } = {}) {
+async function buildStorePageSeo(store, path, { viaPlatform = false, requestHost = '' } = {}) {
     const base = storeBaseUrl(store);
     const clean = ('/' + String(path || '/').replace(/^\/+/, '')).replace(/\/+$/, '') || '/';
 
     // A store with a verified custom domain lives there; the platform copy redirects
     if (viaPlatform && hasVerifiedDomain(store)) {
+        return { redirect: `${base}${clean === '/' ? '/' : clean}` };
+    }
+    // …and on one host only: mystore.in and www.mystore.in both reach the store, so the one that
+    // isn't saved as its domain redirects to the one that is (one address per page for Google)
+    if (!viaPlatform && requestHost && hasVerifiedDomain(store)
+        && String(requestHost).toLowerCase() !== storeDomainHost(store)) {
         return { redirect: `${base}${clean === '/' ? '/' : clean}` };
     }
 
@@ -340,6 +350,7 @@ module.exports = {
     categoryUrl,
     isStoreSearchable,
     isStoreIndexable,
+    storeDomainHost,
     isCompleteProduct,
     storeQuality,
     storeSearchReadiness,
