@@ -222,7 +222,7 @@ async function findPost(slug) {
 function blogPostBody(post) {
     const date = new Date(post.createdAt);
     const author = post.author?.name || 'Admin';
-    return `<article class="mx-auto max-w-3xl px-4 pt-28 pb-12">
+    return `<article class="mx-auto w-full lg:w-[70%] px-4 pt-28 pb-12">
 <p><a href="/blog">Back to Blog</a></p>
 <p class="text-xs font-bold uppercase text-indigo-600"><time datetime="${esc(date.toISOString())}">${esc(date.toDateString())}</time> · ${esc(author)}</p>
 <h1 class="mb-4 text-4xl font-extrabold text-slate-900">${esc(post.title)}</h1>

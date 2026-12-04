@@ -161,7 +161,7 @@ const BlogPost = () => {
 
                 {/* Hero Image */}
                 {blog.coverImage && (
-                    <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: 0.3, duration: 0.7 }} className="max-w-5xl mx-auto px-4 md:px-6 mb-16">
+                    <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: 0.3, duration: 0.7 }} className="w-full lg:w-[70%] mx-auto px-4 md:px-6 mb-16">
                         <div className="rounded-[2rem] overflow-hidden shadow-2xl relative bg-slate-100 dark:bg-white/5 flex items-center justify-center">
                             <img src={blog.coverImage} className="w-full h-auto max-h-[70vh] object-contain" alt={blog.title} />
                         </div>
@@ -169,7 +169,7 @@ const BlogPost = () => {
                 )}
 
                 {/* Rich Text Content */}
-                <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.4 }} className="max-w-3xl mx-auto px-4 md:px-6">
+                <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.4 }} className="w-full lg:w-[70%] mx-auto px-4 md:px-6">
                     <style dangerouslySetInnerHTML={{__html: `
                         .blog-content-wrapper p:has(br:only-child) { min-height: 1.5rem; }
                         .blog-content-wrapper p:empty { min-height: 1.5rem; }
