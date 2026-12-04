@@ -245,11 +245,9 @@ const path = require('path');
 // uploaded images (they may be shown in image search) and the sitemap and robots.txt files.
 // Pages on onedash.cloud and merchant domains arrive with their own host (X-Store-Host /
 // X-Forwarded-Host) and are not affected.
-const API_HOST_RE = /^(?:[a-z0-9-]+-)?api\./i;
+const { isApiHost, requestHost } = require('./utils/apiHost');
 app.use((req, res, next) => {
-    const host = String(req.headers['x-store-host'] || req.headers['x-forwarded-host'] || req.headers.host || '')
-        .split(',')[0].trim();
-    if (API_HOST_RE.test(host) && !/^\/(uploads\/|sitemap[^/]*\.xml$|robots\.txt$)/.test(req.path)) {
+    if (isApiHost(requestHost(req)) && !/^\/(uploads\/|sitemap[^/]*\.xml$|robots\.txt$)/.test(req.path)) {
         res.set('X-Robots-Tag', 'noindex, nofollow');
     }
     next();

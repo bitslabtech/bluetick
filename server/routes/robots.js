@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const { isApiHost } = require('../utils/apiHost');
 
 // ─── Platform-domain detection ────────────────────────────────────────────────
 // Mirrors the same logic used by isPlatformHost() in index.js and
@@ -49,6 +50,22 @@ router.get('/', async (req, res) => {
     ).toLowerCase().split(':')[0];
 
     res.type('text/plain; charset=utf-8');
+
+    // ── CASE 0: The API host itself (api.onedash.cloud) ──────────────────────
+    // Store pages, forms and cards are React pages that load their data from this host while
+    // Google renders them. Blocking /api/ here made Google see "storefront offline" instead of
+    // the store. Everything stays crawlable; the API's answers say "noindex" (see index.js), so
+    // the data is used to render pages but never listed on its own.
+    if (isApiHost(requestHost)) {
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        return res.send([
+            `# robots.txt for ${requestHost}`,
+            `# The website's pages load their data from here, so crawlers must be allowed to fetch it.`,
+            ``,
+            `User-agent: *`,
+            `Allow: /`,
+        ].join('\n'));
+    }
 
     // ── CASE 1: Merchant Custom-Domain ──────────────────────────────────────
     if (!isPlatformHost(requestHost) && requestHost) {
