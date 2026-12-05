@@ -9,7 +9,24 @@ const cacheManager = require('../utils/cacheManager');
 const axios = require('axios');
 const Settings = require('../models/Settings');
 const SystemConfig = require('../models/SystemConfig');
+const User = require('../models/User');
+const Transaction = require('../models/Transaction');
+const { INTERNAL_PLAN_NAMES } = require('../utils/planRules');
 const _publicPlansCache = cacheManager.createSimpleCache('public_plans', 60_000);
+
+// Reserved prefixes used by Transaction.planName for non-plan line items.
+const RESERVED_PLAN_NAME_PREFIX = /^(Store|Addon):/i;
+
+// How many accounts / open orders still point at a plan by this name.
+// Accounts and orders reference a plan only by its name, so a rename or delete
+// while anyone is on the plan would orphan them (see plan-ids audit, C1/C2/H2).
+async function planUsage(name) {
+    const [users, pendingOrders] = await Promise.all([
+        User.count({ where: { plan: name } }),
+        Transaction.count({ where: { planName: name, status: 'PENDING' } })
+    ]);
+    return { users, pendingOrders, inUse: users > 0 || pendingOrders > 0 };
+}
 
 // GET All Plans (Admin - shows all plans)
 router.get('/', async (req, res) => {
@@ -274,6 +291,39 @@ router.put('/:id', async (req, res) => {
         const plan = await Plan.findByPk(req.params.id);
         if (!plan) return res.status(404).json({ error: 'Plan not found' });
 
+        // --- Rename guards (accounts/orders reference a plan only by name) ---
+        if (typeof req.body.name === 'string') {
+            const newName = req.body.name.trim();
+            if (!newName) {
+                return res.status(400).json({ error: 'Plan name cannot be empty.' });
+            }
+            const isRename = newName !== plan.name;
+            if (isRename) {
+                if (INTERNAL_PLAN_NAMES.includes(plan.name)) {
+                    return res.status(403).json({ error: 'The internal system plan cannot be renamed.' });
+                }
+                if (RESERVED_PLAN_NAME_PREFIX.test(newName)) {
+                    return res.status(400).json({ error: 'Plan names cannot start with "Store:" or "Addon:" (reserved).' });
+                }
+                const clash = await Plan.findOne({
+                    where: { id: { [Op.ne]: plan.id }, name: { [Op.iLike]: newName } }
+                });
+                if (clash) {
+                    return res.status(400).json({ error: `A plan named "${clash.name}" already exists.` });
+                }
+                const usage = await planUsage(plan.name);
+                if (usage.inUse) {
+                    return res.status(409).json({
+                        error: `Cannot rename "${plan.name}": ${usage.users} account(s) and ${usage.pendingOrders} pending order(s) still reference it by name. Renaming would orphan them.`,
+                        users: usage.users,
+                        pendingOrders: usage.pendingOrders
+                    });
+                }
+            }
+            // Store the trimmed name either way.
+            req.body.name = newName;
+        }
+
         const isDefUpdate = (req.body.isDefault === true || req.body.isDefault === 'true' || req.body.isDefault === 1 || req.body.isDefault === '1');
         // If setting as default, unset all other defaults first
         if (isDefUpdate) {
@@ -369,6 +419,7 @@ router.put('/:id', async (req, res) => {
 
         // Invalidate public plans cache
         cacheManager.invalidate('public_plans');
+        cacheManager.invalidate('seo_render_plans');
 
         // Log Activity
         await logActivity(req, 'Plan Updated', `Admin updated plan: ${plan.name}${plan.isDefault ? ' [DEFAULT]' : ''}`);
@@ -386,11 +437,25 @@ router.delete('/:id', async (req, res) => {
         const plan = await Plan.findByPk(req.params.id);
         if (!plan) return res.status(404).json({ error: 'Plan not found' });
 
+        // --- Delete guards ---
+        if (INTERNAL_PLAN_NAMES.includes(plan.name)) {
+            return res.status(403).json({ error: 'The internal system plan cannot be deleted.' });
+        }
+        const usage = await planUsage(plan.name);
+        if (usage.inUse) {
+            return res.status(409).json({
+                error: `Cannot delete "${plan.name}": ${usage.users} account(s) and ${usage.pendingOrders} pending order(s) still reference it by name. Deactivate it (hide from sale) instead so existing subscribers keep it.`,
+                users: usage.users,
+                pendingOrders: usage.pendingOrders
+            });
+        }
+
         const name = plan.name;
         await plan.destroy();
 
         // Invalidate public plans cache
         cacheManager.invalidate('public_plans');
+        cacheManager.invalidate('seo_render_plans');
 
         // Log Activity
         await logActivity(req, 'Plan Deleted', `Admin deleted plan: ${name}`);

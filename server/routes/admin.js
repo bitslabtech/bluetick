@@ -540,6 +540,16 @@ router.put('/users/:id', async (req, res) => {
             if (user.isAdmin !== newAdminStatus) changes.push(`Role: ${user.isAdmin ? 'Admin' : 'User'} -> ${role}`);
             user.isAdmin = newAdminStatus;
         }
+        // Reject an unknown plan name before assigning it: accounts reference a
+        // plan only by name, so a typo would leave the user on no plan.
+        if (plan && plan !== 'Free') {
+            const PlanModel = require('../models/Plan');
+            const planExists = await PlanModel.findOne({ where: { name: plan } });
+            if (!planExists) {
+                return res.status(400).json({ error: `Unknown plan "${plan}". Pick an existing plan name.` });
+            }
+        }
+
         if (plan && user.plan !== plan) {
             changes.push(`Plan: ${user.plan} -> ${plan}`);
             user.plan = plan;
