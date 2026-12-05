@@ -22,6 +22,7 @@ const { sequelize } = require('../config/database'); // for transactions (FUNC-3
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 const { fireCAPIEvent } = require('../utils/capi');
 const { priceStoreCart } = require('../utils/storeOrderPricing');
+const { publicCustomerAuthConfig, normalizeCustomerAuthConfig } = require('../utils/customerAuthConfig');
 const dns = require('dns').promises;
 
 // ── Payment Credentials Helper ───────────────────────────────────────────────
@@ -263,6 +264,8 @@ router.get('/public/:slug', async (req, res) => {
         }
         delete responseData.notificationTemplates;
         delete responseData.abandonedCartConfig;
+        // Only what the storefront needs, with login required only when a login method works
+        responseData.customerAuthConfig = publicCustomerAuthConfig(responseData.customerAuthConfig);
 
         // DATA-1 FIX: Strip internal/wholesale fields from products returned to the public storefront.
         // wholesalePrice and costPrice are owner-only data — never expose to customers.
@@ -399,6 +402,7 @@ router.get('/public/domain/:domain', async (req, res) => {
         }
         delete responseData.notificationTemplates;
         delete responseData.abandonedCartConfig;
+        responseData.customerAuthConfig = publicCustomerAuthConfig(responseData.customerAuthConfig);
 
         // DATA-1 FIX: Strip internal fields from products (same as /public/:slug)
         const safeProducts2 = (products || []).map(p => {
@@ -2009,6 +2013,10 @@ router.put('/:id', async (req, res) => {
         delete updates._isBasicDetails;
         delete updates.isBasicDetailsPage;
         delete updates._source;
+        // Login can't be required at checkout when there is no way to log in
+        if (updates.customerAuthConfig !== undefined) {
+            updates.customerAuthConfig = normalizeCustomerAuthConfig(updates.customerAuthConfig);
+        }
 
         // NOTE: Images are NOT deleted from cloud storage when a store field is updated.
         // Physical file deletion happens only from the Media Manager (DELETE /api/media/:id).

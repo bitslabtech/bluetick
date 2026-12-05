@@ -120,6 +120,7 @@ export default function WaStoreSettings() {
         requireLoginForCheckout: false,
     });
     const [savingAuth, setSavingAuth] = useState(false);
+    const noLoginMethod = (customerAuthConfig.methods || []).length === 0;
     const [templates, setTemplates] = useState([]);
     const [activeTab, setActiveTab] = useState('domain');
 
@@ -153,7 +154,12 @@ export default function WaStoreSettings() {
                 if (myStore?.taxConfig) setTaxConfig(prev => ({ ...prev, ...myStore.taxConfig }));
                 if (myStore?.inventoryConfig) setInventoryConfig(prev => ({ ...prev, ...myStore.inventoryConfig }));
                 if (myStore?.invoiceConfig) setInvoiceConfig(prev => ({ ...prev, ...myStore.invoiceConfig }));
-                if (myStore?.customerAuthConfig) setCustomerAuthConfig(prev => ({ ...prev, ...myStore.customerAuthConfig }));
+                if (myStore?.customerAuthConfig) setCustomerAuthConfig(prev => {
+                    const next = { ...prev, ...myStore.customerAuthConfig };
+                    // Saved earlier with no login method: login can't be required, so show it off
+                    if (!(next.methods || []).length) { next.requireLoginForCheckout = false; next.allowGuestCheckout = true; }
+                    return next;
+                });
             } catch (error) {
                 toast.error('Failed to load store settings');
             } finally {
@@ -1664,7 +1670,10 @@ export default function WaStoreSettings() {
                                                                         const updated = isActive
                                                                             ? methods.filter(m => m !== method.id)
                                                                             : [...methods, method.id];
-                                                                        setCustomerAuthConfig(prev => ({ ...prev, methods: updated }));
+                                                                        // No login method left: customers can't log in, so checkout must stay open to guests
+                                                                        setCustomerAuthConfig(prev => (updated.length === 0
+                                                                            ? { ...prev, methods: updated, requireLoginForCheckout: false, allowGuestCheckout: true }
+                                                                            : { ...prev, methods: updated }));
                                                                     }}
                                                                     className="mt-0.5"
                                                                 />
@@ -1704,35 +1713,45 @@ export default function WaStoreSettings() {
                                                         );
                                                     })}
                                                 </div>
+                                                {noLoginMethod && (
+                                                    <p className="flex items-start gap-2 mt-2 text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/60 rounded-xl px-3 py-2.5">
+                                                        <AlertTriangle className="w-4 h-4 shrink-0 mt-px" />
+                                                        <span>Choose at least one login method. Without one, customers can't log in, so login can't be required at checkout.</span>
+                                                    </p>
+                                                )}
                                             </div>
 
                                             {/* Options */}
                                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                                <label className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 cursor-pointer">
+                                                <label className={`flex items-center justify-between gap-3 p-3 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 ${noLoginMethod ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
                                                     <div>
                                                         <p className="text-sm font-medium text-slate-800 dark:text-white">Allow Guest Checkout</p>
-                                                        <p className="text-xs text-slate-500">Customers can checkout without account</p>
+                                                        <p className="text-xs text-slate-500">{noLoginMethod ? 'Always on while no login method is chosen' : 'Customers can checkout without account'}</p>
                                                     </div>
                                                     <button type="button"
+                                                        disabled={noLoginMethod}
+                                                        aria-pressed={Boolean(customerAuthConfig.allowGuestCheckout)}
                                                         onClick={() => setCustomerAuthConfig(prev => {
                                                             const newValue = !prev.allowGuestCheckout;
                                                             return { ...prev, allowGuestCheckout: newValue, requireLoginForCheckout: newValue ? false : prev.requireLoginForCheckout };
                                                         })}
-                                                        className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${customerAuthConfig.allowGuestCheckout ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-600'}`}>
+                                                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:cursor-not-allowed ${customerAuthConfig.allowGuestCheckout ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-600'}`}>
                                                         <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${customerAuthConfig.allowGuestCheckout ? 'translate-x-6' : 'translate-x-1'}`} />
                                                     </button>
                                                 </label>
-                                                <label className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 cursor-pointer">
+                                                <label className={`flex items-center justify-between gap-3 p-3 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 ${noLoginMethod ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
                                                     <div>
                                                         <p className="text-sm font-medium text-slate-800 dark:text-white">Require Login to Checkout</p>
-                                                        <p className="text-xs text-slate-500">Force login before placing orders</p>
+                                                        <p className="text-xs text-slate-500">{noLoginMethod ? 'Choose a login method first' : 'Force login before placing orders'}</p>
                                                     </div>
                                                     <button type="button"
+                                                        disabled={noLoginMethod}
+                                                        aria-pressed={Boolean(customerAuthConfig.requireLoginForCheckout)}
                                                         onClick={() => setCustomerAuthConfig(prev => {
                                                             const newValue = !prev.requireLoginForCheckout;
                                                             return { ...prev, requireLoginForCheckout: newValue, allowGuestCheckout: newValue ? false : prev.allowGuestCheckout };
                                                         })}
-                                                        className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${customerAuthConfig.requireLoginForCheckout ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-600'}`}>
+                                                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:cursor-not-allowed ${customerAuthConfig.requireLoginForCheckout ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-600'}`}>
                                                         <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${customerAuthConfig.requireLoginForCheckout ? 'translate-x-6' : 'translate-x-1'}`} />
                                                     </button>
                                                 </label>
@@ -1762,6 +1781,10 @@ export default function WaStoreSettings() {
                                         type="button"
                                         disabled={savingAuth}
                                         onClick={async () => {
+                                            if (customerAuthConfig.enabled && noLoginMethod) {
+                                                toast.error('Choose at least one login method, or turn off Customer Accounts.');
+                                                return;
+                                            }
                                             if (customerAuthConfig?.methods?.includes('whatsapp_otp') && !customerAuthConfig?.otpTemplateName) {
                                                 toast.error('Please select a WhatsApp Template for OTP before saving.');
                                                 return;

@@ -37,6 +37,10 @@ export default function WaStoreCheckoutModal({ store, cart, cartSubtotal, shippi
     // Returns null gracefully if not inside StoreCustomerProvider
     const storeCustomerCtx = useStoreCustomerOptional();
     const storeCustomer = storeCustomerCtx?.customer || null;
+    // Login is required only when customers have a way to log in (accounts on + a login method)
+    const authCfg = storeCustomerCtx?.authConfig || store?.customerAuthConfig || {};
+    const loginRequired = Boolean(authCfg.enabled) && (authCfg.methods || []).length > 0
+        && (authCfg.requireLoginForCheckout === true || authCfg.allowGuestCheckout === false);
 
     const [countryCode, setCountryCode] = useState('+91');
 
@@ -546,7 +550,7 @@ export default function WaStoreCheckoutModal({ store, cart, cartSubtotal, shippi
                     </button>
                 </div>
 
-                {((store?.customerAuthConfig?.requireLoginForCheckout === true || store?.customerAuthConfig?.allowGuestCheckout === false) && !storeCustomer) ? (
+                {(loginRequired && !storeCustomer) ? (
                     <div className="flex-1 overflow-y-auto p-4 md:p-6 flex flex-col items-center justify-center text-center">
                         <h3 className="text-2xl font-bold text-gray-900 mb-2">Login Required</h3>
                         <p className="text-gray-500 mb-4 max-w-sm">

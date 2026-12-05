@@ -36,6 +36,7 @@ const { createOtp, verifyOtp, checkSendLimits, normalizePhone } = require('../ut
 const Settings = require('../models/Settings');
 const axios = require('axios');
 const { authLimiter } = require('../middleware/rateLimiter');
+const { publicCustomerAuthConfig } = require('../utils/customerAuthConfig');
 
 // Pre-computed bcrypt hash used as a dummy comparison target when no user is found.
 // This ensures the response time is always the same whether the account exists or not,
@@ -160,21 +161,9 @@ router.get('/config', async (req, res) => {
             attributes: ['id', 'name', 'customerAuthConfig']
         });
         if (!store) return res.status(404).json({ error: 'Store not found' });
-        const cfg = store.customerAuthConfig || {};
-        
-        let methods = cfg.methods || ['email_password'];
-        // If whatsapp_otp is enabled but no template is selected, treat it as disabled
-        if (methods.includes('whatsapp_otp') && !cfg.otpTemplateName) {
-            methods = methods.filter(m => m !== 'whatsapp_otp');
-        }
-
-        res.json({
-            enabled: cfg.enabled || false,
-            methods,
-            allowGuestCheckout: cfg.allowGuestCheckout !== false,
-            requireLoginForCheckout: cfg.requireLoginForCheckout || false,
-            whatsappRequirement: cfg.whatsappRequirement || 'optional'
-        });
+        // WhatsApp OTP without a template counts as off; with no usable login method,
+        // accounts count as off and login is never required at checkout
+        res.json(publicCustomerAuthConfig(store.customerAuthConfig));
     } catch (err) {
         res.status(500).json({ error: 'Server error' });
     }
