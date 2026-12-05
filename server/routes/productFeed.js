@@ -10,6 +10,7 @@ const express = require('express');
 const router = express.Router();
 const WaStore = require('../models/WaStore');
 const WaProduct = require('../models/WaProduct');
+const { loadCategoryIndex, projectProductCategories } = require('../services/storeCategories');
 const { storeBaseUrl, productUrl, isStoreSearchable, absoluteImage } = require('../utils/storeSeoMeta');
 
 const MAX_ITEMS = 5000;
@@ -84,13 +85,15 @@ router.get('/:storeSlug/products.xml', async (req, res) => {
         if (!store || !(await isStoreSearchable(store))) {
             return res.status(404).type('text/plain').send('No product feed for this store.');
         }
-        const products = await WaProduct.findAll({
+        // Converted stores: category names come from the products' category ids
+        const categoryIndex = await loadCategoryIndex(store);
+        const products = (await WaProduct.findAll({
             where: { storeId: store.id },
             attributes: ['id', 'name', 'slug', 'description', 'price', 'compareAtPrice', 'taxRate',
-                'imageUrls', 'category', 'subCategories', 'inStock', 'sku'],
+                'imageUrls', 'category', 'subCategories', 'categoryId', 'subCategoryIds', 'inStock', 'sku'],
             order: [['createdAt', 'ASC']],
             limit: MAX_ITEMS,
-        });
+        })).map((p) => projectProductCategories(p.toJSON ? p.toJSON() : { ...p }, categoryIndex));
         const currency = store.currency || 'INR';
         const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:g="http://base.google.com/ns/1.0">

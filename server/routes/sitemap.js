@@ -10,6 +10,7 @@ const admin = require('../middleware/admin');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { loadCategoryIndex } = require('../services/storeCategories');
 const { storeBaseUrl, productUrl, categoryUrl, storeCategories, isStoreSearchable, isStoreIndexable, isCompleteProduct, absoluteImage, storeDomainHost } = require('../utils/storeSeoMeta');
 
 // ─── Platform-host detection ──────────────────────────────────────────────────
@@ -107,7 +108,7 @@ async function storeEntries(store, { onPlatform = false } = {}) {
     if (!(await (onPlatform ? isStoreIndexable(store) : isStoreSearchable(store)))) return '';
     let products = await WaProduct.findAll({
         where: onPlatform ? { storeId: store.id, inStock: true } : { storeId: store.id },
-        attributes: ['id', 'name', 'slug', 'category', 'description', 'imageUrls', 'inStock', 'updatedAt'],
+        attributes: ['id', 'name', 'slug', 'category', 'categoryId', 'description', 'imageUrls', 'inStock', 'updatedAt'],
         order: [['updatedAt', 'DESC']],
         limit: MAX_SITEMAP_URLS - 100,
     });
@@ -118,15 +119,18 @@ async function storeEntries(store, { onPlatform = false } = {}) {
     // Store home: changes with the store's settings and with any product
     let xml = urlEntry(base, { lastmod: newest(store.updatedAt, products[0].updatedAt) });
 
-    // Categories: dated by their newest product
-    const hidden = new Set(parseList(store.hiddenCategories));
+    // Categories: dated by their newest product. Converted stores use the category ids
+    // (current name, hidden flag and order from the category rows).
+    const categoryIndex = await loadCategoryIndex(store);
+    const hidden = new Set(categoryIndex ? categoryIndex.top.filter((r) => r.hidden).map((r) => r.name) : parseList(store.hiddenCategories));
     const categoryDates = new Map();
     for (const p of products) {
-        if (!p.category || hidden.has(p.category)) continue;
+        const cat = categoryIndex ? categoryIndex.categoryOf(p)?.name : p.category;
+        if (!cat || hidden.has(cat)) continue;
         const d = isoDate(p.updatedAt);
-        if (!categoryDates.has(p.category) || (d && d > categoryDates.get(p.category))) categoryDates.set(p.category, d);
+        if (!categoryDates.has(cat) || (d && d > categoryDates.get(cat))) categoryDates.set(cat, d);
     }
-    const ordered = [...storeCategories(store), ...categoryDates.keys()];
+    const ordered = [...(categoryIndex ? categoryIndex.top.map((r) => r.name) : storeCategories(store)), ...categoryDates.keys()];
     for (const cat of new Set(ordered)) {
         if (!categoryDates.has(cat)) continue;
         xml += urlEntry(categoryUrl(store, cat), { lastmod: categoryDates.get(cat) });

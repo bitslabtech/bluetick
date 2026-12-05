@@ -323,4 +323,108 @@ const syncStoreQuietly = async (storeId) => {
     }
 };
 
-module.exports = { planStore, diffStore, syncStore, syncStoreQuietly, slugify, keyOf };
+// ── Reading by id (stage 2) ─────────────────────────────────────────────────
+// For a converted store, WaCategory rows are the truth: names, images, hidden and SEO details
+// come from them, and a product's category is the row its categoryId points to. Stores not
+// converted yet get null and keep using the name fields exactly as before.
+
+const byPosition = (a, b) => ((a.position || 0) - (b.position || 0)) || String(a.name).localeCompare(String(b.name));
+
+/** Index over one store's rows: ordered top level, children, lookup by id or by a name/slug in a URL. */
+const buildCategoryIndex = (rows = []) => {
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const top = rows.filter((r) => !r.parentId).sort(byPosition);
+    const children = new Map();
+    for (const r of rows) {
+        if (!r.parentId || !byId.has(r.parentId)) continue;
+        if (!children.has(r.parentId)) children.set(r.parentId, []);
+        children.get(r.parentId).push(r);
+    }
+    children.forEach((list) => list.sort(byPosition));
+    const childrenOf = (id) => children.get(id) || [];
+
+    /** A category (or, with parentId, a subcategory) named in a URL or a saved link: exact name, then case/spaces, then slug. */
+    const find = (param, parentId = null) => {
+        if (typeof param !== 'string' || !param.trim()) return null;
+        const siblings = parentId ? childrenOf(parentId) : top;
+        const k = keyOf(param);
+        return siblings.find((r) => r.name === param)
+            || siblings.find((r) => keyOf(r.name) === k)
+            || siblings.find((r) => r.slug === param || r.slug === param.trim().toLowerCase())
+            || null;
+    };
+
+    /** The product's category row: by id, or by its name if the id is missing (e.g. a sync failed). */
+    const categoryOf = (product) => byId.get(product?.categoryId) || (product?.category ? find(product.category) : null);
+
+    /** The product's subcategory rows, by id, or by name under its category if the ids are missing. */
+    const subcategoriesOf = (product) => {
+        const ids = parseJson(product?.subCategoryIds, []);
+        if (Array.isArray(ids) && ids.length) return ids.map((id) => byId.get(id)).filter(Boolean);
+        const parent = categoryOf(product);
+        const names = parseJson(product?.subCategories, []);
+        if (!parent || !Array.isArray(names)) return [];
+        return names.map((n) => find(n, parent.id)).filter(Boolean);
+    };
+
+    return { rows, byId, top, childrenOf, find, categoryOf, subcategoriesOf };
+};
+
+/** The index for a converted store, or null. `store` needs id and categoryIdsSyncedAt. */
+const loadCategoryIndex = async (store, { transaction } = {}) => {
+    if (!store || !store.categoryIdsSyncedAt) return null;
+    const WaCategory = require('../models/WaCategory');
+    const rows = await WaCategory.findAll({ where: { storeId: store.id }, raw: true, transaction });
+    return buildCategoryIndex(rows);
+};
+
+const nodeOf = (idx, r) => ({
+    id: r.id, name: r.name, slug: r.slug,
+    image: r.image || '', description: r.description || '', metaTitle: r.metaTitle || '', metaDesc: r.metaDesc || '',
+    hidden: Boolean(r.hidden),
+    children: idx.childrenOf(r.id).map((c) => nodeOf(idx, c)),
+});
+
+/**
+ * Rewrite a store's name-based category fields (plain object, e.g. store.toJSON()) from its rows,
+ * in the same shapes the storefront already reads, and add categoryTree (ids and slugs).
+ * Saved names that point at a category (featured categories, homepage collections) become its current name.
+ */
+const projectStoreCategories = (storeJson, idx) => {
+    if (!idx) return storeJson;
+    const top = idx.top;
+    const details = (r) => (r.description || r.metaTitle || r.metaDesc
+        ? { description: r.description || '', metaTitle: r.metaTitle || '', metaDesc: r.metaDesc || '' } : null);
+    storeJson.categories = top.map((r) => r.name);
+    storeJson.categoryImages = Object.fromEntries(top.filter((r) => r.image).map((r) => [r.name, r.image]));
+    storeJson.hiddenCategories = top.filter((r) => r.hidden).map((r) => r.name);
+    storeJson.categoryDetails = Object.fromEntries(top.filter(details).map((r) => [r.name, details(r)]));
+    storeJson.subcategories = Object.fromEntries(top.filter((r) => idx.childrenOf(r.id).length).map((r) => [
+        r.name,
+        idx.childrenOf(r.id).map((c) => ({ name: c.name, image: c.image || '', description: c.description || '', metaTitle: c.metaTitle || '', metaDesc: c.metaDesc || '' })),
+    ]));
+    const rename = (list) => {
+        const arr = parseJson(list, null);
+        if (!Array.isArray(arr)) return list;
+        return arr.map((n) => (typeof n === 'string' ? (idx.find(n)?.name || n) : n));
+    };
+    if (storeJson.featuredCategories !== undefined) storeJson.featuredCategories = rename(storeJson.featuredCategories);
+    if (storeJson.homepageCollections !== undefined) storeJson.homepageCollections = rename(storeJson.homepageCollections);
+    storeJson.categoryTree = top.map((r) => nodeOf(idx, r));
+    return storeJson;
+};
+
+/** Set a product's category and subCategories names (plain object) from its ids. */
+const projectProductCategories = (productJson, idx) => {
+    if (!idx || !productJson) return productJson;
+    const cat = idx.categoryOf(productJson);
+    if (cat) productJson.category = cat.name;
+    const subs = idx.subcategoriesOf(productJson);
+    if (subs.length) productJson.subCategories = subs.map((s) => s.name);
+    return productJson;
+};
+
+module.exports = {
+    planStore, diffStore, syncStore, syncStoreQuietly, slugify, keyOf,
+    buildCategoryIndex, loadCategoryIndex, projectStoreCategories, projectProductCategories,
+};

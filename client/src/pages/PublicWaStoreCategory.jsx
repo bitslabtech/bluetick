@@ -11,6 +11,7 @@ import StoreNotFound from '../components/StoreNotFound';
 import { getThemeConfig } from '../utils/wastoreThemes';
 import { applyStoreSeo, cleanupStoreSeo } from '../utils/storeSeo';
 import { getStoreRoute } from '../utils/storeRouting';
+import { resolveCategoryName, resolveSubcategoryName } from '../utils/storeCategoryResolve';
 import { StoreCustomerProvider, useStoreCustomer } from '../context/StoreCustomerContext';
 import { trackAddToCart } from '../utils/analytics';
 
@@ -66,7 +67,7 @@ const imgUrl = (url) => {
 export default function PublicWaStoreCategory({ customSlug }) {
     const params = useParams();
     const slug = customSlug || params.slug;
-    const categoryName = decodeURIComponent(params.categoryName || '');
+    const urlCategoryName = decodeURIComponent(params.categoryName || '');
     const navigate = useNavigate();
 
     const [store, setStore] = useState(null);
@@ -79,6 +80,8 @@ export default function PublicWaStoreCategory({ customSlug }) {
     });
     const [isCheckoutModalOpen, setIsCheckoutModalOpen] = useState(false);
     const [sortBy, setSortBy] = useState('newest');
+    // The category's current name, also when the link spells it differently or uses its slug
+    const categoryName = useMemo(() => resolveCategoryName(store, urlCategoryName), [store, urlCategoryName]);
 
     // Theme
     const theme = useMemo(() => getThemeConfig(store?.themeId), [store?.themeId]);
@@ -123,8 +126,15 @@ export default function PublicWaStoreCategory({ customSlug }) {
     // A menu link can move between subcategories while this page stays open
     const location = useLocation();
     useEffect(() => {
-        setSelectedSubCategory(new URLSearchParams(location.search).get('sub') || '');
-    }, [location.key, location.search, categoryName]);
+        setSelectedSubCategory(resolveSubcategoryName(store, categoryName, new URLSearchParams(location.search).get('sub') || ''));
+    }, [location.key, location.search, categoryName, store]);
+
+    // Show the address under the category's current name (old links and other spellings)
+    useEffect(() => {
+        if (store && categoryName !== urlCategoryName) {
+            navigate(`${getStoreRoute(slug, `/category/${encodeURIComponent(categoryName)}`)}${location.search}`, { replace: true });
+        }
+    }, [store, categoryName, urlCategoryName, slug, location.search, navigate]);
 
     const handleSelectSubCategory = (subName) => {
         const next = subName === selectedSubCategory ? '' : subName;

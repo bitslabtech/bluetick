@@ -209,3 +209,55 @@ describe('syncStore', () => {
         spy.mockRestore();
     });
 });
+
+describe('reading by id (stage 2)', () => {
+    const { buildCategoryIndex, projectStoreCategories, projectProductCategories } = require('../services/storeCategories');
+    const rows = [
+        { id: 'c2', parentId: null, name: 'Oils', slug: 'oils', hidden: true, position: 1 },
+        { id: 'c1', parentId: null, name: 'Pure Honey', slug: 'honey', image: 'h.png', description: 'Sweet', metaTitle: 'Buy honey', hidden: false, position: 0 },
+        { id: 's2', parentId: 'c1', name: 'Forest', slug: 'forest', position: 1 },
+        { id: 's1', parentId: 'c1', name: 'Raw', slug: 'raw', image: 'r.png', position: 0 },
+    ];
+    const idx = buildCategoryIndex(rows);
+
+    test('orders by position and finds by exact name, then case/spaces, then slug', () => {
+        expect(idx.top.map((r) => r.id)).toEqual(['c1', 'c2']);
+        expect(idx.childrenOf('c1').map((r) => r.name)).toEqual(['Raw', 'Forest']);
+        expect(idx.find('Pure Honey').id).toBe('c1');
+        expect(idx.find(' pure  honey ').id).toBe('c1');
+        expect(idx.find('honey').id).toBe('c1'); // old name still works through the slug
+        expect(idx.find('raw', 'c1').id).toBe('s1');
+        expect(idx.find('Raw')).toBeNull(); // subcategories are only found under their parent
+        expect(idx.find('Nope')).toBeNull();
+    });
+
+    test('a product\'s category comes from its id; its old saved name is ignored', () => {
+        const p = { id: 'p', category: 'Honey', subCategories: ['raw'], categoryId: 'c1', subCategoryIds: ['s2', 's1', 'gone'] };
+        expect(projectProductCategories({ ...p }, idx)).toMatchObject({ category: 'Pure Honey', subCategories: ['Forest', 'Raw'] });
+        // ids missing (e.g. a sync failed): fall back to the name
+        expect(projectProductCategories({ id: 'q', category: 'pure honey', subCategories: ['RAW'] }, idx)).toMatchObject({ category: 'Pure Honey', subCategories: ['Raw'] });
+        // not converted: unchanged
+        expect(projectProductCategories({ ...p }, null)).toEqual(p);
+    });
+
+    test('store fields are rebuilt from the rows in the shapes the storefront reads', () => {
+        const s = projectStoreCategories({
+            categories: ['Honey', 'Oils'], categoryImages: { Honey: 'old.png' }, hiddenCategories: [],
+            featuredCategories: ['honey', 'Unknown'], homepageCollections: '["oils"]',
+        }, idx);
+        expect(s.categories).toEqual(['Pure Honey', 'Oils']);
+        expect(s.categoryImages).toEqual({ 'Pure Honey': 'h.png' });
+        expect(s.hiddenCategories).toEqual(['Oils']);
+        expect(s.categoryDetails).toEqual({ 'Pure Honey': { description: 'Sweet', metaTitle: 'Buy honey', metaDesc: '' } });
+        expect(s.subcategories).toEqual({ 'Pure Honey': [
+            { name: 'Raw', image: 'r.png', description: '', metaTitle: '', metaDesc: '' },
+            { name: 'Forest', image: '', description: '', metaTitle: '', metaDesc: '' },
+        ] });
+        expect(s.featuredCategories).toEqual(['Pure Honey', 'Unknown']);
+        expect(s.homepageCollections).toEqual(['Oils']);
+        expect(s.categoryTree[0]).toMatchObject({ id: 'c1', name: 'Pure Honey', slug: 'honey', hidden: false, children: [{ id: 's1', slug: 'raw' }, { id: 's2' }] });
+        // not converted: unchanged
+        const raw = { categories: ['A'] };
+        expect(projectStoreCategories(raw, null)).toEqual({ categories: ['A'] });
+    });
+});

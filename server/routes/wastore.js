@@ -23,7 +23,7 @@ const { GoogleGenerativeAI } = require('@google/generative-ai');
 const { fireCAPIEvent } = require('../utils/capi');
 const { priceStoreCart } = require('../utils/storeOrderPricing');
 const { publicCustomerAuthConfig, normalizeCustomerAuthConfig } = require('../utils/customerAuthConfig');
-const { syncStoreQuietly: syncCategoryIds } = require('../services/storeCategories');
+const { syncStoreQuietly: syncCategoryIds, loadCategoryIndex, projectStoreCategories, projectProductCategories } = require('../services/storeCategories');
 const WaCategory = require('../models/WaCategory');
 const dns = require('dns').promises;
 
@@ -268,6 +268,9 @@ router.get('/public/:slug', async (req, res) => {
         delete responseData.abandonedCartConfig;
         // Only what the storefront needs, with login required only when a login method works
         responseData.customerAuthConfig = publicCustomerAuthConfig(responseData.customerAuthConfig);
+        // Converted stores: category names, images and lists come from the category ids
+        const categoryIndex = await loadCategoryIndex(store);
+        projectStoreCategories(responseData, categoryIndex);
 
         // DATA-1 FIX: Strip internal/wholesale fields from products returned to the public storefront.
         // wholesalePrice and costPrice are owner-only data — never expose to customers.
@@ -275,14 +278,14 @@ router.get('/public/:slug', async (req, res) => {
             const obj = p.toJSON ? p.toJSON() : { ...p };
             delete obj.wholesalePrice;
             delete obj.costPrice;
-            return obj;
+            return projectProductCategories(obj, categoryIndex);
         });
 
         const safeTrendingProducts = (trendingProducts || []).map(p => {
             const obj = p.toJSON ? p.toJSON() : { ...p };
             delete obj.wholesalePrice;
             delete obj.costPrice;
-            return obj;
+            return projectProductCategories(obj, categoryIndex);
         });
 
         res.json({ store: responseData, products: safeProducts, trendingProducts: safeTrendingProducts, totalProducts: count });
@@ -405,13 +408,15 @@ router.get('/public/domain/:domain', async (req, res) => {
         delete responseData.notificationTemplates;
         delete responseData.abandonedCartConfig;
         responseData.customerAuthConfig = publicCustomerAuthConfig(responseData.customerAuthConfig);
+        const categoryIndex = await loadCategoryIndex(store);
+        projectStoreCategories(responseData, categoryIndex);
 
         // DATA-1 FIX: Strip internal fields from products (same as /public/:slug)
         const safeProducts2 = (products || []).map(p => {
             const obj = p.toJSON ? p.toJSON() : { ...p };
             delete obj.wholesalePrice;
             delete obj.costPrice;
-            return obj;
+            return projectProductCategories(obj, categoryIndex);
         });
 
         res.json({ store: responseData, products: safeProducts2, totalProducts: count });

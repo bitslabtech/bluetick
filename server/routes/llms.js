@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const WaStore = require('../models/WaStore');
 const WaProduct = require('../models/WaProduct');
+const { loadCategoryIndex, projectProductCategories } = require('../services/storeCategories');
 
 const _platformDomain = (process.env.PLATFORM_DOMAIN || '')
     .toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, '');
@@ -122,12 +123,13 @@ async function handleStoreLlms(req, res, storeSlug) {
             return res.status(404).type('text/plain').send('Store not found or inactive');
         }
 
-        const products = await WaProduct.findAll({
+        const categoryIndex = await loadCategoryIndex(store);
+        const products = (await WaProduct.findAll({
             // WaProduct has no isActive column (filtering on it made every store llms.txt a 500)
             where: { storeId: store.id, inStock: true },
             order: [['createdAt', 'DESC']],
             limit: 100,
-        });
+        })).map((p) => projectProductCategories(p.toJSON ? p.toJSON() : { ...p }, categoryIndex));
 
         const storeOrigin = store.customDomain && store.domainStatus === 'verified'
             ? `https://${store.customDomain}`

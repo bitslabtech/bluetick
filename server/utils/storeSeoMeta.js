@@ -14,6 +14,7 @@ const { sequelize } = require('../config/database');
 const WaProduct = require('../models/WaProduct');
 const User = require('../models/User');
 const Plan = require('../models/Plan');
+const { loadCategoryIndex } = require('../services/storeCategories');
 
 const PLATFORM_ORIGIN = (process.env.FRONTEND_URL && !process.env.FRONTEND_URL.includes('localhost')
     ? process.env.FRONTEND_URL
@@ -264,8 +265,11 @@ async function buildStorePageSeo(store, path, { viaPlatform = false, requestHost
         if (!hasVerifiedDomain(store) && !isCompleteProduct(product)) page.robots = 'noindex, follow';
         page.productMeta = { price, currency: store.currency || 'INR', availability: product.inStock ? 'in stock' : 'out of stock' };
 
+        // Converted stores: the category's current name comes from the product's category id
+        const categoryIndex = await loadCategoryIndex(store);
+        const categoryName = (categoryIndex && categoryIndex.categoryOf(product)?.name) || product.category;
         const crumbs = [{ '@type': 'ListItem', position: 1, name: store.name, item: base }];
-        if (product.category) crumbs.push({ '@type': 'ListItem', position: 2, name: product.category, item: categoryUrl(store, product.category) });
+        if (categoryName) crumbs.push({ '@type': 'ListItem', position: 2, name: categoryName, item: categoryUrl(store, categoryName) });
         crumbs.push({ '@type': 'ListItem', position: crumbs.length + 1, name: product.name, item: url });
 
         page.jsonLd.push({
@@ -276,7 +280,7 @@ async function buildStorePageSeo(store, path, { viaPlatform = false, requestHost
             ...(images.length ? { image: images } : {}),
             url,
             ...(product.sku ? { sku: product.sku } : {}),
-            ...(product.category ? { category: product.category } : {}),
+            ...(categoryName ? { category: categoryName } : {}),
             offers: {
                 '@type': 'Offer',
                 url,
@@ -293,20 +297,32 @@ async function buildStorePageSeo(store, path, { viaPlatform = false, requestHost
 
     // ── Category ──────────────────────────────────────────────────────────────
     if (first === 'category' && second && segs.length === 2) {
-        const exists = storeCategories(store).includes(second)
-            || !!(await WaProduct.findOne({ where: { storeId: store.id, category: second }, attributes: ['id'] }));
-        if (!exists) return { status: 404, robots: 'noindex, follow', title: `Category not found | ${store.name}` };
-        const details = (parseJson(store.categoryDetails, {}) || {})[second] || {};
-        const url = categoryUrl(store, second);
-        page.title = details.metaTitle || `${second} | ${store.name}`;
-        page.description = details.metaDesc || details.description || `Shop ${second} at ${store.name}.`;
+        // Converted stores: find the category by name, by name ignoring case/spaces, or by slug;
+        // details come from its row and the canonical URL uses its current name
+        const categoryIndex = await loadCategoryIndex(store);
+        let name = second;
+        let details;
+        if (categoryIndex) {
+            const row = categoryIndex.find(second);
+            if (!row) return { status: 404, robots: 'noindex, follow', title: `Category not found | ${store.name}` };
+            name = row.name;
+            details = { description: row.description, metaTitle: row.metaTitle, metaDesc: row.metaDesc };
+        } else {
+            const exists = storeCategories(store).includes(second)
+                || !!(await WaProduct.findOne({ where: { storeId: store.id, category: second }, attributes: ['id'] }));
+            if (!exists) return { status: 404, robots: 'noindex, follow', title: `Category not found | ${store.name}` };
+            details = (parseJson(store.categoryDetails, {}) || {})[second] || {};
+        }
+        const url = categoryUrl(store, name);
+        page.title = details.metaTitle || `${name} | ${store.name}`;
+        page.description = details.metaDesc || details.description || `Shop ${name} at ${store.name}.`;
         page.canonical = url;
-        page.jsonLd.push({ '@context': 'https://schema.org', '@type': 'CollectionPage', name: second, url, isPartOf: { '@type': 'WebSite', name: store.name, url: base } });
+        page.jsonLd.push({ '@context': 'https://schema.org', '@type': 'CollectionPage', name, url, isPartOf: { '@type': 'WebSite', name: store.name, url: base } });
         page.jsonLd.push({
             '@context': 'https://schema.org', '@type': 'BreadcrumbList',
             itemListElement: [
                 { '@type': 'ListItem', position: 1, name: store.name, item: base },
-                { '@type': 'ListItem', position: 2, name: second, item: url },
+                { '@type': 'ListItem', position: 2, name, item: url },
             ],
         });
         return page;
