@@ -305,6 +305,11 @@ const WaStore = sequelize.define('WaStore', {
         type: DataTypes.INTEGER,
         defaultValue: 0
     },
+    categoryIdsSyncedAt: {
+        type: DataTypes.DATE,
+        allowNull: true,
+        comment: 'Set once commands/migrateCategoryIds.js has converted this store; saves then keep WaCategory rows in step',
+    },
     customerAuthConfig: {
         type: DataTypes.JSON,
         defaultValue: {

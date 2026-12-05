@@ -52,6 +52,16 @@ const WaProduct = sequelize.define('WaProduct', {
         defaultValue: [],
         comment: 'Array of subcategory name strings. Products can belong to multiple subcategories.'
     },
+    categoryId: {
+        type: DataTypes.UUID,
+        allowNull: true,
+        comment: 'WaCategory id for category (kept in step with the name by services/storeCategories.js)',
+    },
+    subCategoryIds: {
+        type: DataTypes.JSON,
+        defaultValue: [],
+        comment: 'WaCategory ids for subCategories, same order',
+    },
     inStock: {
         type: DataTypes.BOOLEAN,
         defaultValue: true

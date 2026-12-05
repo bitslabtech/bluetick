@@ -47,6 +47,7 @@ require('./models/VcardEnquiry');   // vCard Leads/Enquiries
 require('./models/VcardViewLog');   // vCard per-visit view logs (time-series analytics)
 require('./models/WaStore');        // WhatsApp Store SaaS Module
 require('./models/WaProduct');      // WhatsApp Store Products
+require('./models/WaCategory');     // Store categories and subcategories with fixed ids
 require('./models/WaOrder');        // WhatsApp Store Orders
 require('./models/WaQuotation');    // WhatsApp Store Quotations (estimates + PDF)
 require('./models/StoreCustomer');  // Store Customer Accounts (per-store end-customer auth)

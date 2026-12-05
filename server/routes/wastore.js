@@ -23,6 +23,8 @@ const { GoogleGenerativeAI } = require('@google/generative-ai');
 const { fireCAPIEvent } = require('../utils/capi');
 const { priceStoreCart } = require('../utils/storeOrderPricing');
 const { publicCustomerAuthConfig, normalizeCustomerAuthConfig } = require('../utils/customerAuthConfig');
+const { syncStoreQuietly: syncCategoryIds } = require('../services/storeCategories');
+const WaCategory = require('../models/WaCategory');
 const dns = require('dns').promises;
 
 // ── Payment Credentials Helper ───────────────────────────────────────────────
@@ -2025,6 +2027,10 @@ router.put('/:id', async (req, res) => {
 
         await store.update(updates);
 
+        // Converted stores: keep category ids in step with the names just saved
+        const CATEGORY_FIELDS = ['categories', 'categoryImages', 'hiddenCategories', 'categoryDetails', 'subcategories'];
+        if (CATEGORY_FIELDS.some((f) => updates[f] !== undefined)) await syncCategoryIds(store.id);
+
         // ── Cloudflare Custom Hostname automation ─────────────────────────────────
         // Only fires when the customDomain field was explicitly included in the request
         if (req.body.customDomain !== undefined) {
@@ -2201,6 +2207,7 @@ router.delete('/:id', async (req, res) => {
 
         // Delete all products first
         await WaProduct.destroy({ where: { storeId: store.id } });
+        await WaCategory.destroy({ where: { storeId: store.id } });
 
         await store.destroy();
         res.json({ success: true, message: 'Store deleted' });
@@ -2618,6 +2625,7 @@ router.post('/:storeId/products/import/confirm', auth, async (req, res) => {
                 await store.update({ categories: [...existingCats, ...toAdd] });
             }
         }
+        await syncCategoryIds(store.id);
 
         res.json({ imported: toInsert.length, skipped: skipped.length, skippedDetails: skipped });
     } catch (error) {
@@ -2705,6 +2713,7 @@ router.post('/:storeId/products', auth, async (req, res) => {
         }
 
         const product = await WaProduct.create(payload);
+        await syncCategoryIds(product.storeId);
         res.status(201).json(product);
     } catch (error) {
         console.error('Create product error:', error);
@@ -2779,6 +2788,7 @@ router.put('/products/:productId', auth, async (req, res) => {
         // the store owner swaps product images.
 
         await product.update(payload);
+        await syncCategoryIds(product.storeId);
         res.json(product);
     } catch (error) {
         console.error('Update product error:', error);
@@ -2799,6 +2809,7 @@ router.delete('/products/:productId', auth, async (req, res) => {
         // Physical file deletion must be done explicitly from the Media Manager.
 
         await product.destroy();
+        await syncCategoryIds(store.id);
         res.json({ success: true, message: 'Product deleted' });
     } catch (error) {
         res.status(500).json({ error: 'Failed to delete product' });
@@ -2845,6 +2856,7 @@ router.patch('/:storeId/products/bulk-subcategory', auth, async (req, res) => {
             
             await product.update(updates);
         }
+        await syncCategoryIds(store.id);
 
         res.json({ success: true, count: products.length });
     } catch (error) {
@@ -2901,6 +2913,7 @@ router.post('/:storeId/products/bulk-delete', auth, async (req, res) => {
                 storeId: req.params.storeId
             }
         });
+        await syncCategoryIds(store.id);
 
         res.json({ success: true, count: deletedCount, message: `Successfully deleted ${deletedCount} products` });
     } catch (error) {

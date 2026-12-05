@@ -48,6 +48,11 @@ async function purgeUser(user) {
     } catch (e) {
         console.warn('[ADMIN DELETE] Nested cleanup warning (non-fatal):', e.message);
     }
+    try {
+        await sequelize.query(`DELETE FROM "WaCategories" WHERE "storeId" IN (SELECT id FROM "WaStores" WHERE "userId" = :uid)`, { replacements: { uid } });
+    } catch (e) {
+        console.warn('[ACCOUNT DELETE] Store category cleanup warning (non-fatal):', e.message);
+    }
 
     // ── Step 1b: Delivery logs are kept, but without message content ───────
     // MessageLogs hang off the campaign rows ("Messages"). Keep both for LOG_RETENTION_DAYS
