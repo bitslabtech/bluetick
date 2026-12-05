@@ -177,6 +177,19 @@ const Plan = sequelize.define('Plan', {
         defaultValue: false,
         comment: 'Only 1 plan can be default. Hidden from public, assigned to direct registrations.'
     },
+    // Plan-ids migration. aliases: old names this plan was once called, so a
+    // renamed plan (stage 3) still resolves records that kept the old string.
+    // isInternal: replaces the hard-coded INTERNAL_PLAN_NAMES list (stage 2).
+    aliases: {
+        type: DataTypes.JSON,
+        defaultValue: [],
+        comment: 'Plan-ids migration: previous names of this plan, matched as a fallback by id lookups'
+    },
+    isInternal: {
+        type: DataTypes.BOOLEAN,
+        defaultValue: false,
+        comment: 'Plan-ids migration: internal (never sold/trialled) plan, e.g. System CRM'
+    },
     isPublic: {
         type: DataTypes.BOOLEAN,
         defaultValue: true,

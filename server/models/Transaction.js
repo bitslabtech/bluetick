@@ -24,6 +24,20 @@ const Transaction = sequelize.define('Transaction', {
         type: DataTypes.STRING,
         allowNull: false
     },
+    // Plan-ids migration (stage 1). planId: id of the plan this transaction is
+    // for, when kind === 'plan'; null for store/addon/topup line items or when
+    // the name matched no plan. kind: what the planName string represents.
+    // History is immutable — planName is never rewritten (user decision #3).
+    planId: {
+        type: DataTypes.UUID,
+        allowNull: true,
+        comment: 'Plan-ids migration: id of the plan for kind=plan; null otherwise'
+    },
+    kind: {
+        type: DataTypes.STRING,
+        allowNull: true,
+        comment: "What planName represents: 'plan' | 'store' | 'addon' | 'topup'"
+    },
     status: {
         type: DataTypes.STRING, // 'COMPLETED', 'FAILED', 'PENDING'
         defaultValue: 'COMPLETED'
@@ -117,6 +131,24 @@ const Transaction = sequelize.define('Transaction', {
 
 }, {
     timestamps: true
+});
+
+// Plan-ids migration (stage 1): stamp every new transaction with its kind
+// ('plan' | 'store' | 'addon') and, for a plan purchase, the plan's id. The
+// planName string is never changed (history is immutable, user decision #3).
+// Best-effort; a lookup failure never blocks recording the transaction.
+Transaction.addHook('beforeCreate', async (txn) => {
+    try {
+        const { kindOfPlanName, planIdOf } = require('../services/planIds');
+        if (txn.kind == null) txn.kind = kindOfPlanName(txn.planName || '');
+        if (txn.planId == null && txn.kind === 'plan' && txn.planName) {
+            const Plan = require('./Plan');
+            const plans = await Plan.findAll({ attributes: ['id', 'name', 'aliases'], raw: true });
+            txn.planId = planIdOf(txn.planName, plans);
+        }
+    } catch (err) {
+        console.error('[planIds] Transaction id/kind sync skipped:', err.message);
+    }
 });
 
 module.exports = Transaction;

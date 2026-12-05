@@ -73,6 +73,13 @@ const Coupon = sequelize.define('Coupon', {
         defaultValue: [],
         comment: 'Array of plan names this coupon applies to. Empty means all plans.'
     },
+    // Plan-ids migration (stage 1): id form of applicablePlans. Backfilled from
+    // the names; reads move to this in stage 2 with applicablePlans as fallback.
+    applicablePlanIds: {
+        type: DataTypes.JSON,
+        defaultValue: [],
+        comment: 'Plan-ids migration: ids of the plans in applicablePlans. Empty means all plans.'
+    },
 
     // Purchase Value Restriction
     minPurchaseAmount: {

@@ -1628,6 +1628,7 @@ router.post('/start-trial', async (req, res) => {
         // can't start (or restart) a trial twice.
         const [claimed] = await User.update({
             plan: targetPlan.name,
+            planId: targetPlan.id, // static bulk update bypasses the model hook; keep planId in step
             planStatus: 'Trial',
             planExpiry,
             hasUsedTrial: true

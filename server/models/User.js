@@ -34,6 +34,15 @@ const User = sequelize.define('User', {
         type: DataTypes.STRING,
         defaultValue: 'Free'
     },
+    // Plan-ids migration (stage 1): id of the plan named in `plan`, or null for
+    // the unpaid/expired state (there is no "Free" plan row). `plan` stays the
+    // source of truth until stage 2 reads switch to this. Backfilled by
+    // commands/migratePlanIds.js --apply and dual-written wherever `plan` is set.
+    planId: {
+        type: DataTypes.UUID,
+        allowNull: true,
+        comment: 'Plan-ids migration: id of the plan in `plan`; null = unpaid/expired (no Free plan)'
+    },
     planStatus: {
         type: DataTypes.STRING,
         defaultValue: 'Active'
@@ -335,6 +344,24 @@ const User = sequelize.define('User', {
     }
 }, {
     timestamps: true
+});
+
+// Plan-ids migration (stage 1): keep User.planId in step with User.plan whenever
+// the plan is set. Runs on create and only when `plan` actually changes, so
+// routine saves (lastLogin, quota counters, Meta fields) add no query. planId is
+// null for the "Free" sentinel or any name with no plan row — the unpaid/expired
+// state (user decision #1: no Free plan). Best-effort; the backfill command is
+// the source of truth, so a lookup failure never blocks the save.
+User.addHook('beforeSave', async (user) => {
+    try {
+        if (!user.isNewRecord && !user.changed('plan')) return;
+        const Plan = require('./Plan');
+        const { planIdOf } = require('../services/planIds');
+        const plans = await Plan.findAll({ attributes: ['id', 'name', 'aliases'], raw: true });
+        user.planId = planIdOf(user.plan, plans);
+    } catch (err) {
+        console.error('[planIds] User.planId sync skipped:', err.message);
+    }
 });
 
 module.exports = User;
