@@ -13,6 +13,7 @@ import { applyStoreSeo, cleanupStoreSeo } from '../utils/storeSeo';
 import { cdnImg, cdnSrcSet } from '../utils/cdnImage';
 import { StoreCustomerProvider, useStoreCustomer } from '../context/StoreCustomerContext';
 import { getStoreRoute, isPlatformDomain } from '../utils/storeRouting';
+import { categoryPath } from '../utils/storeCategoryResolve';
 import PublicQuickAddModal from '../components/PublicQuickAddModal';
 import { trackAddToCart } from '../utils/analytics';
 // Generates a SEO-friendly product URL slug: "blue-cotton-shirt--a1b2c3d4"
@@ -964,7 +965,7 @@ export default function PublicWaStore({ customSlug }) {
                                                             <button
                                                                 onClick={() => {
                                                                     if (slide.ctaTargetType === 'category' && slide.ctaTargetId) {
-                                                                        navigate(getStoreRoute(slug, `/category/${encodeURIComponent(slide.ctaTargetId)}`));
+                                                                        navigate(getStoreRoute(slug, categoryPath(store, slide.ctaTargetId)));
                                                                     } else if (slide.ctaTargetType === 'product' && slide.ctaTargetId) {
                                                                         const tp = products.find(p => p.id === slide.ctaTargetId);
                                                                         if (tp) navigate(getStoreRoute(slug, `/product/${slugifyProduct(tp)}`));
@@ -1156,7 +1157,7 @@ export default function PublicWaStore({ customSlug }) {
                                                 catImage = imgs[cat];
                                             } catch (e) {}
                                             return (
-                                                <Link key={cat} to={getStoreRoute(slug, `/category/${encodeURIComponent(cat)}`)}
+                                                <Link key={cat} to={getStoreRoute(slug, categoryPath(store, cat))}
                                                     className={`flex flex-col items-center gap-2 sm:gap-4 shrink-0 group ${mobileWidthClass} md:w-44 md:snap-start`}
                                                 >
                                                     <div className={`w-full aspect-square md:w-44 md:h-44 overflow-hidden ${shapeClass} flex items-center justify-center transition-all duration-300 relative border-2 border-zinc-900 dark:border-white bg-zinc-100 dark:bg-zinc-800 group-hover:shadow-md`}>
@@ -1204,7 +1205,7 @@ export default function PublicWaStore({ customSlug }) {
                                                     <h2 className={`text-2xl sm:text-3xl font-bold ${theme.text}`}>{cat}</h2>
                                                     {showViewAllOnDesktop && (
                                                         <Link
-                                                            to={getStoreRoute(slug, `/category/${encodeURIComponent(cat)}`)}
+                                                            to={getStoreRoute(slug, categoryPath(store, cat))}
                                                             className={`text-[13px] font-semibold ${theme.textMuted} flex items-center gap-0.5 cursor-pointer hover:underline transition-all`}
                                                         >
                                                             View All <ChevronRight className="w-4 h-4"/>
@@ -1219,7 +1220,7 @@ export default function PublicWaStore({ customSlug }) {
                                                         - hidden on desktop         (≤4 products, all cards in view) */}
                                                     {showViewAllCard && (
                                                         <Link
-                                                            to={getStoreRoute(slug, `/category/${encodeURIComponent(cat)}`)}
+                                                            to={getStoreRoute(slug, categoryPath(store, cat))}
                                                             className={`shrink-0 snap-start w-[160px] sm:w-[200px] rounded-2xl border-2 border-dashed ${theme.id === 'vogue' ? 'border-zinc-300 dark:border-zinc-700 hover:border-zinc-900 dark:hover:border-white' : 'border-gray-200 dark:border-white/20 hover:border-gray-400'} flex flex-col items-center justify-center gap-3 transition-all group ${!showViewAllOnDesktop ? 'md:hidden' : ''}`}
                                                         >
                                                             <div className={`w-12 h-12 rounded-full flex items-center justify-center ${theme.buttonStyle}`}>

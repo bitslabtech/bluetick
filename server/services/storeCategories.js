@@ -248,6 +248,31 @@ const diffStore = (plan, rows = [], products = [], newId = () => crypto.randomUU
     return { creates, updates, deletes, productUpdates, idsByKey };
 };
 
+/**
+ * Products whose category or subcategory name is an old name or the slug of a category (not its
+ * name in any spelling): the current names to save on them. `idx` is buildCategoryIndex(rows).
+ */
+const oldNameFixes = (products, idx) => {
+    const fixes = [];
+    if (!idx.rows.length) return fixes;
+    const current = (r, n) => (r && keyOf(r.name) !== keyOf(n) ? r.name : n);
+    for (const p of products) {
+        if (!p.category) continue;
+        const cat = idx.find(p.category);
+        if (!cat) continue;
+        const values = {};
+        const name = current(cat, p.category);
+        if (name !== p.category) values.category = name;
+        const subs = parseJson(p.subCategories, []);
+        if (Array.isArray(subs)) {
+            const next = subs.map((n) => (typeof n === 'string' ? current(idx.find(n, cat.id), n) : n));
+            if (JSON.stringify(next) !== JSON.stringify(subs)) values.subCategories = next;
+        }
+        if (Object.keys(values).length) fixes.push({ id: p.id, values });
+    }
+    return fixes;
+};
+
 const STORE_FIELDS = ['id', 'name', 'slug', 'categories', 'categoryImages', 'hiddenCategories', 'categoryDetails', 'subcategories', 'categoryIdsSyncedAt'];
 
 /**
@@ -272,15 +297,23 @@ const syncStore = async (storeId, { apply = false, force = false } = {}) => {
         if (!store) return { storeId, skipped: 'not found' };
         if (!force && !store.categoryIdsSyncedAt) return { storeId, skipped: 'not converted' };
 
-        const products = await WaProduct.findAll({
+        let products = await WaProduct.findAll({
             where: { storeId }, attributes: ['id', 'category', 'subCategories', 'categoryId', 'subCategoryIds'],
             order: [['createdAt', 'ASC']], raw: true, transaction,
         });
         const rows = await WaCategory.findAll({ where: { storeId }, raw: true, transaction });
+        // A product saved with a category's old name or slug (e.g. a product form opened before a
+        // rename) belongs to that category, not to a new one with the old name
+        const nameFixes = store.categoryIdsSyncedAt ? oldNameFixes(products, buildCategoryIndex(rows)) : [];
+        if (nameFixes.length) {
+            const fixed = new Map(nameFixes.map((f) => [f.id, f.values]));
+            products = products.map((p) => (fixed.has(p.id) ? { ...p, ...fixed.get(p.id) } : p));
+        }
         const plan = planStore(store, products);
         const diff = diffStore(plan, rows, products);
 
         if (apply) {
+            for (const f of nameFixes) await WaProduct.update(f.values, { where: { id: f.id, storeId }, transaction });
             if (diff.deletes.length) await WaCategory.destroy({ where: { id: diff.deletes, storeId }, transaction });
             if (diff.creates.length) await WaCategory.bulkCreate(diff.creates.map((c) => ({ ...c, storeId })), { transaction });
             for (const u of diff.updates) await WaCategory.update(u.changes, { where: { id: u.id, storeId }, transaction });
@@ -305,6 +338,7 @@ const syncStore = async (storeId, { apply = false, force = false } = {}) => {
             subcategories: plan.subcategories.size,
             create: diff.creates.length, update: diff.updates.length, delete: diff.deletes.length,
             relinkProducts: diff.productUpdates.length,
+            renamedOnProducts: nameFixes.length,
             slugs: diff.creates.filter((c) => !c.parentId).map((c) => ({ name: c.name, slug: c.slug })),
             report: plan.report,
         };
@@ -328,6 +362,8 @@ const syncStoreQuietly = async (storeId) => {
 // come from them, and a product's category is the row its categoryId points to. Stores not
 // converted yet get null and keep using the name fields exactly as before.
 
+const aliasesOf = (r) => { const a = parseJson(r?.aliases, []); return Array.isArray(a) ? a.filter((x) => typeof x === 'string') : []; };
+
 const byPosition = (a, b) => ((a.position || 0) - (b.position || 0)) || String(a.name).localeCompare(String(b.name));
 
 /** Index over one store's rows: ordered top level, children, lookup by id or by a name/slug in a URL. */
@@ -343,7 +379,7 @@ const buildCategoryIndex = (rows = []) => {
     children.forEach((list) => list.sort(byPosition));
     const childrenOf = (id) => children.get(id) || [];
 
-    /** A category (or, with parentId, a subcategory) named in a URL or a saved link: exact name, then case/spaces, then slug. */
+    /** A category (or, with parentId, a subcategory) named in a URL or a saved link: exact name, then case/spaces, then slug, then an earlier name. */
     const find = (param, parentId = null) => {
         if (typeof param !== 'string' || !param.trim()) return null;
         const siblings = parentId ? childrenOf(parentId) : top;
@@ -351,6 +387,7 @@ const buildCategoryIndex = (rows = []) => {
         return siblings.find((r) => r.name === param)
             || siblings.find((r) => keyOf(r.name) === k)
             || siblings.find((r) => r.slug === param || r.slug === param.trim().toLowerCase())
+            || siblings.find((r) => aliasesOf(r).some((a) => keyOf(a) === k))
             || null;
     };
 
@@ -382,6 +419,7 @@ const nodeOf = (idx, r) => ({
     id: r.id, name: r.name, slug: r.slug,
     image: r.image || '', description: r.description || '', metaTitle: r.metaTitle || '', metaDesc: r.metaDesc || '',
     hidden: Boolean(r.hidden),
+    aliases: aliasesOf(r),
     children: idx.childrenOf(r.id).map((c) => nodeOf(idx, c)),
 });
 
@@ -410,6 +448,16 @@ const projectStoreCategories = (storeJson, idx) => {
     };
     if (storeJson.featuredCategories !== undefined) storeJson.featuredCategories = rename(storeJson.featuredCategories);
     if (storeJson.homepageCollections !== undefined) storeJson.homepageCollections = rename(storeJson.homepageCollections);
+    // Collection product order is saved under the collection's name
+    const order = parseJson(storeJson.collectionProducts, null);
+    if (order && typeof order === 'object' && !Array.isArray(order)) {
+        const next = {};
+        for (const [n, list] of Object.entries(order)) {
+            const current = idx.find(n)?.name || n;
+            if (!(current in next) || n === current) next[current] = list;
+        }
+        storeJson.collectionProducts = next;
+    }
     storeJson.categoryTree = top.map((r) => nodeOf(idx, r));
     return storeJson;
 };
@@ -427,4 +475,5 @@ const projectProductCategories = (productJson, idx) => {
 module.exports = {
     planStore, diffStore, syncStore, syncStoreQuietly, slugify, keyOf,
     buildCategoryIndex, loadCategoryIndex, projectStoreCategories, projectProductCategories,
+    parseJson, aliasesOf, uniqueSlug, oldNameFixes,
 };

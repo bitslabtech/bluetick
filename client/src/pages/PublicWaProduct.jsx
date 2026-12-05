@@ -11,6 +11,7 @@ import StoreNotFound from '../components/StoreNotFound';
 import { getThemeConfig } from '../utils/wastoreThemes';
 import { applyProductSeo, cleanupStoreSeo } from '../utils/storeSeo';
 import { getStoreRoute, isPlatformDomain } from '../utils/storeRouting';
+import { categoryPath } from '../utils/storeCategoryResolve';
 import { trackViewItem, trackAddToCart } from '../utils/analytics';
 import { StoreCustomerProvider, useStoreCustomer } from '../context/StoreCustomerContext';
 
@@ -464,7 +465,7 @@ export default function PublicWaProduct({ customSlug }) {
                                 <li className={theme.textMuted}><ChevronRight className="w-3 h-3" /></li>
                                 <li>
                                     <Link
-                                        to={getStoreRoute(slug, `/category/${encodeURIComponent(product.category)}`)}
+                                        to={getStoreRoute(slug, categoryPath(store, product.category))}
                                         className={`hover:opacity-80 transition-opacity ${theme.textMuted}`}
                                     >
                                         {product.category}
@@ -908,7 +909,7 @@ export default function PublicWaProduct({ customSlug }) {
                                 ))}
                                 {/* View All Card */}
                                 <div
-                                    onClick={() => navigate(getStoreRoute(slug, `/category/${encodeURIComponent(product.category)}`))}
+                                    onClick={() => navigate(getStoreRoute(slug, categoryPath(store, product.category)))}
                                     className="shrink-0 w-36 cursor-pointer group/cs snap-start flex flex-col"
                                 >
                                     <div className="aspect-square w-full rounded-2xl overflow-hidden bg-gray-50 dark:bg-zinc-800 hover:bg-gray-100 dark:hover:bg-zinc-700 border border-gray-100 dark:border-zinc-800 mb-3 flex flex-col items-center justify-center transition-colors">

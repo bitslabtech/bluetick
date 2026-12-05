@@ -11,6 +11,7 @@
  */
 
 import { slugifyProduct } from './productSlug';
+import { categoryPath } from './storeCategoryResolve';
 
 const SEO_ATTR = 'data-store-seo';
 
@@ -195,7 +196,7 @@ export function applyStoreSeo(store, category, products, baseUrl) {
         ? `https://${store.customDomain}`
         : `${baseUrl}/store/${store.slug}`;
     const categoryUrl = isCategory
-        ? `${storeUrl}/category/${encodeURIComponent(category)}`
+        ? `${storeUrl}${categoryPath(store, category)}`
         : storeUrl;
     // Owner switched on "Hide store from search engines" (WaStoreSEO), e.g. demo stores
     const robots = seo.noindex ? 'noindex, follow' : 'index, follow';
@@ -419,7 +420,7 @@ export function applyProductSeo(product, store, baseUrl) {
             '@type': 'ListItem',
             position: 2,
             name: product.category,
-            item: `${storeUrl}/category/${encodeURIComponent(product.category)}`
+            item: `${storeUrl}${categoryPath(store, product.category)}`
         });
     }
     breadcrumbItems.push({

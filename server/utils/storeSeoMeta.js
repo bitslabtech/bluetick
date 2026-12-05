@@ -54,7 +54,8 @@ function storeBaseUrl(store) {
 }
 
 const productUrl = (store, product) => `${storeBaseUrl(store)}/product/${slugifyProduct(product)}`;
-const categoryUrl = (store, name) => `${storeBaseUrl(store)}/category/${encodeURIComponent(name)}`;
+// The category page: /category/<slug> for stores converted to category ids, /category/<name> otherwise
+const categoryUrl = (store, slugOrName) => `${storeBaseUrl(store)}/category/${encodeURIComponent(slugOrName)}`;
 
 function absoluteImage(url) {
     if (!url || typeof url !== 'string') return '';
@@ -267,9 +268,10 @@ async function buildStorePageSeo(store, path, { viaPlatform = false, requestHost
 
         // Converted stores: the category's current name comes from the product's category id
         const categoryIndex = await loadCategoryIndex(store);
-        const categoryName = (categoryIndex && categoryIndex.categoryOf(product)?.name) || product.category;
+        const categoryRow = categoryIndex && categoryIndex.categoryOf(product);
+        const categoryName = categoryRow?.name || product.category;
         const crumbs = [{ '@type': 'ListItem', position: 1, name: store.name, item: base }];
-        if (categoryName) crumbs.push({ '@type': 'ListItem', position: 2, name: categoryName, item: categoryUrl(store, categoryName) });
+        if (categoryName) crumbs.push({ '@type': 'ListItem', position: 2, name: categoryName, item: categoryUrl(store, categoryRow?.slug || categoryName) });
         crumbs.push({ '@type': 'ListItem', position: crumbs.length + 1, name: product.name, item: url });
 
         page.jsonLd.push({
@@ -297,15 +299,18 @@ async function buildStorePageSeo(store, path, { viaPlatform = false, requestHost
 
     // ── Category ──────────────────────────────────────────────────────────────
     if (first === 'category' && second && segs.length === 2) {
-        // Converted stores: find the category by name, by name ignoring case/spaces, or by slug;
-        // details come from its row and the canonical URL uses its current name
+        // Converted stores: the page lives at /category/<slug>, which a rename doesn't change.
+        // A name (any spelling) or an earlier name finds the category and redirects to its slug.
         const categoryIndex = await loadCategoryIndex(store);
         let name = second;
+        let urlPart = second;
         let details;
         if (categoryIndex) {
             const row = categoryIndex.find(second);
             if (!row) return { status: 404, robots: 'noindex, follow', title: `Category not found | ${store.name}` };
+            if (second !== row.slug) return { redirect: categoryUrl(store, row.slug) };
             name = row.name;
+            urlPart = row.slug;
             details = { description: row.description, metaTitle: row.metaTitle, metaDesc: row.metaDesc };
         } else {
             const exists = storeCategories(store).includes(second)
@@ -313,7 +318,7 @@ async function buildStorePageSeo(store, path, { viaPlatform = false, requestHost
             if (!exists) return { status: 404, robots: 'noindex, follow', title: `Category not found | ${store.name}` };
             details = (parseJson(store.categoryDetails, {}) || {})[second] || {};
         }
-        const url = categoryUrl(store, name);
+        const url = categoryUrl(store, urlPart);
         page.title = details.metaTitle || `${name} | ${store.name}`;
         page.description = details.metaDesc || details.description || `Shop ${name} at ${store.name}.`;
         page.canonical = url;

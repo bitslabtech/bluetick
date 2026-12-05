@@ -133,7 +133,8 @@ async function storeEntries(store, { onPlatform = false } = {}) {
     const ordered = [...(categoryIndex ? categoryIndex.top.map((r) => r.name) : storeCategories(store)), ...categoryDates.keys()];
     for (const cat of new Set(ordered)) {
         if (!categoryDates.has(cat)) continue;
-        xml += urlEntry(categoryUrl(store, cat), { lastmod: categoryDates.get(cat) });
+        const urlPart = (categoryIndex && categoryIndex.find(cat)?.slug) || cat;
+        xml += urlEntry(categoryUrl(store, urlPart), { lastmod: categoryDates.get(cat) });
     }
 
     // Products, with all their images

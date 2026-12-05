@@ -37,7 +37,8 @@ const main = async (args = process.argv.slice(2)) => {
     const tables = (await qi.showAllTables()).map((t) => (typeof t === 'string' ? t : t.tableName));
     const productCols = await qi.describeTable('WaProducts');
     const storeCols = await qi.describeTable('WaStores');
-    if (!tables.includes('WaCategories') || !productCols.categoryId || !productCols.subCategoryIds || !storeCols.categoryIdsSyncedAt) {
+    const categoryCols = tables.includes('WaCategories') ? await qi.describeTable('WaCategories') : {};
+    if (!categoryCols.aliases || !productCols.categoryId || !productCols.subCategoryIds || !storeCols.categoryIdsSyncedAt) {
         console.error('The WaCategories table or the new columns are missing. Deploy this version and start the server once, then run this again.');
         return 1;
     }

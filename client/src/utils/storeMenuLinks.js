@@ -3,6 +3,8 @@
 //   subcategory  "/?cat=Clothing&sub=T-Shirts"
 // Names are stored as typed (not URL-encoded), so older category links keep working.
 // That is why we split on "&sub=" instead of parsing the query string: names may contain "&" or "=".
+import { categoryPath } from './storeCategoryResolve';
+
 const PREFIX = '/?cat=';
 const SUB = '&sub=';
 
@@ -19,8 +21,9 @@ export function parseCategoryLink(link) {
 
 export const buildCategoryLink = (category, sub = '') => `${PREFIX}${category}${sub ? `${SUB}${sub}` : ''}`;
 
-// Storefront path for a category link, to pass to getStoreRoute()
-export function categoryLinkPath(link) {
+// Storefront path for a category link, to pass to getStoreRoute(). With the store, a converted
+// store's category is linked by its slug (see storeCategoryResolve.js).
+export function categoryLinkPath(link, store = null) {
     const { category, sub } = parseCategoryLink(link);
-    return `/category/${encodeURIComponent(category)}${sub ? `?sub=${encodeURIComponent(sub)}` : ''}`;
+    return categoryPath(store, category, sub);
 }

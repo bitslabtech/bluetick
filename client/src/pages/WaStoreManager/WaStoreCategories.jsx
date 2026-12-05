@@ -10,7 +10,7 @@ import toast from 'react-hot-toast';
 import MediaPickerModal from '../../components/MediaPickerModal';
 
 // ─── Category / Subcategory Modal ─────────────────────────────────────────────
-function CategoryModal({ mode, initial, onSave, onClose, onOpenPicker, parentCategory = null, isSubcategory = false }) {
+function CategoryModal({ mode, initial, onSave, onClose, onOpenPicker, parentCategory = null, isSubcategory = false, address = null }) {
     const [name, setName] = useState(initial?.name || '');
     const [imageUrl, setImageUrl] = useState(initial?.image || '');
     const [description, setDescription] = useState(initial?.description || '');
@@ -79,6 +79,12 @@ function CategoryModal({ mode, initial, onSave, onClose, onOpenPicker, parentCat
                                     placeholder={isSubcategory ? "e.g. T-Shirts, Polo Shirts, Running Shoes…" : "e.g. Men's Wear, Electronics…"}
                                     className="w-full px-4 py-3 bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-white/10 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none text-slate-900 dark:text-white placeholder-slate-400"
                                 />
+                                {address && (
+                                    <p className="text-xs text-slate-500 dark:text-slate-400 break-all">
+                                        Page address: <span className="font-mono text-slate-700 dark:text-slate-300">{address}</span>
+                                        <span className="block mt-0.5">It stays the same when you rename, and products stay in this category.</span>
+                                    </p>
+                                )}
                             </div>
                             
                             {/* Description input */}
@@ -217,6 +223,9 @@ export default function WaStoreCategories() {
     const [subCategoryCounts, setSubCategoryCounts] = useState({});
     const [loading, setLoading]             = useState(true);
     const [saving, setSaving]               = useState(false);
+    // Stores converted to category ids are edited by id (GET/POST/PATCH/DELETE .../categories).
+    // null = the store still uses category names, and the whole lists are saved as before.
+    const [ids, setIds] = useState(null); // { cat: {name: id}, sub: {'cat:::sub': id}, slug: {name: slug} }
 
     // Modal state for parent category
     const [modal, setModal] = useState(null); // { mode: 'add' | 'edit', idx?: number }
@@ -233,6 +242,15 @@ export default function WaStoreCategories() {
     useEffect(() => {
         const fetchData = async () => {
             try {
+                const byId = await axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/${storeId}/categories`)
+                    .then(r => r.data).catch(() => null);
+                if (byId?.converted) {
+                    const storesRes = await axios.get(`${import.meta.env.VITE_API_URL}/api/wastore`);
+                    const myStore = storesRes.data.find(s => s.id === storeId);
+                    setCategoryAutoplay(myStore?.categoryAutoplay === true || myStore?.categoryAutoplay === 'true');
+                    applyTree(byId);
+                    return;
+                }
                 const [storesRes, productsRes] = await Promise.all([
                     axios.get(`${import.meta.env.VITE_API_URL}/api/wastore`),
                     axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/${storeId}/products`)
@@ -307,6 +325,51 @@ export default function WaStoreCategories() {
         fetchData();
     }, [storeId]);
 
+    // Screen state from the server's category tree (converted stores)
+    const applyTree = ({ tree = [], counts = {}, store }) => {
+        const map = { cat: {}, sub: {}, slug: {} };
+        const images = {}, details = {}, subs = {}, pc = {}, sc = {};
+        tree.forEach(c => {
+            map.cat[c.name] = c.id;
+            map.slug[c.name] = c.slug;
+            if (c.image) images[c.name] = c.image;
+            if (c.description || c.metaTitle || c.metaDesc) details[c.name] = { description: c.description, metaTitle: c.metaTitle, metaDesc: c.metaDesc };
+            pc[c.name] = counts[c.id] || 0;
+            if (c.children.length) {
+                subs[c.name] = c.children.map(s => ({ name: s.name, image: s.image, description: s.description, metaTitle: s.metaTitle, metaDesc: s.metaDesc }));
+            }
+            c.children.forEach(s => {
+                map.sub[`${c.name}:::${s.name}`] = s.id;
+                sc[`${c.name}:::${s.name}`] = counts[s.id] || 0;
+            });
+        });
+        setIds(map);
+        setCategories(tree.map(c => c.name));
+        setCategoryImages(images);
+        setHiddenCategories(tree.filter(c => c.hidden).map(c => c.name));
+        setCategoryDetails(details);
+        setSubcategories(subs);
+        setProductCounts(pc);
+        setSubCategoryCounts(sc);
+        // Keep the other store tabs (Navigation, Visual Editor) on the new names without a reload
+        if (store) setParentStore?.(prev => ({ ...prev, ...store }));
+    };
+
+    // One edit by id; the answer carries the whole new tree. Returns true when saved.
+    const editById = async (method, path, body) => {
+        setSaving(true);
+        try {
+            const { data } = await axios({ method, url: `${import.meta.env.VITE_API_URL}/api/wastore/${storeId}/categories${path}`, data: body });
+            applyTree(data);
+            return true;
+        } catch (err) {
+            toast.error(err.response?.data?.error || 'Failed to save categories');
+            return false;
+        } finally {
+            setSaving(false);
+        }
+    };
+
     const persist = async (newList, newImages, newHidden, newDetails, newSubcategories = subcategories, autoplay = categoryAutoplay) => {
         setSaving(true);
         try {
@@ -333,6 +396,17 @@ export default function WaStoreCategories() {
     const handleAutoplayToggle = async () => {
         const newVal = !categoryAutoplay;
         setCategoryAutoplay(newVal);
+        if (ids) {
+            try {
+                await axios.put(`${import.meta.env.VITE_API_URL}/api/wastore/${storeId}`, { categoryAutoplay: newVal });
+            } catch {
+                setCategoryAutoplay(!newVal);
+                toast.error('Failed to save');
+                return;
+            }
+            toast.success(newVal ? 'Autoplay enabled on mobile' : 'Autoplay disabled');
+            return;
+        }
         await persist(categories, categoryImages, hiddenCategories, categoryDetails, subcategories, newVal);
         toast.success(newVal ? 'Autoplay enabled on mobile' : 'Autoplay disabled');
     };
@@ -344,7 +418,19 @@ export default function WaStoreCategories() {
         }));
     };
 
-    const handleSaveModal = ({ name, image, description, metaTitle, metaDesc }) => {
+    const handleSaveModal = async ({ name, image, description, metaTitle, metaDesc }) => {
+        if (ids) {
+            if (saving) return;
+            const fields = { name, image, description, metaTitle, metaDesc };
+            const ok = modal.mode === 'add'
+                ? await editById('post', '', fields)
+                : await editById('patch', `/${ids.cat[categories[modal.idx]]}`, fields);
+            if (ok) {
+                toast.success(modal.mode === 'add' ? `"${name}" added!` : 'Category updated!');
+                setModal(null);
+            }
+            return;
+        }
         if (modal.mode === 'add') {
             if (categories.map(c => c.toLowerCase()).includes(name.toLowerCase())) {
                 toast.error('This category already exists');
@@ -409,8 +495,19 @@ export default function WaStoreCategories() {
         setModal(null);
     };
 
-    const removeCategory = (idx) => {
+    const removeCategory = async (idx) => {
         const removed = categories[idx];
+        if (ids) {
+            const count = productCounts[removed] || 0;
+            const subCount = (subcategories[removed] || []).length;
+            const parts = [];
+            if (count) parts.push(`its ${count} product${count !== 1 ? 's' : ''} will become Uncategorized`);
+            if (subCount) parts.push(`its ${subCount} subcategor${subCount !== 1 ? 'ies are' : 'y is'} deleted too`);
+            const what = parts.join(', and ');
+            if (parts.length && !window.confirm(`Delete "${removed}"? ${what.charAt(0).toUpperCase()}${what.slice(1)}.`)) return;
+            if (await editById('delete', `/${ids.cat[removed]}`)) toast.success(`"${removed}" removed`);
+            return;
+        }
         const newList = categories.filter((_, i) => i !== idx);
         const newImages = { ...categoryImages };
         delete newImages[removed];
@@ -433,9 +530,21 @@ export default function WaStoreCategories() {
         }
     };
 
-    const handleSaveSubModal = ({ name, image, description, metaTitle, metaDesc }) => {
+    const handleSaveSubModal = async ({ name, image, description, metaTitle, metaDesc }) => {
         if (!subModal) return;
         const parent = subModal.parentCategory;
+        if (ids) {
+            if (saving) return;
+            const fields = { name, image, description, metaTitle, metaDesc };
+            const ok = subModal.mode === 'add'
+                ? await editById('post', '', { ...fields, parentId: ids.cat[parent] })
+                : await editById('patch', `/${ids.sub[`${parent}:::${subModal.initial?.name}`]}`, fields);
+            if (ok) {
+                toast.success(subModal.mode === 'add' ? `Subcategory "${name}" added to ${parent}!` : `Subcategory "${name}" updated!`);
+                setSubModal(null);
+            }
+            return;
+        }
         const currentList = Array.isArray(subcategories[parent]) ? [...subcategories[parent]] : [];
 
         if (subModal.mode === 'add') {
@@ -462,6 +571,13 @@ export default function WaStoreCategories() {
         const currentList = Array.isArray(subcategories[parent]) ? [...subcategories[parent]] : [];
         const subToRemove = currentList[subIdx];
         if (!subToRemove) return;
+        if (ids) {
+            const count = subCategoryCounts[`${parent}:::${subToRemove.name}`] || 0;
+            if (count && !window.confirm(`Delete "${subToRemove.name}"? Its ${count} product${count !== 1 ? 's' : ''} stay in ${parent}.`)) return;
+            editById('delete', `/${ids.sub[`${parent}:::${subToRemove.name}`]}`)
+                .then(ok => ok && toast.success(`"${subToRemove.name}" removed`));
+            return;
+        }
 
         const updatedSubList = currentList.filter((_, i) => i !== subIdx);
         const updatedSubcats = { ...subcategories, [parent]: updatedSubList };
@@ -481,6 +597,7 @@ export default function WaStoreCategories() {
         const newList = [...categories];
         [newList[idx - 1], newList[idx]] = [newList[idx], newList[idx - 1]];
         setCategories(newList);
+        if (ids) { editById('put', '/order', { ids: newList.map(c => ids.cat[c]) }); return; }
         persist(newList, categoryImages, hiddenCategories, categoryDetails, subcategories);
     };
 
@@ -489,6 +606,7 @@ export default function WaStoreCategories() {
         const newList = [...categories];
         [newList[idx], newList[idx + 1]] = [newList[idx + 1], newList[idx]];
         setCategories(newList);
+        if (ids) { editById('put', '/order', { ids: newList.map(c => ids.cat[c]) }); return; }
         persist(newList, categoryImages, hiddenCategories, categoryDetails, subcategories);
     };
 
@@ -661,6 +779,7 @@ export default function WaStoreCategories() {
 
                                             <button
                                                 onClick={() => {
+                                                    if (ids) { editById('patch', `/${ids.cat[cat]}`, { hidden: !hiddenCategories.includes(cat) }); return; }
                                                     const newHidden = hiddenCategories.includes(cat) 
                                                         ? hiddenCategories.filter(c => c !== cat)
                                                         : [...hiddenCategories, cat];
@@ -806,6 +925,7 @@ export default function WaStoreCategories() {
                         metaDesc: categoryDetails[categories[modal.idx]]?.metaDesc || ''
                     } : null}
                     onSave={handleSaveModal}
+                    address={ids && modal.mode === 'edit' && ids.slug[categories[modal.idx]] ? `/category/${ids.slug[categories[modal.idx]]}` : null}
                     onClose={() => setModal(null)}
                     onOpenPicker={() => openPicker({
                         allowedTypes: 'image',

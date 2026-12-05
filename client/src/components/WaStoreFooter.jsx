@@ -3,6 +3,7 @@ import { MapPin, Phone, Mail, MessageCircle, ChevronRight, ChevronDown, ChevronU
 import { useUI } from '../context/UIContext';
 import { Link } from 'react-router-dom';
 import { getStoreRoute } from '../utils/storeRouting';
+import { categoryPath } from '../utils/storeCategoryResolve';
 import { poweredByHref } from '../utils/poweredBy';
 
 export default function WaStoreFooter({ store, theme }) {
@@ -184,7 +185,7 @@ export default function WaStoreFooter({ store, theme }) {
                                 {topCategories.map(cat => (
                                     <li key={cat}>
                                         <Link
-                                            to={getStoreRoute(store.slug, `/category/${encodeURIComponent(cat)}`)}
+                                            to={getStoreRoute(store.slug, categoryPath(store, cat))}
                                             className={`transition-colors line-clamp-1 inline-block py-0.5 ${fLinkColor}`}
                                         >
                                             {cat}

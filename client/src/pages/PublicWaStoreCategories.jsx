@@ -10,6 +10,7 @@ import StoreNotFound from '../components/StoreNotFound';
 import { getThemeConfig } from '../utils/wastoreThemes';
 import { injectFavicon, cleanupStoreSeo } from '../utils/storeSeo';
 import { getStoreRoute } from '../utils/storeRouting';
+import { categoryPath } from '../utils/storeCategoryResolve';
 import { StoreCustomerProvider, useStoreCustomer } from '../context/StoreCustomerContext';
 import { cdnImg } from '../utils/cdnImage';
 
@@ -240,7 +241,7 @@ export default function PublicWaStoreCategories({ customSlug }) {
                                     return (
                                         <div
                                             key={cat}
-                                            onClick={() => navigate(getStoreRoute(slug, `/category/${encodeURIComponent(cat)}`))}
+                                            onClick={() => navigate(getStoreRoute(slug, categoryPath(store, cat)))}
                                             className={`group cursor-pointer rounded-2xl sm:rounded-3xl overflow-hidden shadow-sm hover:shadow-xl transition-all duration-300 flex flex-col ${
                                                 theme.id === 'amber'
                                                     ? 'bg-white border border-[#EAE2D5] hover:border-[#A86F3D]/50'
@@ -284,7 +285,7 @@ export default function PublicWaStoreCategories({ customSlug }) {
                                                         ? 'font-bold text-[#2C1810] group-hover:text-[#A86F3D]'
                                                         : 'text-gray-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400'
                                                 }`}>
-                                                    <Link to={getStoreRoute(slug, `/category/${encodeURIComponent(cat)}`)} onClick={e => e.stopPropagation()}>{cat}</Link>
+                                                    <Link to={getStoreRoute(slug, categoryPath(store, cat))} onClick={e => e.stopPropagation()}>{cat}</Link>
                                                 </h3>
                                                 <ArrowRight className={`w-4 h-4 group-hover:translate-x-0.5 transition-all shrink-0 ${
                                                     theme.id === 'amber'

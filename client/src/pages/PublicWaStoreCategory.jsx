@@ -11,7 +11,7 @@ import StoreNotFound from '../components/StoreNotFound';
 import { getThemeConfig } from '../utils/wastoreThemes';
 import { applyStoreSeo, cleanupStoreSeo } from '../utils/storeSeo';
 import { getStoreRoute } from '../utils/storeRouting';
-import { resolveCategoryName, resolveSubcategoryName } from '../utils/storeCategoryResolve';
+import { resolveCategoryName, resolveSubcategoryName, categoryPath, categorySlug } from '../utils/storeCategoryResolve';
 import { StoreCustomerProvider, useStoreCustomer } from '../context/StoreCustomerContext';
 import { trackAddToCart } from '../utils/analytics';
 
@@ -129,10 +129,13 @@ export default function PublicWaStoreCategory({ customSlug }) {
         setSelectedSubCategory(resolveSubcategoryName(store, categoryName, new URLSearchParams(location.search).get('sub') || ''));
     }, [location.key, location.search, categoryName, store]);
 
-    // Show the address under the category's current name (old links and other spellings)
+    // Show the address the category lives at: its slug in a converted store (a name, an old name or
+    // another spelling in the link moves there), its current name otherwise
     useEffect(() => {
-        if (store && categoryName !== urlCategoryName) {
-            navigate(`${getStoreRoute(slug, `/category/${encodeURIComponent(categoryName)}`)}${location.search}`, { replace: true });
+        if (!store) return;
+        const urlPart = categorySlug(store, categoryName) || categoryName;
+        if (urlPart !== urlCategoryName) {
+            navigate(`${getStoreRoute(slug, categoryPath(store, categoryName))}${location.search}`, { replace: true });
         }
     }, [store, categoryName, urlCategoryName, slug, location.search, navigate]);
 

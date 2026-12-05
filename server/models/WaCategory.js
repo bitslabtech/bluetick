@@ -12,6 +12,9 @@ const { sequelize } = require('../config/database');
  * categoryImages, hiddenCategories, categoryDetails, subcategories and the products' names) by
  * services/storeCategories.js. Those fields are still what the app reads; see
  * commands/migrateCategoryIds.js for converting existing stores.
+ *
+ * Stage 3: for a converted store the owner edits these rows by id (services/storeCategoryEdits.js),
+ * and the name fields are rewritten from them. The category page URL is /category/<slug>.
  */
 const WaCategory = sequelize.define('WaCategory', {
     id: {
@@ -60,6 +63,11 @@ const WaCategory = sequelize.define('WaCategory', {
     position: {
         type: DataTypes.INTEGER,
         defaultValue: 0,
+    },
+    aliases: {
+        type: DataTypes.JSON,
+        defaultValue: [],
+        comment: 'Earlier names of this category, so old links and saved names still find it after a rename',
     },
 }, {
     timestamps: true,

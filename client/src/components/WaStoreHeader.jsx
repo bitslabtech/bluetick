@@ -5,6 +5,7 @@ import { ShoppingCart, Search, Menu, X, ShoppingBag, Home, Tag, ChevronDown, Che
 import WaStoreMobileBottomMenu from './WaStoreMobileBottomMenu';
 import { cdnImg } from '../utils/cdnImage';
 import { getStoreRoute } from '../utils/storeRouting';
+import { categoryPath } from '../utils/storeCategoryResolve';
 import { isCategoryLink, categoryLinkPath } from '../utils/storeMenuLinks';
 
 // Helper to slugify product names for URLs
@@ -56,7 +57,7 @@ export default function WaStoreHeader({
     // Category links are stored as "/?cat=…", which as an href would leave the store.
     const menuHref = (link) => {
         if (!link) return '#';
-        if (isCategoryLink(link)) return getStoreRoute(slug, categoryLinkPath(link));
+        if (isCategoryLink(link)) return getStoreRoute(slug, categoryLinkPath(link, store));
         if (link.startsWith('/') && !link.startsWith('/store/')) return link === '/' ? getStoreRoute(slug) : getStoreRoute(slug, link);
         return link;
     };
@@ -315,7 +316,7 @@ export default function WaStoreHeader({
                                                     if (!menuItem.link) e.preventDefault();
                                                     else if (isCategoryLink(menuItem.link)) {
                                                         e.preventDefault();
-                                                        navigate(getStoreRoute(slug, categoryLinkPath(menuItem.link)));
+                                                        navigate(getStoreRoute(slug, categoryLinkPath(menuItem.link, store)));
                                                     } else if (menuItem.link.startsWith('/')) {
                                                         e.preventDefault();
                                                         let target = menuItem.link;
@@ -344,7 +345,7 @@ export default function WaStoreHeader({
                                                                         if (!child.link) e.preventDefault();
                                                                         else if (isCategoryLink(child.link)) {
                                                                             e.preventDefault();
-                                                                            navigate(getStoreRoute(slug, categoryLinkPath(child.link)));
+                                                                            navigate(getStoreRoute(slug, categoryLinkPath(child.link, store)));
                                                                         } else if (child.link.startsWith('/')) {
                                                                             e.preventDefault();
                                                                             let target = child.link;
@@ -630,7 +631,7 @@ export default function WaStoreHeader({
                                                 if (!menuItem.link) e.preventDefault();
                                                 else if (isCategoryLink(menuItem.link)) {
                                                     e.preventDefault();
-                                                    navigate(getStoreRoute(slug, categoryLinkPath(menuItem.link)));
+                                                    navigate(getStoreRoute(slug, categoryLinkPath(menuItem.link, store)));
                                                 } else if (menuItem.link.startsWith('/')) {
                                                     e.preventDefault();
                                                     let target = menuItem.link;
@@ -660,7 +661,7 @@ export default function WaStoreHeader({
                                                                     if (!child.link) e.preventDefault();
                                                                     else if (isCategoryLink(child.link)) {
                                                                         e.preventDefault();
-                                                                        navigate(getStoreRoute(slug, categoryLinkPath(child.link)));
+                                                                        navigate(getStoreRoute(slug, categoryLinkPath(child.link, store)));
                                                                     } else if (child.link.startsWith('/')) {
                                                                         e.preventDefault();
                                                                         let target = child.link;
@@ -860,7 +861,7 @@ export default function WaStoreHeader({
                                                                             setIsMobileMenuOpen(false);
                                                                             if (!child.link) return;
                                                                             if (isCategoryLink(child.link)) {
-                                                                                navigate(getStoreRoute(slug, categoryLinkPath(child.link)));
+                                                                                navigate(getStoreRoute(slug, categoryLinkPath(child.link, store)));
                                                                             } else if (child.link.startsWith('/')) {
                                                                                 let target = child.link;
                                                                                 if (!target.startsWith('/store/')) target = target === '/' ? getStoreRoute(slug) : getStoreRoute(slug, `${target}`);
@@ -883,7 +884,7 @@ export default function WaStoreHeader({
                                                             setIsMobileMenuOpen(false);
                                                             if (!menuItem.link) return;
                                                             if (isCategoryLink(menuItem.link)) {
-                                                                navigate(getStoreRoute(slug, categoryLinkPath(menuItem.link)));
+                                                                navigate(getStoreRoute(slug, categoryLinkPath(menuItem.link, store)));
                                                             } else if (menuItem.link.startsWith('/')) {
                                                                 let target = menuItem.link;
                                                                 if (!target.startsWith('/store/')) target = target === '/' ? getStoreRoute(slug) : getStoreRoute(slug, `${target}`);
@@ -924,7 +925,7 @@ export default function WaStoreHeader({
                                                         key={cat}
                                                         onClick={() => {
                                                             setIsMobileMenuOpen(false);
-                                                            navigate(getStoreRoute(slug, `/category/${encodeURIComponent(cat)}`));
+                                                            navigate(getStoreRoute(slug, categoryPath(store, cat)));
                                                         }}
                                                         className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-left font-medium transition-all ${theme?.id === 'jewelry' ? 'text-[#261C1D] hover:bg-[#E2CED1]' : theme.categoryTab}`}
                                                     >

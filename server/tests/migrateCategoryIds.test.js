@@ -18,7 +18,7 @@ jest.mock('../config/database', () => ({
         close: async () => {},
         getQueryInterface: () => ({
             showAllTables: async () => mockTables,
-            describeTable: async (t) => (t === 'WaProducts' ? mockProductCols : { categoryIdsSyncedAt: {} }),
+            describeTable: async (t) => (t === 'WaProducts' ? mockProductCols : t === 'WaCategories' ? { aliases: {} } : { categoryIdsSyncedAt: {} }),
         }),
     },
 }));
