@@ -15,8 +15,9 @@ const INTERNAL_PLAN_NAMES = ['System CRM'];
  */
 const isPlanPurchasable = (plan, user) => {
     if (!plan) return false;
-    if (INTERNAL_PLAN_NAMES.includes(plan.name)) return false;
-    if (user && user.plan === plan.name) return true; // renewal of own current plan
+    if (plan.isInternal || INTERNAL_PLAN_NAMES.includes(plan.name)) return false;
+    // Renewal of the user's own current plan — match by id (rename-safe), then name.
+    if (user && ((user.planId && user.planId === plan.id) || user.plan === plan.name)) return true;
     if (plan.isActive === false) return false;
     return !!(plan.isPublic || plan.isDefault);
 };

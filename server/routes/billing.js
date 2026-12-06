@@ -449,7 +449,8 @@ const calculateUpgradeDiscount = async (user, targetPlan) => {
         return { creditAmount: 0, finalPrice: parseFloat(targetPlan.price), remainingDays: 0, currentPlanName: user.plan, totalDays: 0, dailyRate: 0, paidAmount: 0 };
     }
 
-    const currentPlan = await Plan.findOne({ where: { name: user.plan } });
+    const { resolvePlanForUser } = require('../services/accountPlan');
+    const currentPlan = await resolvePlanForUser(user);
     if (!currentPlan) {
         return { creditAmount: 0, finalPrice: parseFloat(targetPlan.price), remainingDays: 0, currentPlanName: user.plan, totalDays: 0, dailyRate: 0, paidAmount: 0 };
     }

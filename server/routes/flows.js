@@ -260,7 +260,8 @@ router.get('/', auth, async (req, res) => {
 
         // Determine plan-based limit for the calling user
         const user = await User.findByPk(req.user.id);
-        const userPlan = await Plan.findOne({ where: { name: user.plan || 'Free' } });
+        const { resolvePlanForUser } = require('../services/accountPlan');
+        const userPlan = await resolvePlanForUser(user);
         const flowLimit = userPlan ? (userPlan.flowLimit ?? 5) : 5;
 
         res.json({ flows, limit: flowLimit, used: flows.length });
@@ -300,7 +301,8 @@ router.post('/', auth, async (req, res) => {
         const User = require('../models/User');
         const Plan = require('../models/Plan');
         const user = await User.findByPk(req.user.id);
-        const userPlan = await Plan.findOne({ where: { name: user.plan || 'Free' } });
+        const { resolvePlanForUser } = require('../services/accountPlan');
+        const userPlan = await resolvePlanForUser(user);
         const flowLimit = userPlan ? (userPlan.flowLimit ?? 5) : 5;
 
         if (flowLimit > 0) { // 0 = unlimited

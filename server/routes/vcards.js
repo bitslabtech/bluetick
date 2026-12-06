@@ -86,7 +86,8 @@ router.get('/public/:slug', async (req, res) => {
         }
 
         // Fetch owner's plan limit/access
-        const ownerPlan = await Plan.findOne({ where: { name: owner.plan } });
+        const { resolvePlanForUser } = require('../services/accountPlan');
+        const ownerPlan = await resolvePlanForUser(owner);
         if (!ownerPlan || !ownerPlan.allowVcard) {
             return res.status(403).json({ error: 'This vCard is currently unavailable due to plan restrictions.' });
         }
@@ -431,7 +432,8 @@ router.get('/:id', async (req, res) => {
 router.post('/', async (req, res) => {
     try {
         // Enforce Plan Limits
-        const userPlan = await Plan.findOne({ where: { name: req.user.plan } });
+        const { resolvePlanForUser } = require('../services/accountPlan');
+        const userPlan = await resolvePlanForUser(req.user);
         if (!userPlan || !userPlan.allowVcard) {
             return res.status(403).json({ error: 'Your current plan does not support vCards' });
         }

@@ -27,9 +27,18 @@ module.exports = async function (req, res, next) {
             req.user.teamRole = dbUser.teamRole;
             req.user.teamPermissions = dbUser.teamPermissions;
             req.user.teamPolicy = dbUser.teamPolicy;
-            req.user.plan = dbUser.plan;
-            req.user.planStatus = dbUser.planStatus;
-            req.user.planExpiry = dbUser.planExpiry;
+            // Team members inherit the workspace OWNER's subscription (H5): the
+            // owner's plan governs access and enforcement, not the member's own
+            // leftover sign-up plan/trial. Admin status stays the acting user's.
+            let subjectUser = dbUser;
+            if (dbUser.parentUserId) {
+                const owner = await User.findByPk(dbUser.parentUserId);
+                if (owner) subjectUser = owner;
+            }
+            req.user.plan = subjectUser.plan;
+            req.user.planId = subjectUser.planId;
+            req.user.planStatus = subjectUser.planStatus;
+            req.user.planExpiry = subjectUser.planExpiry;
             req.user.extraTopupTeamMembers = dbUser.extraTopupTeamMembers;
             req.user.teamMemberTopupExpiry = dbUser.teamMemberTopupExpiry;
             req.user.lastSeenRoadmapAt = dbUser.lastSeenRoadmapAt;
@@ -56,34 +65,34 @@ module.exports = async function (req, res, next) {
                 const isAllowedPath = allowedPaths.some(p => req.originalUrl.startsWith(p));
 
                 if (!isAllowedPath) {
-                    // Block suspended/pending users
-                    if (dbUser.planStatus && ['Suspended', 'Pending'].includes(dbUser.planStatus)) {
-                        console.log('[AUTH MIDDLEWARE 403] PLAN_INACTIVE', dbUser.planStatus, 'Path:', req.originalUrl);
+                    // Block suspended/pending users (owner's subscription for team members)
+                    if (subjectUser.planStatus && ['Suspended', 'Pending'].includes(subjectUser.planStatus)) {
+                        console.log('[AUTH MIDDLEWARE 403] PLAN_INACTIVE', subjectUser.planStatus, 'Path:', req.originalUrl);
                         return res.status(403).json({
-                            error: `Your account is currently ${dbUser.planStatus}. Please complete your subscription setup.`,
+                            error: `Your account is currently ${subjectUser.planStatus}. Please complete your subscription setup.`,
                             code: 'PLAN_INACTIVE'
                         });
                     }
 
                     // Block users whose plan has explicitly been set to Expired by scheduler
-                    if (dbUser.planStatus === 'Expired') {
+                    if (subjectUser.planStatus === 'Expired') {
                         console.log('[AUTH MIDDLEWARE 403] PLAN_EXPIRED', 'Path:', req.originalUrl);
                         return res.status(403).json({
                             error: 'Your subscription has expired. Please renew your plan to continue.',
                             code: 'PLAN_EXPIRED',
-                            expiredAt: dbUser.planExpiry
+                            expiredAt: subjectUser.planExpiry
                         });
                     }
 
                     // Safety net: if planExpiry is past, block regardless of planStatus value.
                     // This catches cases where the scheduler hasn't run yet (Trial/Active with elapsed date).
                     // True free plans always have planExpiry = null so they are naturally excluded.
-                    if (dbUser.planExpiry && new Date(dbUser.planExpiry) < new Date()) {
-                        console.log('[AUTH MIDDLEWARE 403] PLAN_EXPIRED_DATE', dbUser.planExpiry, 'Path:', req.originalUrl);
+                    if (subjectUser.planExpiry && new Date(subjectUser.planExpiry) < new Date()) {
+                        console.log('[AUTH MIDDLEWARE 403] PLAN_EXPIRED_DATE', subjectUser.planExpiry, 'Path:', req.originalUrl);
                         return res.status(403).json({
-                            error: `Your subscription expired on ${new Date(dbUser.planExpiry).toLocaleDateString()}. Please renew your plan to continue.`,
+                            error: `Your subscription expired on ${new Date(subjectUser.planExpiry).toLocaleDateString()}. Please renew your plan to continue.`,
                             code: 'PLAN_EXPIRED_DATE',
-                            expiredAt: dbUser.planExpiry
+                            expiredAt: subjectUser.planExpiry
                         });
                     }
                 }

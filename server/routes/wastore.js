@@ -213,8 +213,9 @@ router.get('/public/:slug', async (req, res) => {
             return res.status(403).json({ error: 'This store is currently unavailable.' });
         }
 
-        // Fetch owner's plan limit/access
-        const ownerPlan = await Plan.findOne({ where: { name: owner.plan } });
+        // Fetch owner's plan limit/access (rename-safe: resolve by id)
+        const { resolvePlanForUser } = require('../services/accountPlan');
+        const ownerPlan = await resolvePlanForUser(owner);
         if (!ownerPlan || !ownerPlan.allowWaStore) {
              return res.status(403).json({ error: 'This store is currently unavailable due to plan restrictions.' });
         }
@@ -367,8 +368,9 @@ router.get('/public/domain/:domain', async (req, res) => {
             return res.status(403).json({ error: 'This store is currently unavailable.' });
         }
 
-        // Fetch owner's plan limit/access
-        const ownerPlan = await Plan.findOne({ where: { name: owner.plan } });
+        // Fetch owner's plan limit/access (rename-safe: resolve by id)
+        const { resolvePlanForUser } = require('../services/accountPlan');
+        const ownerPlan = await resolvePlanForUser(owner);
         if (!ownerPlan || !ownerPlan.allowWaStore) {
              return res.status(403).json({ error: 'This store is currently unavailable due to plan restrictions.' });
         }
@@ -1784,7 +1786,8 @@ router.get('/by-slug/:slug', async (req, res) => {
 router.post('/', async (req, res) => {
     try {
         // Enforce Plan Limits
-        const userPlan = await Plan.findOne({ where: { name: req.user.plan } });
+        const { resolvePlanForUser } = require('../services/accountPlan');
+        const userPlan = await resolvePlanForUser(req.user);
         if (!userPlan || !userPlan.allowWaStore) {
             return res.status(403).json({ error: 'Your current plan does not support WhatsApp Stores' });
         }

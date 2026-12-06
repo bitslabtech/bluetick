@@ -34,12 +34,13 @@ function periodEnd(addon, from) {
 
 /** { endsAt } when the account's live plan includes this add-on, else null. */
 async function planAccess(ownerId, moduleKey, now = new Date()) {
-    const user = await User.findByPk(ownerId, { attributes: ['id', 'plan', 'planStatus', 'planExpiry'] });
-    if (!user || !['Active', 'Trial'].includes(user.planStatus)) return null;
-    if (user.planExpiry && new Date(user.planExpiry) <= now) return null;
-    const plan = await Plan.findOne({ where: { name: user.plan }, attributes: ['includedAddons'] });
-    const keys = Array.isArray(plan?.includedAddons) ? plan.includedAddons : [];
-    return keys.includes(moduleKey) ? { endsAt: user.planExpiry || null } : null;
+    // Resolve the plan by id (rename-safe) via the shared helper.
+    const { getAccountPlan } = require('../services/accountPlan');
+    const acct = await getAccountPlan(ownerId, { now });
+    if (!acct.subject || !['Active', 'Trial'].includes(acct.planStatus)) return null;
+    if (acct.planExpiry && new Date(acct.planExpiry) <= now) return null;
+    const keys = Array.isArray(acct.plan?.includedAddons) ? acct.plan.includedAddons : [];
+    return keys.includes(moduleKey) ? { endsAt: acct.planExpiry || null } : null;
 }
 
 /**

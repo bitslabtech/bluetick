@@ -51,7 +51,8 @@ router.get('/', async (req, res) => {
         let planKeys = [];
         const user = await User.findByPk(req.user.id, { attributes: ['plan', 'planStatus', 'planExpiry'] });
         if (user && ['Active', 'Trial'].includes(user.planStatus) && (!user.planExpiry || new Date(user.planExpiry) > new Date())) {
-            const plan = await Plan.findOne({ where: { name: user.plan }, attributes: ['includedAddons'] });
+            const { resolvePlanForUser } = require('../services/accountPlan');
+            const plan = await resolvePlanForUser(user);
             planKeys = Array.isArray(plan?.includedAddons) ? plan.includedAddons : [];
         }
         const { Op } = require('sequelize');
@@ -93,7 +94,8 @@ router.get('/my', async (req, res) => {
         const user = await User.findByPk(ownerId, { attributes: ['plan', 'planStatus', 'planExpiry'] });
         const planLive = user && ['Active', 'Trial'].includes(user.planStatus) && (!user.planExpiry || new Date(user.planExpiry) > now);
         if (planLive) {
-            const plan = await Plan.findOne({ where: { name: user.plan }, attributes: ['includedAddons'] });
+            const { resolvePlanForUser } = require('../services/accountPlan');
+            const plan = await resolvePlanForUser(user);
             const keys = Array.isArray(plan?.includedAddons) ? plan.includedAddons : [];
             if (keys.length) {
                 const included = await AddonModel.findAll({ where: { module_key: keys } });

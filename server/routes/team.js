@@ -42,7 +42,8 @@ router.get('/', auth, async (req, res) => {
         });
 
         // Get limits for UI display
-        const ownerPlan = await Plan.findOne({ where: { name: req.user.plan } });
+        const { resolvePlanForUser } = require('../services/accountPlan');
+        const ownerPlan = await resolvePlanForUser(req.user);
         const planLimit = ownerPlan ? ownerPlan.teamMemberLimit : 0;
 
         // Add topup seats only if they haven't expired
@@ -74,7 +75,8 @@ router.post('/invite', auth, async (req, res) => {
         }
 
         // Check if user has reached their combined team limit (plan + purchased topup)
-        const ownerPlan = await Plan.findOne({ where: { name: req.user.plan } });
+        const { resolvePlanForUser } = require('../services/accountPlan');
+        const ownerPlan = await resolvePlanForUser(req.user);
         const planLimit = ownerPlan ? ownerPlan.teamMemberLimit : 0;
         const topupValid = req.user.teamMemberTopupExpiry && new Date(req.user.teamMemberTopupExpiry) > new Date();
         const topupSeats = topupValid ? (req.user.extraTopupTeamMembers || 0) : 0;
@@ -143,7 +145,8 @@ router.post('/join', auth, async (req, res) => {
         const parentUser = await User.findByPk(parentId);
         if (!parentUser) return res.status(404).json({ error: 'Parent account not found.' });
 
-        const ownerPlan = await Plan.findOne({ where: { name: parentUser.plan } });
+        const { resolvePlanForUser } = require('../services/accountPlan');
+        const ownerPlan = await resolvePlanForUser(parentUser);
         const planLimit = ownerPlan ? ownerPlan.teamMemberLimit : 0;
         // Apply topup seats only if still valid
         const topupValid = parentUser.teamMemberTopupExpiry && new Date(parentUser.teamMemberTopupExpiry) > new Date();

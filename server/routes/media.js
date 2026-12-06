@@ -27,10 +27,8 @@ router.get('/usage', async (req, res) => {
         });
         if (!user) return res.status(404).json({ error: 'User not found' });
 
-        const userPlan = await Plan.findOne({
-            where: { name: user.plan || 'Free' },
-            attributes: ['storageLimitMb', 'name']
-        });
+        const { resolvePlanForUser } = require('../services/accountPlan');
+        const userPlan = await resolvePlanForUser(user);
 
         // Sum sizeBytes from MediaFile for quota-tracked sources (wastore + vcard)
         const restrictedResult = await MediaFile.findOne({
@@ -450,7 +448,8 @@ router.post('/:id/convert', async (req, res) => {
         }
 
         // Respect the storage quota (same live-usage rule as the usage endpoint)
-        const plan = await Plan.findOne({ where: { name: req.user.plan }, attributes: ['storageLimitMb'] });
+        const { resolvePlanForUser } = require('../services/accountPlan');
+        const plan = await resolvePlanForUser(req.user);
         if (plan && plan.storageLimitMb > 0) {
             const used = Number(await MediaFile.sum('sizeBytes', { where: { userId: req.user.id } })) || 0;
             if (used + conv.buffer.length > plan.storageLimitMb * 1024 * 1024) {

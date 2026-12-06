@@ -37,23 +37,22 @@ const getUserPlanLimits = async (userId) => {
         };
     }
 
-    // ── Expiry safety-net ─────────────────────────────────────────────────────
-    // If the plan has an expiry date in the past, enforce Free-tier limits
-    // immediately, even if the scheduler hasn't updated planStatus yet.
-    // True Free plans have planExpiry = null so they are never affected.
-    const isExpiredDowngrade = !!(
-        user.planExpiry &&
-        new Date(user.planExpiry) < new Date() &&
-        !user.isAdmin
-    );
-    // ─────────────────────────────────────────────────────────────────────────
+    // ── Resolve the governing plan (rename-safe) ───────────────────────────────
+    // getAccountPlan finds the plan by id first (falling back to the name), and
+    // for a team member uses the workspace owner's subscription. There is no
+    // "Free" plan: an unmatched name or a past-expiry date resolves to no plan.
+    // Expiry safety-net: a past planExpiry falls back to the default limits
+    // immediately, even if the scheduler hasn't flipped planStatus yet.
+    const { getAccountPlan } = require('../services/accountPlan');
+    const acct = await getAccountPlan(user);
+    const isExpiredDowngrade = acct.isExpired;
+    const plan = isExpiredDowngrade ? null : acct.plan;
+    const planName = isExpiredDowngrade ? 'Free' : (acct.plan ? acct.plan.name : (user.plan || 'Free'));
 
-    const planName = isExpiredDowngrade ? 'Free' : (user.plan || 'Free');
-    const plan = await Plan.findOne({ where: { name: planName } });
-
-    // Add any purchased top-up bonuses to the base limits (only for non-expired users)
-    const topupMessages = isExpiredDowngrade ? 0 : (user.extraTopupMessages || 0);
-    const topupContacts = isExpiredDowngrade ? 0 : (user.extraTopupContacts || 0);
+    // Add any purchased top-up bonuses to the base limits (only for non-expired users).
+    // Top-ups live on the workspace owner (acct.subject), not a team member.
+    const topupMessages = isExpiredDowngrade ? 0 : (acct.subject?.extraTopupMessages || 0);
+    const topupContacts = isExpiredDowngrade ? 0 : (acct.subject?.extraTopupContacts || 0);
 
     return {
         planName,

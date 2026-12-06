@@ -395,7 +395,7 @@ const storageProvider = (folderName, options = {}) => {
                                 try {
                                     const [user, userPlan] = await Promise.all([
                                         User.findByPk(req.user.id, { attributes: ['id', 'plan', 'mediaStorageUsed'] }),
-                                        Plan.findOne({ where: { name: req.user.plan }, attributes: ['storageLimitMb'] })
+                                        require('../services/accountPlan').resolvePlanForUser(req.user)
                                     ]);
 
                                     if (user && userPlan && userPlan.storageLimitMb > 0) {

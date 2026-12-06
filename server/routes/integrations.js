@@ -12,7 +12,8 @@ const { getUserPlanLimits, getMonthlyMessageCount } = require('../utils/planLimi
 // Middleware to check if user's plan allows API access
 const checkPlanAccess = async (req, res, next) => {
     try {
-        const plan = await Plan.findOne({ where: { name: req.user.plan } });
+        const { resolvePlanForUser } = require('../services/accountPlan');
+        const plan = await resolvePlanForUser(req.user);
         if (!plan || !plan.allowApiAccess) {
             return res.status(403).json({ error: 'Your current plan does not support Integrations & API access. Please upgrade.' });
         }

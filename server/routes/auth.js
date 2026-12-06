@@ -813,8 +813,8 @@ async function handleLogin(req, res, { includeTokenInBody = false } = {}) {
         await logActivity(req, 'User Login', `User logged in successfully`);
 
         // Fetch Plan Details
-        const Plan = require('../models/Plan');
-        const planDetails = await Plan.findOne({ where: { name: user.plan } });
+        const { resolvePlanForUser } = require('../services/accountPlan');
+        const planDetails = await resolvePlanForUser(user);
 
         // Set HttpOnly cookie (web) — harmless for mobile, which ignores it.
         const token = generateToken(user, { mobile: includeTokenInBody });
@@ -891,8 +891,8 @@ router.get('/me', require('../middleware/auth'), async (req, res) => {
             return res.status(404).json({ error: 'User not found' });
         }
 
-        const Plan = require('../models/Plan');
-        const planDetails = await Plan.findOne({ where: { name: user.plan } });
+        const { resolvePlanForUser } = require('../services/accountPlan');
+        const planDetails = await resolvePlanForUser(user);
 
         const userData = user.toJSON();
         userData.planDetails = planDetails || null;

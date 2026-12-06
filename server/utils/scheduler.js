@@ -233,7 +233,8 @@ function initScheduler() {
                 const userPhone = user.phone.replace(/\D/g, '');
                 if (!userPhone) continue;
                 
-                const planDetails = await Plan.findOne({ where: { name: user.plan } });
+                const { resolvePlanForUser } = require('../services/accountPlan');
+                const planDetails = await resolvePlanForUser(user);
                 let alertsUpdated = false;
                 let userLastQuotaAlerts = user.lastQuotaAlerts || {};
 
