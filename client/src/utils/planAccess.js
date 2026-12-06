@@ -8,6 +8,10 @@
  */
 export const hasUsablePlan = (user) => {
     if (!user) return false;
+    // No free tier (decision #1): the server flags accounts whose governing plan
+    // resolves to nothing (the retired "Free" sentinel / a deleted plan). Those are
+    // never usable, even with an Active status and no expiry date.
+    if (user.requiresCheckout) return false;
     if (!['Active', 'Trial'].includes(user.planStatus)) return false;
     if (!user.planExpiry) return true;
     return new Date(user.planExpiry) >= new Date();

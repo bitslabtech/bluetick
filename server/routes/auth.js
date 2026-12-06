@@ -745,7 +745,12 @@ router.post('/register', authLimiter, verifyTurnstile, async (req, res) => {
                 returnedPlanDetails = await Plan.findByPk(selectedPlan);
             }
         }
-        
+
+        // No free tier (decision #1): a freshly registered account has no active
+        // plan yet (Pending), so the client walls it to checkout. Trials are exempt.
+        const { getAccountPlan } = require('../services/accountPlan');
+        const regAcct = await getAccountPlan(user);
+
         res.json({
             user: {
                 id: user.id,
@@ -754,9 +759,11 @@ router.post('/register', authLimiter, verifyTurnstile, async (req, res) => {
                 phone: user.phone || '',
                 company: user.company || '',
                 plan: user.plan,
+                planId: user.planId,
                 planStatus: user.planStatus,
                 planExpiry: user.planExpiry,
                 planDetails: returnedPlanDetails || null,
+                requiresCheckout: !user.isAdmin && regAcct.isUnpaid && regAcct.planStatus !== 'Trial',
                 isAdmin: user.isAdmin,
                 createdAt: user.createdAt,
                 lastLogin: user.lastLogin,
@@ -812,9 +819,10 @@ async function handleLogin(req, res, { includeTokenInBody = false } = {}) {
         req.user = user;
         await logActivity(req, 'User Login', `User logged in successfully`);
 
-        // Fetch Plan Details
-        const { resolvePlanForUser } = require('../services/accountPlan');
-        const planDetails = await resolvePlanForUser(user);
+        // Fetch Plan Details — owner-aware (team members inherit the owner's plan).
+        const { getAccountPlan } = require('../services/accountPlan');
+        const acct = await getAccountPlan(user);
+        const planDetails = acct.plan;
 
         // Set HttpOnly cookie (web) — harmless for mobile, which ignores it.
         const token = generateToken(user, { mobile: includeTokenInBody });
@@ -828,9 +836,12 @@ async function handleLogin(req, res, { includeTokenInBody = false } = {}) {
                 phone: user.phone || '',
                 company: user.company || '',
                 plan: user.plan,
+                planId: user.planId,
                 planStatus: user.planStatus,
                 planExpiry: user.planExpiry,
                 planDetails: planDetails || null,
+                // No free tier (decision #1): wall accounts with no active plan.
+                requiresCheckout: !user.isAdmin && acct.isUnpaid && acct.planStatus !== 'Trial',
                 isAdmin: user.isAdmin,
                 createdAt: user.createdAt,
                 lastLogin: user.lastLogin,
@@ -891,11 +902,16 @@ router.get('/me', require('../middleware/auth'), async (req, res) => {
             return res.status(404).json({ error: 'User not found' });
         }
 
-        const { resolvePlanForUser } = require('../services/accountPlan');
-        const planDetails = await resolvePlanForUser(user);
+        const { getAccountPlan } = require('../services/accountPlan');
+        const acct = await getAccountPlan(user);
+        const planDetails = acct.plan;
 
         const userData = user.toJSON();
         userData.planDetails = planDetails || null;
+        // No free tier (decision #1): flag an account whose governing subscription
+        // (the owner's, for a team member) resolves to no active plan, so the client
+        // walls it to checkout. Trials and admins are exempt.
+        userData.requiresCheckout = !user.isAdmin && acct.isUnpaid && acct.planStatus !== 'Trial';
 
         // Team members see dates in the workspace owner's time zone (the one reports and plan limits use)
         if (user.parentUserId) {

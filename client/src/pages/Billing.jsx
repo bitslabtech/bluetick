@@ -121,9 +121,15 @@ const PlanCard = ({ plan, currentPlan, billingInterval, usage, metaRates, onUpgr
     const currentPlanName = currentPlan?.name || 'Free';
     const isExpired = currentPlan?.expiry ? new Date(currentPlan.expiry) < new Date() : false;
     const isOnTrial = currentPlan?.status === 'Trial';
-    
+
+    // Match the current plan by id (rename-safe), falling back to name; the card
+    // still shows the plan name everywhere.
+    const isSamePlan = (plan?.id && currentPlan?.id)
+        ? plan.id === currentPlan.id
+        : plan.name === currentPlanName;
+
     // Trial users or expired subscriptions should NOT see their plan as "Active"
-    const isCurrent = !isOnTrial && !isExpired && plan.name === currentPlanName;
+    const isCurrent = !isOnTrial && !isExpired && isSamePlan;
     
     // A plan is a downgrade if its base price is strictly less than the user's current plan base price
     const isDowngrade = parseFloat(plan.price || 0) < parseFloat(currentPlan?.price || 0);
@@ -203,7 +209,7 @@ const PlanCard = ({ plan, currentPlan, billingInterval, usage, metaRates, onUpgr
                 >
                     Downgrade to {plan.name}
                 </button>
-            ) : plan.name === currentPlanName ? (
+            ) : isSamePlan ? (
                 <button
                     onClick={() => onUpgrade(plan, intervalCode)}
                     className="w-full py-4 rounded-xl font-bold text-center transition-all text-sm bg-indigo-500 hover:bg-indigo-600 text-white shadow-lg shadow-indigo-500/20"

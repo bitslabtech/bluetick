@@ -40,29 +40,34 @@ const getUserPlanLimits = async (userId) => {
     // ── Resolve the governing plan (rename-safe) ───────────────────────────────
     // getAccountPlan finds the plan by id first (falling back to the name), and
     // for a team member uses the workspace owner's subscription. There is no
-    // "Free" plan: an unmatched name or a past-expiry date resolves to no plan.
-    // Expiry safety-net: a past planExpiry falls back to the default limits
-    // immediately, even if the scheduler hasn't flipped planStatus yet.
+    // "Free" plan (decision #1): an unmatched name (the retired "Free" sentinel) or
+    // a past-expiry date resolves to NO plan, which is locked — not a shadow free
+    // tier. Expiry safety-net: a past planExpiry locks immediately, even if the
+    // scheduler hasn't flipped planStatus yet. These accounts are also walled to
+    // checkout by the auth middleware; the zero limits here are a server backstop.
     const { getAccountPlan } = require('../services/accountPlan');
     const acct = await getAccountPlan(user);
     const isExpiredDowngrade = acct.isExpired;
-    const plan = isExpiredDowngrade ? null : acct.plan;
-    const planName = isExpiredDowngrade ? 'Free' : (acct.plan ? acct.plan.name : (user.plan || 'Free'));
+    const hasPlan = !isExpiredDowngrade && !!acct.plan;
+    const plan = hasPlan ? acct.plan : null;
+    const planName = hasPlan ? acct.plan.name : 'None';
 
-    // Add any purchased top-up bonuses to the base limits (only for non-expired users).
+    // Add any purchased top-up bonuses to the base limits (only for a live plan).
     // Top-ups live on the workspace owner (acct.subject), not a team member.
-    const topupMessages = isExpiredDowngrade ? 0 : (acct.subject?.extraTopupMessages || 0);
-    const topupContacts = isExpiredDowngrade ? 0 : (acct.subject?.extraTopupContacts || 0);
+    const topupMessages = hasPlan ? (acct.subject?.extraTopupMessages || 0) : 0;
+    const topupContacts = hasPlan ? (acct.subject?.extraTopupContacts || 0) : 0;
 
+    // No plan → all limits 0 (locked). A live plan uses its own limits; a limit the
+    // plan leaves unset also means 0 (every real plan defines its limits).
     return {
         planName,
         isExpiredDowngrade,
-        messageLimit:    (plan?.messageLimit   ?? 30)  === -1 ? -1 : (plan?.messageLimit   ?? 30)  + topupMessages,
-        contactLimit:    (plan?.contactLimit   ?? 10)  === -1 ? -1 : (plan?.contactLimit   ?? 10)  + topupContacts,
-        templateLimit:   plan?.templateLimit   ?? 2,
-        quickReplyLimit: plan?.quickReplyLimit ?? 10,
-        tagLimit:        plan?.tagLimit        ?? 10,
-        groupLimit:      plan?.groupLimit      ?? 5
+        messageLimit:    (plan?.messageLimit   ?? 0)  === -1 ? -1 : (plan?.messageLimit   ?? 0)  + topupMessages,
+        contactLimit:    (plan?.contactLimit   ?? 0)  === -1 ? -1 : (plan?.contactLimit   ?? 0)  + topupContacts,
+        templateLimit:   plan?.templateLimit   ?? 0,
+        quickReplyLimit: plan?.quickReplyLimit ?? 0,
+        tagLimit:        plan?.tagLimit        ?? 0,
+        groupLimit:      plan?.groupLimit      ?? 0
     };
 };
 

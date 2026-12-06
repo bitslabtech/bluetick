@@ -95,6 +95,23 @@ module.exports = async function (req, res, next) {
                             expiredAt: subjectUser.planExpiry
                         });
                     }
+
+                    // No free tier (decision #1): an account whose subscription resolves
+                    // to no real plan — the retired "Free" sentinel, or a plan that no
+                    // longer exists — must pay. A real plan always carries a planId after
+                    // the id backfill, so this extra lookup only runs for legacy rows
+                    // without one (and never for trials, which keep a real plan).
+                    if (!subjectUser.planId) {
+                        const { resolvePlanForUser } = require('../services/accountPlan');
+                        const resolved = await resolvePlanForUser(subjectUser);
+                        if (!resolved) {
+                            console.log('[AUTH MIDDLEWARE 403] PLAN_REQUIRED', 'Path:', req.originalUrl);
+                            return res.status(403).json({
+                                error: 'Your account has no active plan. Please choose a plan to continue.',
+                                code: 'PLAN_REQUIRED'
+                            });
+                        }
+                    }
                 }
             }
             // ─────────────────────────────────────────────────────────────────────

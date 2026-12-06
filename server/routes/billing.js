@@ -148,6 +148,19 @@ const evaluatePlanCoupon = async ({ couponCode, user, planName, interval, listPr
     return { coupon, discount };
 };
 
+// Resolve the plan a checkout/payment targets by its id first (rename-safe),
+// falling back to the stored name while old clients/orders may still carry only
+// a name. Plan-ids migration (stage 2): the id is the source of truth, the name
+// is only a label the user sees — a superadmin rename must never break a payment.
+const resolveTargetPlan = async ({ planId, planName } = {}) => {
+    if (planId) {
+        const byId = await Plan.findByPk(planId);
+        if (byId) return byId;
+    }
+    if (planName) return Plan.findOne({ where: { name: planName } });
+    return null;
+};
+
 const applyUpgrade = async (userId, targetPlan, extraTxnFields = {}) => {
     const user = await User.findByPk(userId);
     const fullPrice = parseFloat(targetPlan.price);
@@ -157,14 +170,15 @@ const applyUpgrade = async (userId, targetPlan, extraTxnFields = {}) => {
         ? parseFloat(extraTxnFields.amountPaid)
         : fullPrice;
 
-    // Identify if this is a time-extension renewal
-    const isRenewal = (user.plan === targetPlan.name && user.planStatus === 'Active');
+    // Identify if this is a time-extension renewal (match by id first, rename-safe)
+    const isRenewal = (((user.planId && targetPlan.id && user.planId === targetPlan.id) || user.plan === targetPlan.name) && user.planStatus === 'Active');
 
     const txnData = {
         userId,
         amount: amountPaid,
         currency: targetPlan.currency || 'INR',
         planName: targetPlan.name,
+        planId: targetPlan.id,
         status: 'COMPLETED',
         userName: user.name || null,
         userEmail: user.email || null,
@@ -196,6 +210,7 @@ const applyUpgrade = async (userId, targetPlan, extraTxnFields = {}) => {
 
     await user.update({
         plan: targetPlan.name,
+        planId: targetPlan.id,
         planStatus: 'Active',
         planExpiry: newExpiry,
         aiTokenBalance: newAiTokens
@@ -554,9 +569,10 @@ router.get('/', async (req, res) => {
         // This ensures the campaign panel "Past" usage matches the dashboard "This Month's Usage".
         const messagesSent = await getMonthlyMessageCount(req.user.id);
 
-        // Fetch Plan Details from DB
+        // Fetch Plan Details from DB — resolve by id first (rename-safe), then name.
         const planName = user.plan || 'Free';
-        const planDetails = await Plan.findOne({ where: { name: planName } });
+        const { resolvePlanForUser } = require('../services/accountPlan');
+        const planDetails = await resolvePlanForUser(user);
 
         // Defaults if plan missing (fallback safeties)
         let monthlyLimit = planDetails ? planDetails.messageLimit : 30;
@@ -607,7 +623,8 @@ router.get('/', async (req, res) => {
 
         res.json({
             plan: {
-                name: planName,
+                id: planDetails ? planDetails.id : null,
+                name: planDetails ? planDetails.name : planName, // canonical current name
                 status: user.planStatus || 'Active',
                 expiry: user.planExpiry,
                 price: planPrice,
@@ -755,8 +772,8 @@ router.get('/invoices', async (req, res) => {
 router.get('/calculate-upgrade/:planName', async (req, res) => {
     try {
         const { planName } = req.params;
-        const { interval } = req.query;
-        let targetPlan = await Plan.findOne({ where: { name: planName } });
+        const { interval, planId } = req.query;
+        let targetPlan = await resolveTargetPlan({ planId, planName });
         if (!targetPlan) return res.status(404).json({ error: `Plan '${planName}' not found.` });
 
         // Same price resolution as create-order, so the preview matches what is charged
@@ -792,8 +809,8 @@ router.get('/calculate-upgrade/:planName', async (req, res) => {
 // --- POST /create-order --- Step 1 of checkout ---
 router.post('/create-order', async (req, res) => {
     try {
-        const { planName, isUpgrade, couponCode, itemId, interval, successUrl, cancelUrl, quantity } = req.body;
-        
+        const { planName, planId, isUpgrade, couponCode, itemId, interval, successUrl, cancelUrl, quantity } = req.body;
+
         const user = await User.findByPk(req.user.id);
         
         let finalPriceToCharge = 0;
@@ -845,8 +862,8 @@ router.post('/create-order', async (req, res) => {
             orderNotes.quantity = purchaseQty;
             orderNotes.validityMonths = targetItem.validityMonths || 12;
         } else {
-            // It's a Plan purchase
-            targetPlan = await Plan.findOne({ where: { name: planName } });
+            // It's a Plan purchase — resolve by id first (rename-safe), then name
+            targetPlan = await resolveTargetPlan({ planId, planName });
             if (!targetPlan) return res.status(404).json({ error: `Plan '${planName}' not found.` });
             if (!isPlanPurchasable(targetPlan, user)) {
                 console.warn(`[SECURITY] create-order blocked — plan '${planName}' is not purchasable. User: ${req.user.id}`);
@@ -895,7 +912,8 @@ router.post('/create-order', async (req, res) => {
 
             finalPriceToCharge = parseFloat(targetPlan.price);
             targetCurrency = targetPlan.currency || 'USD';
-            orderNotes.planName = planName;
+            orderNotes.planName = targetPlan.name; // canonical name at purchase (immutable history)
+            orderNotes.planId = targetPlan.id;     // rename-safe reference for verify-payment
             orderNotes.interval = targetPlan.interval; // Track which interval was bought
 
             // Upgrade logic
@@ -1032,7 +1050,8 @@ router.post('/create-order', async (req, res) => {
             currency: targetCurrency,
             planName: itemId
                 ? `Store: ${orderNotes.itemName}${orderNotes.quantity > 1 ? ` × ${orderNotes.quantity}` : ''}`
-                : planName,
+                : orderNotes.planName,
+            planId: !itemId ? (targetPlan ? targetPlan.id : null) : null,
             billingInterval: !itemId ? orderNotes.interval : null,
             status: 'FAILED',
             paymentGateway: paymentIntent.gateway,
@@ -1062,7 +1081,7 @@ router.post('/verify-payment', async (req, res) => {
     try {
         // NOTE: couponCode / discountApplied / interval / quantity in the body are ignored on purpose —
         // all of them come from the order record written by create-order.
-        const { gateway, payload, planName, itemId } = req.body;
+        const { gateway, payload, planName, planId, itemId } = req.body;
 
         if (!gateway || !payload || (!planName && !itemId)) {
             return res.status(400).json({ error: 'Missing payment verification fields.' });
@@ -1256,14 +1275,23 @@ router.post('/verify-payment', async (req, res) => {
                 console.warn(`[SECURITY] verify-payment rejected — gateway mismatch. Order: '${orderRecord.paymentGateway}', Request: '${gateway}'. User: ${req.user.id}`);
                 return res.status(400).json({ error: 'Payment order not recognized. Please contact support.' });
             }
-            // Plan-swap check: body planName must match what was logged at create-order time
-            if (orderRecord.planName !== planName) {
-                console.warn(`[SECURITY] verify-payment rejected — planName mismatch. Order: '${orderRecord.planName}', Request: '${planName}'. User: ${req.user.id}`);
+            // Plan-swap check: the request must match what was logged at create-order
+            // time. Compare by plan id when both the order and the request carry one
+            // (rename-safe); otherwise fall back to the name (legacy orders / clients).
+            const swapOk = (orderRecord.planId && planId)
+                ? orderRecord.planId === planId
+                : orderRecord.planName === planName;
+            if (!swapOk) {
+                console.warn(`[SECURITY] verify-payment rejected — plan mismatch. Order: '${orderRecord.planName}'/${orderRecord.planId}, Request: '${planName}'/${planId}. User: ${req.user.id}`);
                 return res.status(400).json({ error: 'Plan mismatch detected. Please restart checkout.' });
             }
 
-            const targetPlan = await Plan.findOne({ where: { name: planName } });
-            if (!targetPlan) return res.status(404).json({ error: `Plan '${planName}' not found.` });
+            // Resolve the target from the ORDER record (id first, rename-safe), never
+            // the request body — the order is the source of truth for what was bought.
+            let targetPlan = null;
+            if (orderRecord.planId) targetPlan = await Plan.findByPk(orderRecord.planId);
+            if (!targetPlan) targetPlan = await Plan.findOne({ where: { name: orderRecord.planName || planName } });
+            if (!targetPlan) return res.status(404).json({ error: `Plan '${orderRecord.planName || planName}' not found.` });
 
             // Use the interval recorded at order-creation time — never the body value.
             // Re-resolve it so an order carrying an interval that is not sold (e.g. 'lifetime')
@@ -1715,7 +1743,7 @@ router.delete('/manual-payment-request/:id', async (req, res) => {
 // ─── POST /manual-payment-request ── User submits bank transfer ───────────────
 router.post('/manual-payment-request', async (req, res) => {
     try {
-        const { planName, interval, couponCode, utrNumber, note, screenshotUrls } = req.body;
+        const { planName, planId, interval, couponCode, utrNumber, note, screenshotUrls } = req.body;
 
         if (!planName) return res.status(400).json({ error: 'Plan name is required.' });
         if (!screenshotUrls || (Array.isArray(screenshotUrls) && screenshotUrls.length === 0)) {
@@ -1725,7 +1753,7 @@ router.post('/manual-payment-request', async (req, res) => {
             return res.status(400).json({ error: 'Invalid UTR format. Must be 8–30 alphanumeric characters (no spaces or special characters).' });
         }
 
-        let targetPlan = await Plan.findOne({ where: { name: planName } });
+        let targetPlan = await resolveTargetPlan({ planId, planName });
         if (!targetPlan) return res.status(404).json({ error: `Plan '${planName}' not found.` });
 
         const user = await User.findByPk(req.user.id);
@@ -1815,7 +1843,8 @@ router.post('/manual-payment-request', async (req, res) => {
             userId: req.user.id,
             amount: finalPrice,
             currency: targetPlan.currency || 'INR',
-            planName,
+            planName: targetPlan.name, // canonical name at request time (immutable history)
+            planId: targetPlan.id,     // rename-safe reference for approval
             billingInterval: targetPlan.interval, // resolved + validated interval (never a raw body value)
             status: 'PENDING_APPROVAL',
             paymentGateway: 'manual',
@@ -1880,7 +1909,9 @@ router.post('/approve-manual-payment/:transactionId', adminMiddleware, async (re
         }
         // ─────────────────────────────────────────────────────────────────────────────────
 
-        let targetPlan = await Plan.findOne({ where: { name: txn.planName } });
+        // Resolve by the id recorded at request time (rename-safe — the plan may have
+        // been renamed between submission and approval), falling back to the name.
+        let targetPlan = await resolveTargetPlan({ planId: txn.planId, planName: txn.planName });
         if (!targetPlan) {
             // If plan lookup fails, revert lock so admin can retry
             await txn.update({ status: 'PENDING_APPROVAL' });

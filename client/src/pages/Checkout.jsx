@@ -33,7 +33,12 @@ const Checkout = () => {
 
     // A user whose current plan still works is only *looking* at an upgrade/downgrade — let them leave.
     const { user: authUser } = useAuth();
-    const canKeepCurrentPlan = hasUsablePlan(authUser) && !!authUser?.plan && plan?.name !== authUser?.plan;
+    // Compare the viewed plan to the user's current one by id (rename-safe), falling
+    // back to name; display everywhere still uses the plan name.
+    const isSameAsCurrentPlan = (plan?.id && authUser?.planId)
+        ? plan.id === authUser.planId
+        : plan?.name === authUser?.plan;
+    const canKeepCurrentPlan = hasUsablePlan(authUser) && !!authUser?.plan && !isSameAsCurrentPlan;
 
     // Track if user has a billing profile (to show GST warning)
     const [billingProfile, setBillingProfile] = useState(null);
@@ -96,7 +101,7 @@ const Checkout = () => {
         if (!plan) return; // wait until plan is set by Effect 1
         setRecalculating(true);
         setLoading(false); // ensure initial spinner is gone once plan is known
-        axios.get(`${API}/api/billing/calculate-upgrade/${plan.name}?interval=${plan.interval || 'month'}`)
+        axios.get(`${API}/api/billing/calculate-upgrade/${encodeURIComponent(plan.name)}?interval=${plan.interval || 'month'}${plan.id ? `&planId=${plan.id}` : ''}`)
             .then(res => { setUpgradeData(res.data); })
             .catch(err => { console.error('Failed to calculate upgrade', err); })
             .finally(() => { setRecalculating(false); });
@@ -186,6 +191,7 @@ const Checkout = () => {
 
         const payload = {
             planName: plan.name,
+            planId: plan.id,
             isUpgrade: upgradeData?.creditAmount > 0,
             couponCode: appliedCoupon ? appliedCoupon.code : null,
             interval: plan.interval || 'month',
@@ -239,6 +245,7 @@ const Checkout = () => {
                 const finalAmount = appliedCoupon ? appliedCoupon.finalPrice : (upgradeData ? upgradeData.finalPayableAmount : parseFloat(plan.price));
                 const response = await axios.post(`${API}/api/billing/manual-payment-request`, {
                     planName: plan.name,
+                    planId: plan.id,
                     interval: plan.interval || 'month',
                     couponCode: appliedCoupon ? appliedCoupon.code : null,
                     utrNumber: utrNumber.trim(),

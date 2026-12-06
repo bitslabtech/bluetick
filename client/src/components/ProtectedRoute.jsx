@@ -19,6 +19,13 @@ const ProtectedRoute = () => {
     if (user && !user.isAdmin) {
         let pendingPlan = localStorage.getItem('pendingPlan');
 
+        // No free tier (decision #1): the server flags accounts whose governing plan
+        // resolves to nothing (retired "Free" sentinel / deleted plan). They have no
+        // plan to renew, so send them to /billing to pick one (checkout is also allowed).
+        if (user.requiresCheckout && location.pathname !== '/checkout' && location.pathname !== '/billing') {
+            return <Navigate to="/billing" replace />;
+        }
+
         // Check if the user's current plan is usable right now (Active/Trial and not past expiry).
         // A plan with NO expiry date counts as usable (Free plan, free default plan, lifetime or
         // admin-granted plans). Previously this required an expiry date and plan !== 'Free', so
