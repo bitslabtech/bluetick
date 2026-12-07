@@ -368,9 +368,11 @@ const Register = () => {
 
     const fetchPlanDetails = async (planId, isTrial = false) => {
         try {
-            const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/plans`);
-            const plan = res.data.find(p => p.id === planId);
-            if (plan) {
+            // L6: fetch just this plan from the public per-id endpoint (the full
+            // GET /api/plans list is admin-only and no longer leaks hidden plans).
+            const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/plans/${planId}/public`);
+            const plan = res.data;
+            if (plan && plan.id === planId) {
                 const searchParams = new URLSearchParams(location.search);
                 const reqInterval = searchParams.get('interval');
                 if (reqInterval) plan.interval = reqInterval;

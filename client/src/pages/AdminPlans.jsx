@@ -104,13 +104,19 @@ const AdminPlans = () => {
     };
 
     const handleDeletePlan = async (id) => {
-        if (!window.confirm("Are you sure? This might affect users on this plan.")) return;
+        if (!window.confirm("Are you sure? Plans with active subscribers or open orders are archived (hidden from sale) instead of deleted, so existing subscribers keep them until expiry.")) return;
         try {
-            await axios.delete(`/api/plans/${id}`);
-            setPlans(plans.filter(p => p.id !== id));
-            showToast({ type: 'success', message: 'Plan deleted.' });
+            const res = await axios.delete(`/api/plans/${id}`);
+            if (res.data?.archived) {
+                // Archived, not deleted — keep it visible (now inactive) and tell the admin why.
+                await fetchPlans();
+                showToast({ type: 'success', message: res.data.message || 'Plan archived (it has active subscribers).' });
+            } else {
+                setPlans(plans.filter(p => p.id !== id));
+                showToast({ type: 'success', message: 'Plan deleted.' });
+            }
         } catch (err) {
-            showModal({ type: 'error', title: 'Error', message: 'Failed to delete plan', confirmText: 'Close' });
+            showModal({ type: 'error', title: 'Error', message: err.response?.data?.error || 'Failed to delete plan', confirmText: 'Close' });
         }
     };
 

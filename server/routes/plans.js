@@ -20,16 +20,18 @@ const RESERVED_PLAN_NAME_PREFIX = /^(Store|Addon):/i;
 // How many accounts / open orders still point at a plan by this name.
 // Accounts and orders reference a plan only by its name, so a rename or delete
 // while anyone is on the plan would orphan them (see plan-ids audit, C1/C2/H2).
-async function planUsage(name) {
+async function planUsage(plan) {
+    const byName = plan.name;
     const [users, pendingOrders] = await Promise.all([
-        User.count({ where: { plan: name } }),
-        Transaction.count({ where: { planName: name, status: 'PENDING' } })
+        User.count({ where: { [Op.or]: [{ planId: plan.id }, { plan: byName }] } }),
+        Transaction.count({ where: { [Op.or]: [{ planId: plan.id }, { planName: byName }], status: 'PENDING' } })
     ]);
     return { users, pendingOrders, inUse: users > 0 || pendingOrders > 0 };
 }
 
-// GET All Plans (Admin - shows all plans)
-router.get('/', async (req, res) => {
+// GET All Plans (Admin - shows all plans, including hidden/internal). L6: this
+// must be admin-only — the public pricing pages use GET /public instead.
+router.get('/', auth, admin, async (req, res) => {
     try {
         const plans = await Plan.findAll({
             order: [['price', 'ASC']]
@@ -81,6 +83,23 @@ router.get('/default', async (req, res) => {
 });
 
 const _metaRatesCache = cacheManager.createSimpleCache('meta_rates', 24 * 60 * 60 * 1000); // 24-hour TTL
+
+// GET a single plan by id for the public signup/checkout pages. Closes the L6
+// leak (GET / is now admin-only) without breaking signup links that point at a
+// specific plan id. Only purchasable plans (public or the default, never
+// internal/hidden) are served — the same plans sign-up will actually honour.
+router.get('/:id/public', async (req, res) => {
+    try {
+        const plan = await Plan.findByPk(req.params.id);
+        if (!plan) return res.status(404).json({ error: 'Plan not found' });
+        const { isPlanPurchasable } = require('../utils/planRules');
+        if (!isPlanPurchasable(plan, null)) return res.status(404).json({ error: 'Plan not found' });
+        res.json(plan);
+    } catch (err) {
+        console.error('Fetch Public Plan Error:', err);
+        res.status(500).json({ error: 'Server Error' });
+    }
+});
 
 /**
  * Persist admin-set rates to SystemConfig.settings so they survive
@@ -299,7 +318,7 @@ router.put('/:id', async (req, res) => {
             }
             const isRename = newName !== plan.name;
             if (isRename) {
-                if (INTERNAL_PLAN_NAMES.includes(plan.name)) {
+                if (plan.isInternal || INTERNAL_PLAN_NAMES.includes(plan.name)) {
                     return res.status(403).json({ error: 'The internal system plan cannot be renamed.' });
                 }
                 if (RESERVED_PLAN_NAME_PREFIX.test(newName)) {
@@ -311,14 +330,20 @@ router.put('/:id', async (req, res) => {
                 if (clash) {
                     return res.status(400).json({ error: `A plan named "${clash.name}" already exists.` });
                 }
-                const usage = await planUsage(plan.name);
-                if (usage.inUse) {
-                    return res.status(409).json({
-                        error: `Cannot rename "${plan.name}": ${usage.users} account(s) and ${usage.pendingOrders} pending order(s) still reference it by name. Renaming would orphan them.`,
-                        users: usage.users,
-                        pendingOrders: usage.pendingOrders
-                    });
+                // Stage 3 — safe rename: accounts and orders resolve a plan by its id
+                // (backfilled), not its name, so a rename no longer orphans anyone.
+                // Record the old name as an alias (any lingering name-based resolve
+                // still maps here) and propagate the new display name to current
+                // subscribers. History (Transaction.planName) is never rewritten.
+                const { keyOf } = require('../services/planIds');
+                const oldName = plan.name;
+                const aliasList = Array.isArray(plan.aliases) ? [...plan.aliases] : [];
+                if (oldName && keyOf(oldName) !== keyOf(newName) && !aliasList.some(a => keyOf(a) === keyOf(oldName))) {
+                    aliasList.push(oldName);
                 }
+                req.body.aliases = aliasList;
+                // Display copy on subscriber rows (resolve is by id; this just keeps the shown name current).
+                await User.update({ plan: newName }, { where: { planId: plan.id } });
             }
             // Store the trimmed name either way.
             req.body.name = newName;
@@ -438,13 +463,23 @@ router.delete('/:id', async (req, res) => {
         if (!plan) return res.status(404).json({ error: 'Plan not found' });
 
         // --- Delete guards ---
-        if (INTERNAL_PLAN_NAMES.includes(plan.name)) {
+        if (plan.isInternal || INTERNAL_PLAN_NAMES.includes(plan.name)) {
             return res.status(403).json({ error: 'The internal system plan cannot be deleted.' });
         }
-        const usage = await planUsage(plan.name);
+        const usage = await planUsage(plan);
+
+        // Stage 3 (decision #4): with live subscribers or open orders, ARCHIVE
+        // instead of hard-deleting. The plan is hidden from sale but existing
+        // subscribers keep their planId reference and can renew until expiry, then
+        // hit the checkout wall. A hard delete is allowed only at zero usage.
         if (usage.inUse) {
-            return res.status(409).json({
-                error: `Cannot delete "${plan.name}": ${usage.users} account(s) and ${usage.pendingOrders} pending order(s) still reference it by name. Deactivate it (hide from sale) instead so existing subscribers keep it.`,
+            await plan.update({ isActive: false, isPublic: false });
+            cacheManager.invalidate('public_plans');
+            cacheManager.invalidate('seo_render_plans');
+            await logActivity(req, 'Plan Archived', `Admin archived plan: ${plan.name} (${usage.users} subscriber(s), ${usage.pendingOrders} pending order(s))`);
+            return res.json({
+                archived: true,
+                message: `"${plan.name}" has ${usage.users} subscriber(s) and ${usage.pendingOrders} pending order(s), so it was archived (hidden from sale) instead of deleted. Existing subscribers keep it until expiry.`,
                 users: usage.users,
                 pendingOrders: usage.pendingOrders
             });

@@ -19,7 +19,10 @@ jest.mock('../models/Settings', () => ({}));
 jest.mock('../models/SystemConfig', () => ({}));
 jest.mock('axios', () => ({}));
 
-jest.mock('../utils/planRules', () => ({ INTERNAL_PLAN_NAMES: ['System CRM'] }));
+jest.mock('../utils/planRules', () => ({
+    INTERNAL_PLAN_NAMES: ['System CRM'],
+    isPlanPurchasable: jest.fn(() => true),
+}));
 
 jest.mock('../models/Plan', () => ({
     findByPk: jest.fn(),
@@ -27,7 +30,7 @@ jest.mock('../models/Plan', () => ({
     findAll: jest.fn(async () => []),
     update: jest.fn(async () => [0]),
 }));
-jest.mock('../models/User', () => ({ count: jest.fn(async () => 0) }));
+jest.mock('../models/User', () => ({ count: jest.fn(async () => 0), update: jest.fn(async () => [0]) }));
 jest.mock('../models/Transaction', () => ({ count: jest.fn(async () => 0) }));
 
 const Plan = require('../models/Plan');
@@ -56,20 +59,27 @@ beforeEach(() => {
 });
 
 describe('PUT /api/plans/:id rename guards', () => {
-    test('refuses a rename while accounts are on the plan (409)', async () => {
-        Plan.findByPk.mockResolvedValue(fakePlan());
+    // Stage 3: rename is SAFE now (accounts/orders resolve by planId). It records
+    // the old name as an alias and propagates the new display name — never 409.
+    test('allows a rename even with accounts on the plan, recording the old name as an alias', async () => {
+        const plan = fakePlan();
+        Plan.findByPk.mockResolvedValue(plan);
         User.count.mockResolvedValue(7);
         const res = await request(app).put(`/api/plans/${ID}`).send({ name: 'Pro Plus' });
-        expect(res.status).toBe(409);
-        expect(res.body.users).toBe(7);
+        expect(res.status).toBe(200);
+        expect(plan.update.mock.calls[0][0].name).toBe('Pro Plus');
+        expect(plan.update.mock.calls[0][0].aliases).toContain('Pro');
+        // Display name propagated to current subscribers, matched by planId.
+        expect(User.update).toHaveBeenCalledWith({ plan: 'Pro Plus' }, { where: { planId: ID } });
     });
 
-    test('refuses a rename while a pending order references the plan (409)', async () => {
-        Plan.findByPk.mockResolvedValue(fakePlan());
+    test('allows a rename while a pending order references the plan (200, alias recorded)', async () => {
+        const plan = fakePlan();
+        Plan.findByPk.mockResolvedValue(plan);
         Transaction.count.mockResolvedValue(2);
         const res = await request(app).put(`/api/plans/${ID}`).send({ name: 'Pro Plus' });
-        expect(res.status).toBe(409);
-        expect(res.body.pendingOrders).toBe(2);
+        expect(res.status).toBe(200);
+        expect(plan.update.mock.calls[0][0].aliases).toContain('Pro');
     });
 
     test('refuses renaming the internal system plan (403)', async () => {
@@ -118,13 +128,17 @@ describe('PUT /api/plans/:id rename guards', () => {
 });
 
 describe('DELETE /api/plans/:id guards', () => {
-    test('refuses deleting a plan in use (409) without destroying it', async () => {
+    test('archives a plan in use instead of deleting it (decision #4)', async () => {
         const plan = fakePlan();
         Plan.findByPk.mockResolvedValue(plan);
         User.count.mockResolvedValue(3);
         const res = await request(app).delete(`/api/plans/${ID}`);
-        expect(res.status).toBe(409);
+        expect(res.status).toBe(200);
+        expect(res.body.archived).toBe(true);
+        expect(res.body.users).toBe(3);
         expect(plan.destroy).not.toHaveBeenCalled();
+        // Hidden from sale, kept for existing subscribers.
+        expect(plan.update).toHaveBeenCalledWith({ isActive: false, isPublic: false });
     });
 
     test('refuses deleting the internal system plan (403)', async () => {
@@ -142,5 +156,24 @@ describe('DELETE /api/plans/:id guards', () => {
         expect(res.status).toBe(200);
         expect(plan.destroy).toHaveBeenCalled();
         expect(cacheManager.invalidate).toHaveBeenCalledWith('seo_render_plans');
+    });
+});
+
+describe('GET /api/plans/:id/public (L6 single-plan, purchasable-only)', () => {
+    const { isPlanPurchasable } = require('../utils/planRules');
+
+    test('returns a purchasable plan by id', async () => {
+        Plan.findByPk.mockResolvedValue(fakePlan({ isPublic: true }));
+        isPlanPurchasable.mockReturnValue(true);
+        const res = await request(app).get(`/api/plans/${ID}/public`);
+        expect(res.status).toBe(200);
+        expect(res.body.id).toBe(ID);
+    });
+
+    test('404s a non-purchasable (hidden/internal) plan rather than leaking it', async () => {
+        Plan.findByPk.mockResolvedValue(fakePlan({ isPublic: false }));
+        isPlanPurchasable.mockReturnValue(false);
+        const res = await request(app).get(`/api/plans/${ID}/public`);
+        expect(res.status).toBe(404);
     });
 });
