@@ -98,7 +98,7 @@ const { INTERNAL_PLAN_NAMES, isPlanPurchasable, resolvePlanPricing } = require('
 // Single rule set shared by online checkout and bank-transfer requests.
 // Returns { coupon, discount } or null when the coupon does not apply.
 const { getPartnerCouponCap } = require('../utils/partnerCoupon');
-const evaluatePlanCoupon = async ({ couponCode, user, planName, interval, listPrice, baseAmount, isUpgrade }) => {
+const evaluatePlanCoupon = async ({ couponCode, user, planName, planId, interval, listPrice, baseAmount, isUpgrade }) => {
     if (!couponCode) return null;
     const coupon = await Coupon.findOne({ where: { code: String(couponCode).toUpperCase() } });
     if (!coupon || !coupon.isActive) return null;
@@ -108,7 +108,12 @@ const evaluatePlanCoupon = async ({ couponCode, user, planName, interval, listPr
     if (coupon.startDate && new Date(coupon.startDate) > now) return null;
     if (coupon.expiryDate && new Date(coupon.expiryDate) < now) return null;
     if (coupon.maxUses > 0 && coupon.usesCount >= coupon.maxUses) return null;
-    if (coupon.applicablePlans && coupon.applicablePlans.length > 0 && !coupon.applicablePlans.includes(planName)) return null;
+    // Applicability: id-first (rename-safe, M1), name fallback for legacy coupons.
+    if (coupon.applicablePlanIds && coupon.applicablePlanIds.length > 0) {
+        if (!planId || !coupon.applicablePlanIds.includes(planId)) return null;
+    } else if (coupon.applicablePlans && coupon.applicablePlans.length > 0 && !coupon.applicablePlans.includes(planName)) {
+        return null;
+    }
     if (coupon.minPurchaseAmount > 0 && parseFloat(listPrice) < coupon.minPurchaseAmount) return null;
     if (coupon.validIntervals && coupon.validIntervals.length > 0) {
         if (!interval || !coupon.validIntervals.includes(interval)) return null;
@@ -251,12 +256,15 @@ const applyUpgrade = async (userId, targetPlan, extraTxnFields = {}) => {
         if (user.referredBy && _referralAmountPaid > 0) {
             const config = await SystemConfig.getCachedConfig();
             
-            // Check if this is their first paid plan transaction
+            // Check if this is their first paid PLAN transaction. Filter by kind
+            // (L3): the old 'Store:%' name filter still counted 'Addon:' purchases
+            // and the zero-amount Free-downgrade record, so an add-on-first referral
+            // never earned the one-time reward.
             const pastPaidCount = await Transaction.count({
                 where: {
                     userId: user.id,
                     status: 'COMPLETED',
-                    planName: { [Op.notLike]: 'Store:%' }
+                    kind: 'plan'
                 }
             });
 
@@ -928,6 +936,7 @@ router.post('/create-order', async (req, res) => {
                 couponCode,
                 user,
                 planName,
+                planId: targetPlan.id,
                 interval: targetPlan.interval,
                 listPrice: targetPlan.price,
                 baseAmount: finalPriceToCharge,
@@ -1754,6 +1763,7 @@ router.post('/manual-payment-request', async (req, res) => {
             couponCode,
             user,
             planName,
+            planId: targetPlan.id,
             interval: targetPlan.interval,
             listPrice: targetPlan.price,
             baseAmount: finalPrice,
