@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import axios from 'axios';
+import { useLatest } from '../../utils/useLatest';
 import {
     Users, Search, RefreshCw, X, Mail, Phone,
     ShoppingBag, TrendingUp, UserPlus, ChevronLeft, ChevronRight,
@@ -543,24 +544,28 @@ export default function WaStoreCustomers() {
     const [total, setTotal]             = useState(0);
     const [selected, setSelected]       = useState(null);
 
+    const customersRequest = useLatest();
     const fetchCustomers = useCallback(async (p = 1, q = search) => {
+        const isLatest = customersRequest.next();
         if (!storeId) return;
         setLoading(true);
         try {
             const params = new URLSearchParams({ page: p, limit: 25 });
             if (q) params.set('search', q);
             const res = await axios.get(`${API}/api/wastore/${storeId}/customers?${params}`);
+            if (!isLatest()) return;
             setCustomers(res.data.customers);
             setSummary(res.data.summary);
             setTotal(res.data.total);
             setTotalPages(res.data.totalPages);
             setPage(res.data.page);
         } catch {
+            if (!isLatest()) return;
             toast.error('Failed to load customers');
         } finally {
-            setLoading(false);
+            if (isLatest()) setLoading(false);
         }
-    }, [storeId, search]);
+    }, [storeId, search, customersRequest]);
 
     useEffect(() => { 
         fetchCustomers(1, ''); 

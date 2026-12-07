@@ -1,8 +1,9 @@
 const express = require('express');
 const router = express.Router();
 const crypto = require('crypto');
-const { Op } = require('sequelize');
+const { Op, literal } = require('sequelize');
 const auth = require('../middleware/auth');
+const requireCapability = require('../middleware/requireCapability');
 const adminMiddleware = require('../middleware/admin');
 const User = require('../models/User');
 const Transaction = require('../models/Transaction');
@@ -53,7 +54,7 @@ const screenshotUploader = storageProvider('payment-screenshots', {
         else cb(new Error('Only JPG, PNG, WebP, or GIF images are allowed for payment screenshots.'));
     }
 });
-router.post('/upload-payment-screenshot', screenshotUploader.single('screenshot'), async (req, res) => {
+router.post('/upload-payment-screenshot', requireCapability('billing:manage'), screenshotUploader.single('screenshot'), async (req, res) => {
     try {
         if (!req.file || !req.file.publicUrl) {
             return res.status(400).json({ error: 'No screenshot file received.' });
@@ -816,7 +817,7 @@ router.get('/calculate-upgrade/:planName', async (req, res) => {
 });
 
 // --- POST /create-order --- Step 1 of checkout ---
-router.post('/create-order', async (req, res) => {
+router.post('/create-order', requireCapability('billing:manage'), async (req, res) => {
     try {
         const { planName, planId, isUpgrade, couponCode, itemId, interval, successUrl, cancelUrl, quantity } = req.body;
 
@@ -1087,7 +1088,7 @@ router.post('/create-order', async (req, res) => {
 });
 
 // ─── POST /verify-payment ── Step 2: verify signature then upgrade ────────────
-router.post('/verify-payment', async (req, res) => {
+router.post('/verify-payment', requireCapability('billing:manage'), async (req, res) => {
     try {
         // NOTE: couponCode / discountApplied / interval / quantity in the body are ignored on purpose —
         // all of them come from the order record written by create-order.
@@ -1349,12 +1350,24 @@ router.post('/verify-payment', async (req, res) => {
             if (orderCouponCode) {
                 const coupon = await Coupon.findOne({ where: { code: orderCouponCode.toUpperCase() } });
                 if (coupon) {
-                    const now = new Date();
-                    const couponStillValid = coupon.isActive
-                        && (!coupon.expiryDate || new Date(coupon.expiryDate) >= now)
-                        && (coupon.maxUses <= 0 || coupon.usesCount < coupon.maxUses);
-                    if (couponStillValid) {
-                        await coupon.increment('usesCount', { by: 1 });
+                    // #45: claim one use ATOMICALLY. The validity check and the increment happen in a
+                    // single conditional UPDATE, so two concurrent redemptions can't both pass a stale
+                    // JS check and push usesCount past maxUses. claimed === 1 means we got a valid use.
+                    const [claimed] = await Coupon.update(
+                        { usesCount: literal('"usesCount" + 1') },
+                        {
+                            where: {
+                                id: coupon.id,
+                                isActive: true,
+                                [Op.and]: [
+                                    literal('("expiryDate" IS NULL OR "expiryDate" >= NOW())'),
+                                    literal('("maxUses" <= 0 OR "usesCount" < "maxUses")'),
+                                ],
+                            },
+                        },
+                    );
+                    if (claimed === 1) {
+                        // one use successfully claimed
                     } else {
                         // Coupon no longer valid — log for admin review but do NOT block payment
                         console.warn(`[BILLING] Coupon '${orderCouponCode}' was invalid at verify-payment time (expired/maxed/inactive). Payment still completed. User: ${req.user.id}`);
@@ -1569,7 +1582,7 @@ router.post('/upgrade', adminMiddleware, async (req, res) => {
 // expiry and then hits the checkout wall, so this no longer zeroes the plan
 // (which would strip paid days and force-wall the user immediately). The route
 // stays registered so any stale client/mobile call gets a clear message.
-router.post('/downgrade-to-free', async (req, res) => {
+router.post('/downgrade-to-free', requireCapability('billing:manage'), async (req, res) => {
     return res.status(400).json({
         error: 'There is no free plan to switch to. Your current subscription stays active until it expires, after which you can choose a new plan.',
         code: 'NO_FREE_TIER'
@@ -1577,7 +1590,7 @@ router.post('/downgrade-to-free', async (req, res) => {
 });
 
 // POST /start-trial - Start trial for a specific plan
-router.post('/start-trial', async (req, res) => {
+router.post('/start-trial', requireCapability('billing:manage'), async (req, res) => {
     try {
         const { planName, planId } = req.body;
         const targetPlan = await resolveTargetPlan({ planId, planName }); // id-first, rename-safe
@@ -1663,7 +1676,7 @@ router.get('/pending-manual-request', async (req, res) => {
 });
 
 // ─── PUT /manual-payment-request/:id ── Edit a pending manual payment ────────
-router.put('/manual-payment-request/:id', async (req, res) => {
+router.put('/manual-payment-request/:id', requireCapability('billing:manage'), async (req, res) => {
     try {
         const { utrNumber, note, screenshotUrls } = req.body;
         const transactionId = req.params.id;
@@ -1695,7 +1708,7 @@ router.put('/manual-payment-request/:id', async (req, res) => {
 });
 
 // ─── DELETE /manual-payment-request/:id ── Cancel a pending manual payment ────
-router.delete('/manual-payment-request/:id', async (req, res) => {
+router.delete('/manual-payment-request/:id', requireCapability('billing:manage'), async (req, res) => {
     try {
         const transactionId = req.params.id;
 
@@ -1716,7 +1729,7 @@ router.delete('/manual-payment-request/:id', async (req, res) => {
 });
 
 // ─── POST /manual-payment-request ── User submits bank transfer ───────────────
-router.post('/manual-payment-request', async (req, res) => {
+router.post('/manual-payment-request', requireCapability('billing:manage'), async (req, res) => {
     try {
         const { planName, planId, interval, couponCode, utrNumber, note, screenshotUrls } = req.body;
 

@@ -34,11 +34,26 @@ function csrfProtection(req, res, next) {
     // 2. Allow non-mutating requests and excluded paths to pass through
     const excludedPaths = [
         '/api/webhooks',
-        '/api/webhook', 
-        '/api/meta-ads/webhooks', 
-        '/api/payment/webhook',
+        '/api/webhook',
+        // Meta Ads webhook — Meta POSTs here with no cookie/CSRF token; it is
+        // authenticated by its X-Hub-Signature-256 HMAC instead (see meta-ads-webhook.js).
+        // NOTE: the mount path is '/api/meta-ads-webhook' (hyphen, singular). The previous
+        // entry '/api/meta-ads/webhooks' matched no route, so Meta's POSTs were 403'd by CSRF.
+        '/api/meta-ads-webhook',
         '/api/v1',
-        '/api/auth',
+        // Pre-login auth endpoints only — no session exists yet, so there is nothing
+        // for CSRF to protect, and a brand-new browser may not yet hold a CSRF token.
+        // Authenticated auth mutations (/password, /profile, /billing-profile, DELETE
+        // /me, /logout) are deliberately NOT exempt: they change account state and the
+        // web client already sends the x-csrf-token header on every mutating request.
+        '/api/auth/login',
+        '/api/auth/register',
+        '/api/auth/send-otp',
+        '/api/auth/verify-otp',
+        '/api/auth/forgot-password-otp',
+        '/api/auth/reset-password-otp',
+        '/api/auth/mobile-login',
+        '/api/auth/mobile-refresh',
         '/api/vcards/public',
         // Crash reports from the web and the mobile app (public, may come before login)
         '/api/admin-notifications/public',
@@ -66,8 +81,14 @@ function csrfProtection(req, res, next) {
     // the client must set the Authorization header explicitly, and cross-site attackers
     // cannot set custom headers without a CORS preflight they do not control. These
     // requests therefore carry no CSRF risk. The OneDash mobile app authenticates this way.
+    //
+    // Important: only exempt a genuine Bearer (mobile/API) client — one with NO auth
+    // cookie. A browser that holds the bt_token cookie is authenticated by that cookie
+    // regardless of any Authorization header, so letting a stray "Bearer" header skip
+    // CSRF would be a bypass. Such requests must still pass the token check.
     const authHeader = req.headers['authorization'] || '';
-    if (authHeader.startsWith('Bearer ')) {
+    const hasCookieAuth = !!req.cookies?.bt_token;
+    if (authHeader.startsWith('Bearer ') && !hasCookieAuth) {
         return next();
     }
 

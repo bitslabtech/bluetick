@@ -152,23 +152,32 @@ router.post('/join', auth, async (req, res) => {
         const topupValid = parentUser.teamMemberTopupExpiry && new Date(parentUser.teamMemberTopupExpiry) > new Date();
         const topupSeats = topupValid ? (parentUser.extraTopupTeamMembers || 0) : 0;
         const memberLimit = planLimit + topupSeats;
-        const currentMemberCount = await User.count({ where: { parentUserId: parentId } });
+        // #45: count the seats and convert the joining user into a member UNDER a per-owner lock, so
+        // two people accepting invites at the same instant can't both slip past the seat limit.
+        const { withAccountLock } = require('../utils/accountLock');
+        const joinResult = await withAccountLock(parentId, async (t) => {
+            const currentMemberCount = await User.count({ where: { parentUserId: parentId }, transaction: t });
+            if (currentMemberCount >= memberLimit) {
+                return { ok: false, reason: 'limit' };
+            }
+            const member = await User.findByPk(req.user.id, { transaction: t });
+            if (!member) return { ok: false, reason: 'not_found' };
 
-        if (currentMemberCount >= memberLimit) {
+            member.parentUserId = parentId;
+            member.teamRole = role;
+            member.teamPermissions = permissions;
+            if (teamPolicy) {
+                member.teamPolicy = teamPolicy;
+            }
+            await member.save({ transaction: t });
+            return { ok: true, member };
+        });
+
+        if (!joinResult.ok) {
+            if (joinResult.reason === 'not_found') return res.status(404).json({ error: 'Current user not found in DB.' });
             return res.status(403).json({ error: 'The team owner has reached their maximum member limit.' });
         }
-
-        // Apply team status out to the current logged in user
-        const newTeamMember = await User.findByPk(req.user.id);
-        if (!newTeamMember) return res.status(404).json({ error: 'Current user not found in DB.' });
-
-        newTeamMember.parentUserId = parentId;
-        newTeamMember.teamRole = role;
-        newTeamMember.teamPermissions = permissions;
-        if (teamPolicy) {
-            newTeamMember.teamPolicy = teamPolicy;
-        }
-        await newTeamMember.save();
+        const newTeamMember = joinResult.member;
 
         await logActivity(Object.assign({}, req, { user: { id: parentId } }), 'TEAM_MEMBER_JOINED', `User ${newTeamMember.email} joined the team as ${role}.`);
 

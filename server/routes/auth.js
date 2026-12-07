@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { Op } = require('sequelize');
 const { authLimiter } = require('../middleware/rateLimiter');
+const loginLockout = require('../utils/loginLockout'); // #37 per-account brute-force lockout
 const verifyTurnstile = require('../middleware/turnstile');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
@@ -15,11 +16,22 @@ const otpStore = require('../utils/otpStore');
 const logActivity = require('../utils/logger');
 const { sendSystemMessage, sendAdminAlert } = require('../services/systemMessenger');
 const { setAuthCookies, clearAuthCookies } = require('../utils/cookieHelper');
+const { getPlatformOwner } = require('../utils/platformAccount');
+const { capabilitiesFor } = require('../config/permissions');
 
-// Generate Token Helper
-// Mobile tokens live 365 days and are renewed (sliding) by /mobile-refresh, so an app that
-// is opened at least once a year never asks the user to sign in again. Admin tokens stay short.
-const MOBILE_TOKEN_TTL = '365d';
+// Generate Token Helper (#7)
+// Access tokens are short-lived; the mobile app keeps a long-lived REFRESH token and
+// swaps it for a new access token (silently) via /mobile-refresh. Account status and
+// per-user session revocation are re-checked on every request by the auth middleware,
+// so a suspend/delete or password change takes effect within one request regardless
+// of a token's natural lifetime.
+//
+// MOBILE_ACCESS_TTL defaults to 365d for backward compatibility with already-installed
+// app builds that do not yet use the refresh token. Set it to '30m' in the server
+// environment once the mobile app ships refresh-token support — then a stolen/old access
+// token is only usable for 30 minutes, while active users never have to sign in again.
+const MOBILE_TOKEN_TTL = process.env.MOBILE_ACCESS_TTL || '365d';
+const REFRESH_TOKEN_TTL = process.env.MOBILE_REFRESH_TTL || '60d';
 const generateToken = (user, { mobile = false } = {}) => {
     const payload = {
         user: {
@@ -33,13 +45,23 @@ const generateToken = (user, { mobile = false } = {}) => {
     return jwt.sign(payload, process.env.JWT_SECRET, { expiresIn, algorithm: 'HS256' });
 };
 
+// Long-lived refresh token — carries only the user id and a type marker, and is accepted
+// ONLY by /mobile-refresh (never by the auth middleware) to mint fresh access tokens.
+const generateRefreshToken = (user) => {
+    return jwt.sign(
+        { user: { id: user.id }, type: 'refresh' },
+        process.env.JWT_SECRET,
+        { expiresIn: REFRESH_TOKEN_TTL, algorithm: 'HS256' }
+    );
+};
+
 /**
  * GET OTP Config from SystemConfig.
  * Returns the whatsappOtp settings block with safe defaults.
  */
 const getOtpConfig = async () => {
     let cfg = {};
-    const adminUser = await User.findOne({ where: { isAdmin: true } });
+    const adminUser = await getPlatformOwner();
     if (adminUser) {
         const settings = await Settings.findOne({ where: { userId: adminUser.id } });
         cfg = settings?.securityConfig?.whatsappOtp || {};
@@ -374,6 +396,9 @@ router.post('/reset-password-otp', authLimiter, async (req, res) => {
 
         const salt = await bcrypt.genSalt(10);
         user.password = await bcrypt.hash(newPassword, salt);
+        // #7: A reset (account recovery) ends every existing session, so a token stolen
+        // before the reset can no longer be used afterwards. The user logs in afresh.
+        user.sessionsRevokedAt = new Date();
         await user.save();
 
         return res.json({ success: true, message: 'Password reset successfully. You can now login.' });
@@ -390,7 +415,7 @@ router.post('/register', authLimiter, verifyTurnstile, async (req, res) => {
         if (email) email = email.trim().toLowerCase();
 
         // Fetch Global Security Settings from the primary admin
-        const adminUser = await User.findOne({ where: { isAdmin: true } });
+        const adminUser = await getPlatformOwner();
         let securityConfig = null;
         let notificationTemplates = null;
         let appName = 'OneDash';
@@ -790,9 +815,19 @@ async function handleLogin(req, res, { includeTokenInBody = false } = {}) {
         let { email, password } = req.body;
         if (email) email = email.trim().toLowerCase();
 
+        // #37 — per-account lockout, independent of IP. Checked before any password work so
+        // a brute-force spray from many IPs can't keep guessing a single account.
+        const lock = await loginLockout.checkLocked(email);
+        if (lock.locked) {
+            return res.status(429).json({
+                error: `Too many failed login attempts for this account. Please try again in ${Math.ceil(lock.retryAfterSec / 60)} minute(s).`,
+            });
+        }
+
         // Check user
         const user = await User.findOne({ where: { email } });
         if (!user) {
+            await loginLockout.recordFailure(email);
             return res.status(400).json({ error: 'Invalid Credentials' });
         }
 
@@ -814,8 +849,12 @@ async function handleLogin(req, res, { includeTokenInBody = false } = {}) {
         // Check password
         const isMatch = await bcrypt.compare(password, user.password);
         if (!isMatch) {
+            await loginLockout.recordFailure(email);
             return res.status(400).json({ error: 'Invalid Credentials' });
         }
+
+        // Successful auth — clear this account's failed-attempt record (#37).
+        await loginLockout.clearFailures(email);
 
         // Update lastLogin
         user.lastLogin = new Date();
@@ -856,8 +895,12 @@ async function handleLogin(req, res, { includeTokenInBody = false } = {}) {
                 teamPolicy: user.teamPolicy
             }
         };
-        // Mobile/native clients can't use the HttpOnly cookie, so hand them the token.
-        if (includeTokenInBody) payload.token = token;
+        // Mobile/native clients can't use the HttpOnly cookie, so hand them the access
+        // token plus a long-lived refresh token (used to silently renew the access token).
+        if (includeTokenInBody) {
+            payload.token = token;
+            payload.refreshToken = generateRefreshToken(user);
+        }
 
         res.json(payload);
 
@@ -874,19 +917,53 @@ router.post('/login', authLimiter, verifyTurnstile, (req, res) => handleLogin(re
 // Bearer-token auth from the OneDash mobile app.
 router.post('/mobile-login', authLimiter, (req, res) => handleLogin(req, res, { includeTokenInBody: true }));
 
-// MOBILE REFRESH — swap a still-valid token for a fresh 365-day one (sliding session).
-// Goes through the normal auth middleware, so an expired token, a deleted user or an admin
-// "kill all sessions" is refused with 401 and the app then asks the user to sign in.
-router.post('/mobile-refresh', require('../middleware/auth'), async (req, res) => {
+// MOBILE REFRESH — mint a fresh access token (and a rotated refresh token).
+// Accepts EITHER a long-lived refresh token (new app: body.refreshToken or the
+// x-refresh-token header) OR, for backward compatibility with already-installed app
+// builds, a still-valid access token in the Authorization: Bearer header.
+// A deleted/suspended user, a revoked session, or an expired/invalid token is refused
+// with 401 so the app asks the user to sign in.
+router.post('/mobile-refresh', async (req, res) => {
     try {
-        const user = await User.findByPk(req.user.realId || req.user.id);
+        const refreshToken = req.body?.refreshToken || req.header('x-refresh-token');
+        const bearer = req.header('Authorization')?.replace('Bearer ', '') || req.header('x-auth-token');
+        const presented = refreshToken || bearer;
+        if (!presented) {
+            return res.status(401).json({ error: 'No refresh token provided.', code: 'SESSION_INVALID' });
+        }
+
+        let decoded;
+        try {
+            decoded = jwt.verify(presented, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+        } catch {
+            return res.status(401).json({ error: 'Session expired. Please sign in again.', code: 'SESSION_INVALID' });
+        }
+
+        // When a refresh token is used it MUST be of type 'refresh'; a bare access token
+        // is accepted only on the legacy Bearer path (no type marker).
+        if (refreshToken && decoded.type !== 'refresh') {
+            return res.status(401).json({ error: 'Invalid refresh token.', code: 'SESSION_INVALID' });
+        }
+
+        const user = await User.findByPk(decoded.user?.id);
         if (!user || user.status === 'deleted') {
-            return res.status(401).json({ error: 'This account no longer exists.' });
+            return res.status(401).json({ error: 'This account no longer exists.', code: 'SESSION_INVALID' });
         }
         if (user.status === 'suspended') {
-            return res.status(403).json({ error: 'Your account has been suspended. Please contact support.' });
+            return res.status(401).json({ error: 'Your account has been suspended.', code: 'SESSION_INVALID' });
         }
-        res.json({ token: generateToken(user, { mobile: true }) });
+        // Honour per-user session revocation (password change / log out everywhere).
+        if (user.sessionsRevokedAt) {
+            const revokedAtSec = Math.floor(new Date(user.sessionsRevokedAt).getTime() / 1000);
+            if ((decoded.iat || 0) < revokedAtSec) {
+                return res.status(401).json({ error: 'Session ended. Please sign in again.', code: 'SESSION_INVALID' });
+            }
+        }
+
+        res.json({
+            token: generateToken(user, { mobile: true }),
+            refreshToken: generateRefreshToken(user) // rotate
+        });
     } catch (err) {
         console.error('[MOBILE REFRESH] Error:', err);
         res.status(500).json({ error: 'Could not refresh the session.' });
@@ -915,10 +992,19 @@ router.get('/me', require('../middleware/auth'), async (req, res) => {
 
         const userData = user.toJSON();
         userData.planDetails = planDetails || null;
+        // #62/#33 — the client gates its UI from the SAME capability source the server
+        // enforces, so the two can never drift. req.user carries the ACTING member's role
+        // (owner/admin/editor/viewer/custom) and parent/admin flags from the auth middleware.
+        userData.capabilities = capabilitiesFor({
+            isAdmin: req.user.isAdmin,
+            parentUserId: req.user.parentUserId,
+            teamRole: req.user.teamRole
+        });
         // No free tier (decision #1): flag an account whose governing subscription
         // (the owner's, for a team member) resolves to no active plan, so the client
-        // walls it to checkout. Trials and admins are exempt.
-        userData.requiresCheckout = !user.isAdmin && acct.isUnpaid && acct.planStatus !== 'Trial';
+        // walls it to checkout. Trials and admins are exempt. Shared rule (#32).
+        const { appRequiresCheckout } = require('../services/planAccess');
+        userData.requiresCheckout = appRequiresCheckout(acct, { isAdmin: user.isAdmin });
 
         // Team members see dates in the workspace owner's time zone (the one reports and plan limits use)
         if (user.parentUserId) {
@@ -1039,7 +1125,7 @@ router.put('/password', require('../middleware/auth'), async (req, res) => {
         }
 
         // Enforce Minimum Password Length
-        const adminUser = await User.findOne({ where: { isAdmin: true } });
+        const adminUser = await getPlatformOwner();
         let minLen = 6;
         if (adminUser) {
             const adminSettings = await Settings.findOne({ where: { userId: adminUser.id } });
@@ -1059,12 +1145,21 @@ router.put('/password', require('../middleware/auth'), async (req, res) => {
 
         const salt = await bcrypt.genSalt(10);
         user.password = await bcrypt.hash(newPassword, salt);
+        // #7: End every existing session (any token issued before now is rejected by the
+        // auth middleware), so a changed password can no longer leave old logins active.
+        user.sessionsRevokedAt = new Date();
         await user.save();
+
+        // Keep the CURRENT device signed in by issuing a fresh token dated now — its
+        // whole-second iat is not before sessionsRevokedAt, so it survives the revocation.
+        const freshToken = generateToken(user, { mobile: false });
+        setAuthCookies(res, freshToken);
 
         // Log Activity
         await logActivity(req, 'Password Changed', `User changed their password: ${user.email}`);
 
-        res.json({ message: 'Password updated successfully' });
+        // Return the fresh token too so a mobile/native client can replace its stored one.
+        res.json({ message: 'Password updated successfully', token: freshToken });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

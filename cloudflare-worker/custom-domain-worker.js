@@ -27,6 +27,8 @@
  *                                                        previous domain or run a whitelabel tenant,
  *                                                        add their root domains here. All subdomains
  *                                                        of each listed domain are auto-bypassed.)
+ *   - STAGING_API_URL   = https://staging-api.onedash.cloud (optional — API used for store SEO tags
+ *                                                        on staging.<root>; this is the default)
  *
  * STEP 3 - Assign Custom Domains to the Worker
  *   Option A (Recommended - "Cloudflare for SaaS"):
@@ -80,7 +82,8 @@ const safeJsonLd = (obj) => JSON.stringify(obj)
 async function getPageSeo(kind, key, path, apiBase) {
   const cache = caches.default;
   const query = `${kind}=${encodeURIComponent(key.toLowerCase())}&path=${encodeURIComponent(path || '/')}`;
-  const cacheKey = new Request(`https://seo-cache.invalid/v2?${query}`);
+  // The API host is part of the key: staging and production can have a store with the same slug
+  const cacheKey = new Request(`https://seo-cache.invalid/v3/${new URL(apiBase).host}?${query}`);
 
   try {
     const hit = await cache.match(cacheKey);
@@ -242,8 +245,14 @@ export default {
     const isOwnDomain = bypassDomains.some(
       domain => originalHost === domain || originalHost.endsWith(`.${domain}`)
     );
-    // API used to look up a store's name/description/logo for SEO tags
-    const apiBase = (env.API_URL || `https://api.${primaryRootDomain}`).replace(/\/$/, '');
+    // API used to look up a store's name/description/logo for SEO tags.
+    // Staging (staging.<root>) has its own database, so its stores must be looked up on the staging
+    // API: asking production made every staging store page a 404 ("Store not found").
+    const isStagingHost = originalHost === `staging.${primaryRootDomain}`;
+    const apiBase = (isStagingHost
+      ? (env.STAGING_API_URL || `https://staging-api.${primaryRootDomain}`)
+      : (env.API_URL || `https://api.${primaryRootDomain}`)
+    ).replace(/\/$/, '');
 
     if (isOwnDomain) {
       const passthrough = await fetch(request);

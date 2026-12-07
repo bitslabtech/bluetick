@@ -1,9 +1,10 @@
 const express = require('express');
 const router = express.Router();
 const { isApiHost } = require('../utils/apiHost');
+const { isPlatformHost } = require('../utils/platformHost');
 
 // ─── Platform-domain detection ────────────────────────────────────────────────
-// Mirrors the same logic used by isPlatformHost() in index.js and
+// Platform-host detection comes from utils/platformHost, shared with
 // isPlatformDomain() in client/src/utils/storeRouting.js.
 // A request is considered "platform" when the Host/X-Forwarded-Host header
 // belongs to onedash.cloud / bluetick.cloud / localhost / IP / PaaS domains.
@@ -12,31 +13,6 @@ const { isApiHost } = require('../utils/apiHost');
 const _platformDomain = (process.env.PLATFORM_DOMAIN || '')
     .toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, '');
 
-const _extraPlatformDomains = (process.env.EXTRA_PLATFORM_DOMAINS || '')
-    .split(',')
-    .map(d => d.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, ''))
-    .filter(Boolean);
-
-const PAAS_PATTERNS = [
-    'sslip.io', 'nip.io', 'traefik.me',
-    'ngrok.io', 'ngrok-free.app',
-    'railway.app', 'onrender.com', 'vercel.app', 'netlify.app',
-    'workers.dev', // Cloudflare worker preview URLs
-];
-
-function isPlatformHost(hostname) {
-    if (!hostname) return true;
-    const h = hostname.toLowerCase().split(':')[0]; // strip port if present
-    if (h === 'localhost' || h === '127.0.0.1') return true;
-    if (/^(\d{1,3}\.){3}\d{1,3}$/.test(h)) return true;             // raw IP
-    if (PAAS_PATTERNS.some(p => h.includes(p))) return true;         // PaaS/dev tunnel
-    if (_platformDomain && (h === _platformDomain || h.endsWith(`.${_platformDomain}`))) return true;
-    if (_extraPlatformDomains.some(d => h === d || h.endsWith(`.${d}`))) return true;
-    // Built-in dual-domain safety net (onedash.cloud + legacy bluetick.cloud)
-    if (h === 'onedash.cloud'  || h.endsWith('.onedash.cloud'))  return true;
-    if (h === 'bluetick.cloud' || h.endsWith('.bluetick.cloud')) return true;
-    return false;
-}
 
 // @route   GET /robots.txt
 // @desc    Serve the correct robots.txt based on the requesting domain:

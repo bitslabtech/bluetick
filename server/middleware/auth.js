@@ -8,7 +8,7 @@ module.exports = async function (req, res, next) {
 
     // Check if not token
     if (!token) {
-        return res.status(401).json({ error: 'No token, authorization denied' });
+        return res.status(401).json({ error: 'No token, authorization denied', code: 'SESSION_INVALID' });
     }
 
     // Verify token
@@ -21,6 +21,26 @@ module.exports = async function (req, res, next) {
         const dbUser = await User.findByPk(req.user.id);
 
         if (dbUser) {
+            // #7: Account status and per-user session revocation are enforced on EVERY
+            // request, so a suspend/delete or a password change ("log out everywhere")
+            // takes effect within one request — not after the token's natural lifetime.
+            // All three clear the client session (code SESSION_INVALID).
+            if (dbUser.status === 'deleted') {
+                return res.status(401).json({ error: 'This account no longer exists.', code: 'SESSION_INVALID' });
+            }
+            if (dbUser.status === 'suspended') {
+                return res.status(401).json({ error: 'Your account has been suspended.', code: 'SESSION_INVALID' });
+            }
+            if (dbUser.sessionsRevokedAt) {
+                // Compare at second granularity: decoded.iat is whole seconds, so a token
+                // issued in the same second as the revocation (the current session's fresh
+                // token) is kept, while every earlier token is rejected.
+                const revokedAtSec = Math.floor(new Date(dbUser.sessionsRevokedAt).getTime() / 1000);
+                if (decoded.iat < revokedAtSec) {
+                    return res.status(401).json({ error: 'Session ended. Please sign in again.', code: 'SESSION_INVALID' });
+                }
+            }
+
             req.user.realId = req.user.id;
             req.user.isAdmin = dbUser.isAdmin; // Override JWT with DB truth
             req.user.parentUserId = dbUser.parentUserId;
@@ -132,7 +152,7 @@ module.exports = async function (req, res, next) {
                 req.user.id = dbUser.parentUserId;
             }
         } else {
-            return res.status(401).json({ error: 'User account no longer exists' });
+            return res.status(401).json({ error: 'User account no longer exists', code: 'SESSION_INVALID' });
         }
 
 
@@ -143,7 +163,7 @@ module.exports = async function (req, res, next) {
         const tokenIssuedAt = new Date(decoded.iat * 1000); // JWT iat is seconds
 
         if (config.lastSessionKill && tokenIssuedAt < config.lastSessionKill) {
-            return res.status(401).json({ error: 'Session expired by admin. Please login again.' });
+            return res.status(401).json({ error: 'Session expired by admin. Please login again.', code: 'SESSION_INVALID' });
         }
 
         next();
@@ -151,7 +171,7 @@ module.exports = async function (req, res, next) {
         // Only a bad / expired token means "log in again". A database or other server fault must
         // not look like a dead session, or clients (mobile especially) would be signed out by an outage.
         const tokenProblem = ['JsonWebTokenError', 'TokenExpiredError', 'NotBeforeError'].includes(err?.name);
-        if (tokenProblem) return res.status(401).json({ error: 'Token is not valid' });
+        if (tokenProblem) return res.status(401).json({ error: 'Token is not valid', code: 'SESSION_INVALID' });
         console.error('[AUTH MIDDLEWARE] Server error (session not rejected):', err?.message);
         res.status(503).json({ error: 'Service temporarily unavailable. Please try again.' });
     }

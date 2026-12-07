@@ -34,6 +34,7 @@ const WaOrder = require('../models/WaOrder');
 const storeCustomerAuth = require('../middleware/storeCustomerAuth');
 const { createOtp, verifyOtp, checkSendLimits, normalizePhone } = require('../utils/otpStore');
 const Settings = require('../models/Settings');
+const User = require('../models/User');
 const axios = require('axios');
 const { authLimiter } = require('../middleware/rateLimiter');
 const { publicCustomerAuthConfig } = require('../utils/customerAuthConfig');

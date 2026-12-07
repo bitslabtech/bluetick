@@ -12,6 +12,44 @@ const ENV_PATH = path.join(__dirname, '../.env');
 // ── Helper: is setup complete? ─────────────────────────────────────────────
 const isSetupComplete = () => process.env.SETUP_COMPLETE === 'true';
 
+// ── Helper: is setup permanently locked? ───────────────────────────────────
+// An installed system ALWAYS has at least one admin user. Once that is true,
+// setup is locked for good — independent of the SETUP_COMPLETE env flag, which
+// lives in a file a redeploy can lose (#35). This closes the takeover hole where
+// an anonymous request could re-run setup, overwrite secrets, and SSRF-scan the
+// network via /test-database (#5). If the DB can't be reached (a genuine fresh
+// install, before any DB is configured), we fall back to the env flag only.
+const isSetupLocked = async () => {
+    if (isSetupComplete()) return true;
+    try {
+        const User = require('../models/User');
+        const admin = await User.findOne({ where: { isAdmin: true }, attributes: ['id'] });
+        return !!admin;
+    } catch {
+        return false; // DB not ready yet — rely on the one-time token below
+    }
+};
+
+// ── Helper: require the one-time bootstrap token ────────────────────────────
+// Even on a true first run the mutating setup endpoints require a bootstrap token
+// that the operator sets via the SETUP_TOKEN env var. If SETUP_TOKEN is unset,
+// setup is disabled entirely — the safe default for an already-deployed server.
+const requireSetupToken = (req, res) => {
+    const expected = process.env.SETUP_TOKEN;
+    if (!expected) {
+        res.status(403).json({ error: 'Setup is disabled. Set SETUP_TOKEN in the server environment to run first-time setup.' });
+        return false;
+    }
+    const provided = String(req.header('x-setup-token') || '');
+    const a = Buffer.from(provided);
+    const b = Buffer.from(String(expected));
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        res.status(403).json({ error: 'Invalid or missing setup token.' });
+        return false;
+    }
+    return true;
+};
+
 // ── Helper: write .env file ────────────────────────────────────────────────
 const writeEnvFile = (values) => {
     const lines = Object.entries(values)
@@ -37,7 +75,13 @@ const readEnvFile = () => {
 };
 
 // ── GET /api/setup/status ──────────────────────────────────────────────────
-router.get('/status', (req, res) => {
+router.get('/status', async (req, res) => {
+    // Once setup is locked, reveal nothing about the host or existing config —
+    // the prefill/system block below would otherwise leak DB host/name/user etc.
+    if (await isSetupLocked()) {
+        return res.json({ setupComplete: true });
+    }
+
     const nodeVersionRaw = process.version; // "v20.x.x"
     const nodeMajor = parseInt(nodeVersionRaw.slice(1));
     const freeMemMB = Math.round(os.freemem() / 1024 / 1024);
@@ -79,7 +123,8 @@ router.get('/status', (req, res) => {
 
 // ── POST /api/setup/test-database ─────────────────────────────────────────
 router.post('/test-database', async (req, res) => {
-    if (isSetupComplete()) return res.status(403).json({ error: 'Setup already completed.' });
+    if (await isSetupLocked()) return res.status(403).json({ error: 'Setup already completed.' });
+    if (!requireSetupToken(req, res)) return;
 
     const { host, port, database, username, password } = req.body;
     if (!host || !database || !username || !password) {
@@ -104,7 +149,8 @@ router.post('/test-database', async (req, res) => {
 
 // ── POST /api/setup/complete ───────────────────────────────────────────────
 router.post('/complete', async (req, res) => {
-    if (isSetupComplete()) return res.status(403).json({ error: 'Setup already completed.' });
+    if (await isSetupLocked()) return res.status(403).json({ error: 'Setup already completed.' });
+    if (!requireSetupToken(req, res)) return;
 
     const {
         // Database
@@ -147,7 +193,18 @@ router.post('/complete', async (req, res) => {
         });
         await setupSeq.authenticate();
 
-        // ── 2. Define minimal User model on this fresh connection ──────
+        // ── 2. Define a BOOTSTRAP-ONLY User model on this fresh connection ──────
+        // IMPORTANT (#15): this is NOT the schema source of truth. The canonical
+        // Users schema lives in server/models/User.js, which is bound to the app's
+        // own Sequelize connection. During first-time install that connection is not
+        // yet pointed at the operator-supplied DB (there is no .env yet), so we cannot
+        // reuse the real model here — we open a throwaway connection to the target DB
+        // purely to create the table (if absent) and insert the first admin row.
+        //
+        // This definition is intentionally only used with a NON-ALTERING sync() below:
+        // it must NEVER be allowed to reshape an existing Users table to this (partial,
+        // potentially stale) column set. The mandatory post-setup server restart runs
+        // the real models' sequelize.sync({ alter }) and completes/corrects the schema.
         const UserSetup = setupSeq.define('User', {
             id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
             name: { type: DataTypes.STRING, allowNull: false },
@@ -185,8 +242,14 @@ router.post('/complete', async (req, res) => {
             storageUsed: { type: DataTypes.BIGINT, defaultValue: 0 },
         }, { timestamps: true, tableName: 'Users' });
 
-        // ── 3. Sync table (safe — no drop) ───────────────────────────
-        await UserSetup.sync({ alter: { drop: false } });
+        // ── 3. Ensure the Users table exists — CREATE-IF-MISSING ONLY ────────
+        // #15: previously this ran sync({ alter }), which on any PRE-EXISTING Users
+        // table would rewrite column types to match this partial/stale definition and
+        // corrupt the real schema. A plain sync() creates the table only when it does
+        // not exist and leaves an existing table completely untouched, so setup can no
+        // longer damage a live (or half-restored) database. The real models own the
+        // schema and the required restart reconciles it.
+        await UserSetup.sync();
 
         // ── 4. Check email not already taken ─────────────────────────
         const existing = await UserSetup.findOne({ where: { email: admin_email.toLowerCase().trim() } });

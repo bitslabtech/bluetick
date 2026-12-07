@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const axios = require('axios');
 const User = require('../models/User');
+const { getPlatformOwner } = require('../utils/platformAccount');
 const Settings = require('../models/Settings');
 const Stripe = require('stripe');
 const Razorpay = require('razorpay');
@@ -43,7 +44,7 @@ class PaymentService {
     static async getActiveGateway() {
         let settings = null;
         try {
-            const adminUser = await User.findOne({ where: { isAdmin: true }, order: [['createdAt', 'ASC']] });
+            const adminUser = await getPlatformOwner();
             if (adminUser) {
                 settings = await Settings.findOne({ where: { userId: adminUser.id } });
             }
@@ -292,7 +293,7 @@ class PaymentService {
      * Verify payment status across any gateway
      */
     static async verifyPayment({ gateway, payload }) {
-        const adminUser = await User.findOne({ where: { isAdmin: true }, order: [['createdAt', 'ASC']] });
+        const adminUser = await getPlatformOwner();
         let settings = null;
         if (adminUser) {
             settings = await Settings.findOne({ where: { userId: adminUser.id } });
@@ -401,7 +402,7 @@ class PaymentService {
         if (!gateway || !ref) return false;
         try {
             if (gateway === 'razorpay') {
-                const adminUser = await User.findOne({ where: { isAdmin: true }, order: [['createdAt', 'ASC']] });
+                const adminUser = await getPlatformOwner();
                 const settings = adminUser ? await Settings.findOne({ where: { userId: adminUser.id } }) : null;
                 const rz = settings?.paymentGateways?.razorpay || {};
                 const keyId = rz.keyId || process.env.RAZORPAY_KEY_ID;

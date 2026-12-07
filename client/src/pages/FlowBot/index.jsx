@@ -26,7 +26,6 @@ const getId = () => `node_${Date.now()}_${idCounter++}`;
 const API = import.meta.env.VITE_API_URL || `${import.meta.env.VITE_API_URL}`;
 
 const FlowBotBuilder = () => {
-    const { token } = useAuth();
     const { id } = useParams();
     const navigate = useNavigate();
     const location = useLocation();
@@ -105,9 +104,7 @@ const FlowBotBuilder = () => {
     const loadFlow = async (flowId) => {
         try {
             initialLoadDone.current = false;
-            const res = await axios.get(`${API}/api/flows/${flowId}`, {
-                headers: { Authorization: `Bearer ${token}` }
-            });
+            const res = await axios.get(`${API}/api/flows/${flowId}`);
             const flow = res.data;
             setNodes(flow.nodes || [defaultTriggerNode]);
             setEdges(flow.edges || []);
@@ -139,13 +136,9 @@ const FlowBotBuilder = () => {
 
             let res;
             if (activeFlowId) {
-                res = await axios.put(`${API}/api/flows/${activeFlowId}`, payload, {
-                    headers: { Authorization: `Bearer ${token}` }
-                });
+                res = await axios.put(`${API}/api/flows/${activeFlowId}`, payload);
             } else {
-                res = await axios.post(`${API}/api/flows`, payload, {
-                    headers: { Authorization: `Bearer ${token}` }
-                });
+                res = await axios.post(`${API}/api/flows`, payload);
                 setActiveFlowId(res.data.id);
             }
 

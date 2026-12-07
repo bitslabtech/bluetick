@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import axios from "axios";
-import { useAuth } from "../context/AuthContext";
 import { useUI } from "../context/UIContext";
 import {
     Image, Trash2, Upload, X, Check, Search, Filter, RefreshCw,
@@ -35,9 +34,7 @@ const SOURCE_LABELS = {
 };
 
 export default function MediaGallery({ accessMode = 'dashboard', pickerMode = false, onSelect = null, pickerFilter = null }) {
-    const { user } = useAuth();
     const { showToast } = useUI();
-    const token = user?.token || localStorage.getItem("token");
 
     const [files, setFiles] = useState([]);
     const [usage, setUsage] = useState(null);
@@ -60,10 +57,10 @@ export default function MediaGallery({ accessMode = 'dashboard', pickerMode = fa
     // Debounce timer for search
     const searchTimerRef = useRef(null);
 
-    // Build headers inline so callbacks always have the latest token
-    const getHeaders = useCallback(() => ({
-        Authorization: `Bearer ${token}`
-    }), [token]);
+    // Auth rides the HttpOnly session cookie (axios.defaults.withCredentials = true),
+    // so no Authorization header is needed. Kept as a no-op helper to avoid churn at the
+    // many call sites that spread it (e.g. multipart uploads). (#59: removed dead token.)
+    const getHeaders = useCallback(() => ({}), []);
 
     const fetchUsage = useCallback(async () => {
         try {
@@ -72,7 +69,7 @@ export default function MediaGallery({ accessMode = 'dashboard', pickerMode = fa
         } catch (e) {
             console.error("Usage fetch error:", e);
         }
-    }, [token, getHeaders]);
+    }, [getHeaders]);
 
     const fetchFiles = useCallback(async (p = 1, tab = activeMediaTab, searchVal = searchTerm) => {
         setLoading(true);
@@ -95,12 +92,12 @@ export default function MediaGallery({ accessMode = 'dashboard', pickerMode = fa
         } finally {
             setLoading(false);
         }
-    }, [token, getHeaders, fetchSource, activeMediaTab, searchTerm]);
+    }, [getHeaders, fetchSource, activeMediaTab, searchTerm]);
 
     useEffect(() => {
         fetchUsage();
         fetchFiles(1, activeMediaTab);
-    }, [fetchSource, token]);
+    }, [fetchSource]);
 
     const [uploadProgress, setUploadProgress] = useState({});
 

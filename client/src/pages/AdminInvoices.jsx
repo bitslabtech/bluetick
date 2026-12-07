@@ -70,8 +70,6 @@ export function StatCard({ icon, label, value, sub, color }) {
             </div>
         </div>
     );
-
-    return content;
 }
 
 export function InvoiceDetailModal({ invoice, onClose, onResend, isUser = false }) {
@@ -232,8 +230,6 @@ export function InvoiceDetailModal({ invoice, onClose, onResend, isUser = false 
             </div>
         </div>
     );
-
-    return content;
 }
 
 export default function AdminInvoices({ isComponent = false, parentSearchTerm }) {

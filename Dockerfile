@@ -38,11 +38,19 @@ COPY server/ ./
 # Copy built frontend dist into server so Express can serve it
 COPY --from=frontend-builder /app/client/dist ./public/dist
 
-# Create writable directories that the app needs at runtime
-RUN mkdir -p uploads logs public/uploads plugins
+# Create writable directories that the app needs at runtime, then drop root: hand the app
+# to the unprivileged `node` user (uid 1000, built into the image) so the container does not
+# run as root (#55).
+RUN mkdir -p uploads logs public/uploads plugins \
+    && chown -R node:node /app
+USER node
 
 # Expose port (Railway injects $PORT at runtime, default 5000)
 EXPOSE 5000
+
+# Container health check: hits the lightweight /health route (no DB). Node 22 has global fetch.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
+    CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||5000)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
 # Start the server
 CMD ["node", "index.js"]

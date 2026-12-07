@@ -3,6 +3,7 @@ const { GRAPH_URL } = require('../config/metaGraph');
 const router = express.Router();
 const axios = require('axios');
 const auth = require('../middleware/auth');
+const requireFeature = require('../middleware/requireFeature');
 const User = require('../models/User');
 const { hasMetaConsent, recordMetaConsent, MISSING_MESSAGE } = require('../utils/metaConsent');
 const Contact = require('../models/Contact');
@@ -10,12 +11,19 @@ const ChatMessage = require('../models/ChatMessage');
 const outbound = require('../services/outbound');
 const { Sequelize } = require('sequelize');
 
+// Every CTWA endpoint requires a signed-in user AND the owner-controlled Click-to-WhatsApp
+// Ads feature toggle (menu_ctwa): connecting/disconnecting the Meta ad account, changing the
+// CAPI pixel, and retargeting are all account-level actions. Applied router-wide (after auth)
+// so a member without the menu can't reach these by calling the API directly (#3).
+router.use(auth);
+router.use(requireFeature('menu_ctwa'));
+
 // ─────────────────────────────────────────────────────────────────────────────
 // POST /api/ctwa/auth
 // Exchanges a short-lived Facebook User Token (from Frontend FB Login SDK)
 // for a Long-Lived User Access Token and saves it to the user's account.
 // ─────────────────────────────────────────────────────────────────────────────
-router.post('/auth', auth, async (req, res) => {
+router.post('/auth', async (req, res) => {
     try {
         const { accessToken } = req.body;
         if (!accessToken) return res.status(400).json({ error: 'Facebook access token is required' });
@@ -64,7 +72,7 @@ router.post('/auth', auth, async (req, res) => {
 // POST /api/ctwa/save-page
 // Manually set the Facebook Page ID (fallback when auto-detection fails).
 // ─────────────────────────────────────────────────────────────────────────────
-router.post('/save-page', auth, async (req, res) => {
+router.post('/save-page', async (req, res) => {
     try {
         const { pageId } = req.body;
         if (!pageId || !/^\d+$/.test(pageId.trim())) {
@@ -86,7 +94,7 @@ router.post('/save-page', auth, async (req, res) => {
 // Lists all Ad Accounts the connected user owns/has access to.
 // User will select which account runs their CTWA campaigns.
 // ─────────────────────────────────────────────────────────────────────────────
-router.get('/ad-accounts', auth, async (req, res) => {
+router.get('/ad-accounts', async (req, res) => {
     try {
         const user = await User.findByPk(req.user.id);
         if (!user.metaAdsToken) {
@@ -127,7 +135,7 @@ router.get('/ad-accounts', auth, async (req, res) => {
 // POST /api/ctwa/select-account
 // Saves the user's chosen Ad Account ID.
 // ─────────────────────────────────────────────────────────────────────────────
-router.post('/select-account', auth, async (req, res) => {
+router.post('/select-account', async (req, res) => {
     try {
         const { adAccountId } = req.body;
         if (!adAccountId) return res.status(400).json({ error: 'adAccountId is required' });
@@ -148,7 +156,7 @@ router.post('/select-account', auth, async (req, res) => {
 // GET /api/ctwa/status
 // Returns the current CTWA connection status for the user dashboard.
 // ─────────────────────────────────────────────────────────────────────────────
-router.get('/status', auth, async (req, res) => {
+router.get('/status', async (req, res) => {
     try {
         const user = await User.findByPk(req.user.id);
         const hasMetaToken   = !!user.metaAdsToken;
@@ -257,7 +265,7 @@ router.get('/status', auth, async (req, res) => {
 // DELETE /api/ctwa/disconnect
 // Revokes the CTWA Ads connection.
 // ─────────────────────────────────────────────────────────────────────────────
-router.delete('/disconnect', auth, async (req, res) => {
+router.delete('/disconnect', async (req, res) => {
     try {
         const user = await User.findByPk(req.user.id);
         user.metaAdsToken = null;
@@ -278,7 +286,7 @@ router.delete('/disconnect', auth, async (req, res) => {
 //   2. META API: Spend, clicks, impressions per Ad ID via Ads Insights API
 // Returns a merged analytics table the frontend will render.
 // ─────────────────────────────────────────────────────────────────────────────
-router.get('/dashboard', auth, async (req, res) => {
+router.get('/dashboard', async (req, res) => {
     try {
         const userId = req.user.id;
         const user = await User.findByPk(userId);
@@ -424,7 +432,7 @@ router.get('/dashboard', auth, async (req, res) => {
 // Returns all CTWA-originated contacts (leads) with source ad info.
 // Supports ?ad_id= filter and ?search= text search on name/phone.
 // ─────────────────────────────────────────────────────────────────────────────
-router.get('/leads', auth, async (req, res) => {
+router.get('/leads', async (req, res) => {
     try {
         const userId = req.user.id;
         const { ad_id, search, page = 1, limit = 50 } = req.query;
@@ -519,7 +527,7 @@ router.get('/leads', auth, async (req, res) => {
 // POST /api/ctwa/retarget
 // Phase 4: Send a template message to all leads from a specific ad.
 // ─────────────────────────────────────────────────────────────────────────────
-router.post('/retarget', auth, async (req, res) => {
+router.post('/retarget', async (req, res) => {
     try {
         const { adId, templateName } = req.body;
         if (!adId || !templateName) {
@@ -588,7 +596,7 @@ router.post('/retarget', auth, async (req, res) => {
 // GET/POST /api/ctwa/capi-config
 // Phase 5: Save and load CAPI (Conversions API) configuration.
 // ─────────────────────────────────────────────────────────────────────────────
-router.get('/capi-config', auth, async (req, res) => {
+router.get('/capi-config', async (req, res) => {
     try {
         const user = await User.findByPk(req.user.id);
         const capiConfig = user.capiConfig || {};
@@ -604,7 +612,7 @@ router.get('/capi-config', auth, async (req, res) => {
     }
 });
 
-router.post('/capi-config', auth, async (req, res) => {
+router.post('/capi-config', async (req, res) => {
     try {
         const { pixelId, accessToken, testEventCode } = req.body;
         if (!pixelId || !accessToken) {
@@ -636,7 +644,7 @@ router.post('/capi-config', auth, async (req, res) => {
 // POST /api/ctwa/capi-test
 // Fire a test Lead event to Meta Conversions API.
 // ─────────────────────────────────────────────────────────────────────────────
-router.post('/capi-test', auth, async (req, res) => {
+router.post('/capi-test', async (req, res) => {
     try {
         const user = await User.findByPk(req.user.id);
         const capiConfig = user.capiConfig || {};

@@ -3,8 +3,9 @@ require('winston-daily-rotate-file');
 const path = require('path');
 const fs = require('fs');
 
-// Ensure logs directory exists
-const logsDir = path.join(__dirname, '../logs');
+// Log directory. Defaults to <server>/logs, but can be pointed at a mounted volume with
+// LOG_DIR so logs survive redeploys and don't fill the container's working layer (#55).
+const logsDir = process.env.LOG_DIR ? path.resolve(process.env.LOG_DIR) : path.join(__dirname, '../logs');
 if (!fs.existsSync(logsDir)) {
     fs.mkdirSync(logsDir, { recursive: true });
 }

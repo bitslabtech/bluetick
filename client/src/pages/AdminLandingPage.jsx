@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import TrialBanner from '../components/TrialBanner';
 import axios from 'axios';
+import DOMPurify from 'dompurify';
 
 import { Save, RefreshCw, LayoutTemplate, MessageSquare, BarChart, Users, Type, Image as ImageIcon, Plus, Trash2, CheckCircle, CheckCircle2, Smartphone, Globe, Monitor, Target, Zap, Tag, DollarSign, Percent, Calendar, FileText, Palette, Key, Server, Edit, X, Phone, Upload, ChevronUp, ChevronDown, Search, ArrowUpRight, ExternalLink, Activity, Eye, ShieldCheck, History, Badge } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -195,7 +196,7 @@ const AdminLandingPage = () => {
             const fd = new FormData();
             fd.append('logo', file);
             const res = await axios.post(`${import.meta.env.VITE_API_URL}/api/settings/upload-logo`, fd, {
-                headers: {  'Content-Type': 'multipart/form-data' }
+                headers: { 'Content-Type': 'multipart/form-data' }
             });
             setBrandingSettings(prev => ({ ...prev, logoUrl: res.data.logoUrl }));
             showToast({ type: 'success', title: 'Logo Uploaded', message: 'Logo uploaded successfully.' });
@@ -252,13 +253,10 @@ const AdminLandingPage = () => {
     const handleGenerateSitemap = async () => {
         setGeneratingSitemap(true);
         try {
-            const token = user?.token || localStorage.getItem('token');
-            const headers = token ? { Authorization: `Bearer ${token}` } : {};
             const apiUrl = import.meta.env.VITE_API_URL || '';
             const res = await axios.post(`${apiUrl}/sitemap.xml/generate`, {
                 baseUrl: config?.seo?.canonicalUrl
             }, {
-                headers,
                 withCredentials: true
             });
             if (res.data.success) {
@@ -2821,7 +2819,7 @@ const AdminLandingPage = () => {
                                             {versionContentPreview.content ? (
                                                 <div
                                                     className="prose prose-sm dark:prose-invert max-w-none text-slate-700 dark:text-slate-300"
-                                                    dangerouslySetInnerHTML={{ __html: versionContentPreview.content }}
+                                                    dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(versionContentPreview.content, { ADD_TAGS: ['iframe', 'style'], ADD_ATTR: ['class', 'style', 'target', 'allow', 'allowfullscreen', 'frameborder', 'scrolling', 'href', 'src', 'alt', 'title'] }) }}
                                                 />
                                             ) : (
                                                 <p className="text-sm text-slate-400 italic">Content not archived (pre-versioning registration).</p>

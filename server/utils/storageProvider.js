@@ -31,7 +31,8 @@ const MAGIC_BYTES = {
     'image/png':   [{ offset: 0, bytes: [0x89, 0x50, 0x4E, 0x47] }],
     'image/webp':  [{ offset: 0, bytes: [0x52, 0x49, 0x46, 0x46] }], // RIFF....WEBP
     'image/gif':   [{ offset: 0, bytes: [0x47, 0x49, 0x46, 0x38] }], // GIF8
-    'image/svg+xml': null, // SVG is XML text, skip magic bytes check but validate content
+    // SVG is intentionally NOT allowed — it is executable XML (script / event handlers)
+    // and is a stored-XSS vector when served inline. See secureMediaFilter below.
     // Videos
     'video/mp4':   [
         { offset: 4, bytes: [0x66, 0x74, 0x79, 0x70] }, // ftyp box
@@ -69,15 +70,6 @@ const validateMagicBytes = (buffer, mimeType) => {
     if (mimeType === 'image/webp' && matched) {
         const webpMarker = buffer.slice(8, 12).toString('ascii');
         if (webpMarker !== 'WEBP') return 'File content does not match WebP format.';
-    }
-
-    // SVG extra check â€” must not contain script tags
-    if (mimeType === 'image/svg+xml') {
-        const text = buffer.slice(0, Math.min(buffer.length, 4096)).toString('utf8').toLowerCase();
-        if (text.includes('<script') || text.includes('javascript:') || text.includes('onload=') || text.includes('onerror=')) {
-            return 'SVG file contains potentially dangerous content.';
-        }
-        return null;
     }
 
     return matched ? null : `File content does not match declared type (${mimeType}). Upload rejected for security.`;
@@ -150,7 +142,6 @@ const secureMediaFilter = (req, file, cb) => {
         'image/png':   ['.png'],
         'image/webp':  ['.webp'],
         'image/gif':   ['.gif'],
-        'image/svg+xml': ['.svg'],
         'video/mp4':   ['.mp4'],
         'video/webm':  ['.webm'],
         'video/3gpp':  ['.3gp', '.3gpp'],
@@ -163,7 +154,7 @@ const secureMediaFilter = (req, file, cb) => {
 
     const allowedExts = ALLOWED[file.mimetype];
     if (!allowedExts) {
-        return cb(new Error(`File type '${file.mimetype}' is not allowed. Permitted: images (JPG/PNG/WebP/GIF/SVG), videos (MP4/WebM), documents (PDF/CSV/TXT/DOCX).`));
+        return cb(new Error(`File type '${file.mimetype}' is not allowed. Permitted: images (JPG/PNG/WebP/GIF), videos (MP4/WebM), documents (PDF/CSV/TXT/DOCX). SVG images are not supported.`));
     }
 
     const ext = path.extname(file.originalname).toLowerCase();

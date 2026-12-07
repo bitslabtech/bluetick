@@ -378,7 +378,7 @@ const WhatsAppFormsBuilder = () => {
             const fd = new FormData();
             fd.append('file', file);
             const res = await axios.post('/api/templates/upload-message-media', fd, {
-                headers: { 'Content-Type': 'multipart/form-data',  }
+                headers: { 'Content-Type': 'multipart/form-data' }
             });
             updateNestedState('automation', 'whatsappTemplate', {
                 ...activeForm.automation?.whatsappTemplate,
@@ -401,7 +401,7 @@ const WhatsAppFormsBuilder = () => {
             const fd = new FormData();
             fd.append('file', file);
             const res = await axios.post('/api/templates/upload-message-media', fd, {
-                headers: { 'Content-Type': 'multipart/form-data',  }
+                headers: { 'Content-Type': 'multipart/form-data' }
             });
             const autoTmpl = activeForm.automation?.whatsappTemplate || {};
             const cardsList = [...(autoTmpl.cards || [])];
@@ -457,9 +457,7 @@ const WhatsAppFormsBuilder = () => {
                     setPgConfigured(!!pg.razorpay?.keyId || !!pg.stripe?.publishableKey);
                 } catch(e) { console.error('Error fetching settings for PG check', e); }
 
-                const confRes = await axios.get('/api/addons/my/forms/config', {
-                    headers: { Authorization: `Bearer ${token}` }
-                });
+                const confRes = await axios.get('/api/addons/my/forms/config');
                 setHasAddon(true);
                 if (confRes.data && confRes.data.currentPeriodEnd) {
                     setAddonExpiry(confRes.data.currentPeriodEnd);

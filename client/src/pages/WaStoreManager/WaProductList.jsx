@@ -2,10 +2,15 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import axios from 'axios';
 import { Package, Plus, Trash2, Edit3, Eye, Image as ImageIcon, Wand2, Search, Upload, X, Loader2, Activity, Star, Layers, ChevronDown, ChevronRight, Check, FolderOpen, FileSpreadsheet, Download, Tag, AlertCircle, Flame } from 'lucide-react';
-import * as XLSX from 'xlsx';
 import toast from 'react-hot-toast';
 import MediaPickerModal from '../../components/MediaPickerModal';
 import ProductImportModal from './ProductImportModal';
+
+const resolveUrl = (url) => {
+    if (!url) return '';
+    if (url.startsWith('http://') || url.startsWith('https://')) return url;
+    return `${import.meta.env.VITE_API_URL}${url.startsWith('/') ? '' : '/'}${url}`;
+};
 
 // ─── Allowed MIME types & extensions ─────────────────────────────────────────
 const ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/svg+xml'];
@@ -57,12 +62,6 @@ function MultiImageUploader({ imageUrls, onImagesChange, onOpenPicker }) {
         const [moved] = next.splice(idx, 1);
         next.unshift(moved);
         onImagesChange(next);
-    };
-
-    const resolveUrl = (url) => {
-        if (!url) return '';
-        if (url.startsWith('http://') || url.startsWith('https://')) return url;
-        return `${import.meta.env.VITE_API_URL}${url.startsWith('/') ? '' : '/'}${url}`;
     };
 
     return (
@@ -270,7 +269,7 @@ export default function WaProductList() {
         return matchesSearch && matchesCategory;
     });
 
-    const handleExportProducts = () => {
+    const handleExportProducts = async () => {
         if (products.length === 0) {
             toast.error("No products to export");
             return;
@@ -293,6 +292,13 @@ export default function WaProductList() {
             'Meta Title': p.metaTitle || '',
             'Meta Description': p.metaDescription || '',
         }));
+        let XLSX;
+        try {
+            XLSX = await import('xlsx'); // loaded only on export (#64)
+        } catch {
+            toast.error('Could not load the export tool. Please refresh and try again.');
+            return;
+        }
         const ws = XLSX.utils.json_to_sheet(exportData);
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, "Products");

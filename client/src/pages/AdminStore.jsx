@@ -22,7 +22,7 @@ const AdminStore = () => {
 
     const fetchStoreItems = async () => {
         try {
-            const res = await axios.get('/api/admin/store', { headers: { Authorization: `Bearer ${token}` } });
+            const res = await axios.get('/api/admin/store');
             setStoreItems(res.data);
         } catch (err) {
             console.error("Error fetching store items:", err);
@@ -35,7 +35,7 @@ const AdminStore = () => {
     const handleDelete = async (id) => {
         if (!window.confirm("Are you sure you want to delete this store item? Users will no longer be able to purchase it.")) return;
         try {
-            await axios.delete(`/api/admin/store/${id}`, { headers: { Authorization: `Bearer ${token}` } });
+            await axios.delete(`/api/admin/store/${id}`);
             setStoreItems(storeItems.filter(item => item.id !== id));
             showToast({ type: 'success', title: 'Deleted', message: 'Store item removed successfully.' });
         } catch (err) {
@@ -46,11 +46,11 @@ const AdminStore = () => {
     const handleSave = async (formData) => {
         try {
             if (editingItem) {
-                const res = await axios.put(`/api/admin/store/${editingItem.id}`, formData, { headers: { Authorization: `Bearer ${token}` } });
+                const res = await axios.put(`/api/admin/store/${editingItem.id}`, formData);
                 setStoreItems(storeItems.map(item => item.id === editingItem.id ? res.data : item));
                 showToast({ type: 'success', title: 'Updated', message: `${res.data.name} has been updated successfully!` });
             } else {
-                const res = await axios.post('/api/admin/store', formData, { headers: { Authorization: `Bearer ${token}` } });
+                const res = await axios.post('/api/admin/store', formData);
                 setStoreItems([res.data, ...storeItems]);
                 showToast({ type: 'success', title: 'Created', message: `${res.data.name} has been created successfully!` });
             }

@@ -2,8 +2,8 @@ import { useState, useEffect, useRef } from 'react';
 import TrialBanner from '../components/TrialBanner';
 import { useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
+import { useLatest } from '../utils/useLatest';
 import Papa from 'papaparse';
-import ExcelJS from 'exceljs';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
 import { useUI } from '../context/UIContext';
@@ -379,7 +379,9 @@ const Contacts = () => {
     }, [showGroupsModal]);
 
     // Fetch Contacts, Groups, Labels
+    const contactsRequest = useLatest();
     const fetchContacts = async (forcePage) => {
+        const isLatest = contactsRequest.next();
         try {
             setLoading(true);
             const currentPage = forcePage || page;
@@ -393,14 +395,16 @@ const Contacts = () => {
                     label: labelFilter
                 }
             });
+            if (!isLatest()) return;
             setContacts(res.data.contacts);
             setTotalPages(res.data.totalPages);
             setTotalContacts(res.data.total);
             setPage(res.data.currentPage);
         } catch (err) {
+            if (!isLatest()) return;
             console.error(err);
         } finally {
-            setLoading(false);
+            if (isLatest()) setLoading(false);
         }
     };
 
@@ -1995,6 +1999,7 @@ const Contacts = () => {
                                                     <button
                                                         onClick={async () => {
                                                             try {
+                                                                const { default: ExcelJS } = await import('exceljs'); // loaded on use (#64)
                                                                 const workbook = new ExcelJS.Workbook();
                                                                 const sheet = workbook.addWorksheet('Contacts');
 
@@ -2195,6 +2200,7 @@ const Contacts = () => {
                                                                 const reader = new FileReader();
                                                                 reader.onload = async (ev) => {
                                                                     try {
+                                                                        const { default: ExcelJS } = await import('exceljs'); // loaded on use (#64)
                                                                         const workbook = new ExcelJS.Workbook();
                                                                         await workbook.xlsx.load(ev.target.result);
                                                                         const worksheet = workbook.worksheets[0];

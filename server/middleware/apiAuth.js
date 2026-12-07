@@ -30,31 +30,16 @@ module.exports = async function (req, res, next) {
         // Resolve by plan id (rename-safe) and use the workspace OWNER's plan for
         // team members (H5), not the member's own leftover sign-up plan.
         const { getAccountPlan } = require('../services/accountPlan');
+        const { apiAccess } = require('../services/planAccess');
         const acct = await getAccountPlan(dbUser);
 
-        // 1. Check plan allows API access
-        if (!acct.plan || !acct.plan.allowApiAccess) {
-            return res.status(403).json({
-                error: 'Your current subscription plan does not include Developer API access. Please upgrade.',
-                code: 'PLAN_NO_API_ACCESS'
-            });
-        }
-
-        // 2. Check subscription is active (handles manual suspensions)
-        if (acct.planStatus && acct.planStatus !== 'Active') {
-            return res.status(403).json({
-                error: `Your subscription is currently ${acct.planStatus}. Please contact support or renew your plan.`,
-                code: 'PLAN_INACTIVE'
-            });
-        }
-
-        // 3. Check subscription has not expired
-        if (acct.isExpired) {
-            return res.status(403).json({
-                error: 'Your subscription has expired. Please renew your plan to continue using the API.',
-                code: 'PLAN_EXPIRED',
-                expiredAt: acct.planExpiry
-            });
+        // One shared rule decides developer-API access (plan includes API, active, not
+        // expired — trials refused), so the API and the in-app key screen never disagree (#32).
+        const access = apiAccess(acct);
+        if (!access.ok) {
+            const body = { error: access.error, code: access.code };
+            if (access.expiredAt) body.expiredAt = access.expiredAt;
+            return res.status(access.status).json(body);
         }
 
         // ─── Attach context to request ─────────────────────────────────────────

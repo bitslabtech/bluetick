@@ -1,7 +1,6 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import axios from 'axios';
 import toast from 'react-hot-toast';
-import * as XLSX from 'xlsx';
 import {
     X, Upload, Download, FileSpreadsheet, CheckCircle2,
     AlertCircle, Loader2, ArrowRight, ChevronRight,
@@ -52,6 +51,7 @@ function parseCSV(text) {
 
 // ─── Parse XLSX using xlsx npm package ────────────────────────────────────
 async function parseXLSX(file) {
+    const XLSX = await import('xlsx'); // loaded only when a spreadsheet is picked (#64)
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = (e) => {

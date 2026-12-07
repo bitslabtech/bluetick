@@ -6,12 +6,17 @@ require('./services/outbound/guard').install();
 process.on('uncaughtException', (err) => {
     const msg = `[UNCAUGHT EXCEPTION] ${err.message}\n${err.stack}`;
     console.error(msg);
-    try { require('fs').appendFileSync('crash.log', `${new Date().toISOString()} ${msg}\n`); } catch (e) { }
+    try { require('fs').appendFileSync(require('path').join(process.env.LOG_DIR || '.', 'crash.log'), `${new Date().toISOString()} ${msg}\n`); } catch (e) { }
+    // The process is now in an undefined state — exit so the orchestrator restarts a clean one
+    // rather than keep serving from a corrupted process.
+    process.exit(1);
 });
 process.on('unhandledRejection', (reason, promise) => {
     const msg = `[UNHANDLED REJECTION] ${reason?.message || reason}\n${reason?.stack || ''}`;
     console.error(msg);
-    try { require('fs').appendFileSync('crash.log', `${new Date().toISOString()} ${msg}\n`); } catch (e) { }
+    try { require('fs').appendFileSync(require('path').join(process.env.LOG_DIR || '.', 'crash.log'), `${new Date().toISOString()} ${msg}\n`); } catch (e) { }
+    // Fail fast and let the orchestrator restart, rather than continue in an unknown state.
+    process.exit(1);
 });
 
 require('./utils/winston'); // Wire up file logging (captures all console.log/error/warn)
@@ -25,6 +30,7 @@ const compression = require('compression');
 const cookieParser = require('cookie-parser');
 const csrfProtection = require('./middleware/csrf');
 const { globalLimiter } = require('./middleware/rateLimiter');
+const { projectPublicStore, projectPublicProduct, escapeHtml } = require('./utils/publicStoreView'); // #1/#2 SSR store safety
 const setupGuard = require('./middleware/setupGuard');
 
 // Initialize Models to ensure Sequelize syncs them
@@ -145,50 +151,9 @@ const _getAllowedOrigins = async () => {
     return _corsCache.domains;
 };
 
-// Build the set of always-allowed platform origins from PLATFORM_DOMAIN.
-// This covers the root domain + ALL subdomains (www, staging, api, etc.)
-// so you never need to update CORS config when adding a subdomain.
-const _platformDomainCors = (process.env.PLATFORM_DOMAIN || '').toLowerCase();
-
-// EXTRA_CORS_ORIGINS: comma-separated list of additional allowed origins.
-// Use during domain migration to allow a new domain alongside the primary one.
-// Example: EXTRA_CORS_ORIGINS=https://onedash.cloud,https://staging.onedash.cloud
-const _extraCorsOrigins = (process.env.EXTRA_CORS_ORIGINS || '')
-    .split(',')
-    .map(o => o.trim().toLowerCase())
-    .filter(Boolean);
-
-// EXTRA_PLATFORM_DOMAINS: comma-separated additional platform domains.
-// Each domain and ALL its subdomains will be allowed (same logic as PLATFORM_DOMAIN).
-// Example: EXTRA_PLATFORM_DOMAINS=onedash.cloud
-const _extraPlatformDomains = (process.env.EXTRA_PLATFORM_DOMAINS || '')
-    .split(',')
-    .map(d => d.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, ''))
-    .filter(Boolean);
-
-function _isPlatformOrigin(origin) {
-    if (!origin) return true;
-    try {
-        const { hostname } = new URL(origin);
-        const h = hostname.toLowerCase();
-        // Always allow localhost / 127.0.0.1
-        if (h === 'localhost' || h === '127.0.0.1') return true;
-        // Allow primary FRONTEND_URL (exact)
-        const primary = process.env.FRONTEND_URL || '';
-        if (primary && origin === primary) return true;
-        // Allow root domain + all subdomains of PLATFORM_DOMAIN
-        if (_platformDomainCors && (h === _platformDomainCors || h.endsWith(`.${_platformDomainCors}`))) return true;
-        // Allow extra origins (exact match) — migration period
-        const originLower = origin.toLowerCase();
-        if (_extraCorsOrigins.some(o => o === originLower)) return true;
-        // Allow extra platform domains + all their subdomains — migration period
-        if (_extraPlatformDomains.some(d => h === d || h.endsWith(`.${d}`))) return true;
-        // Built-in dual-domain support (both bluetick.cloud and onedash.cloud)
-        if (h === 'bluetick.cloud' || h.endsWith('.bluetick.cloud')) return true;
-        if (h === 'onedash.cloud' || h.endsWith('.onedash.cloud')) return true;
-    } catch { }
-    return false;
-}
+// Allowed browser origins: utils/platformHost (PLATFORM_DOMAIN, EXTRA_PLATFORM_DOMAINS,
+// EXTRA_CORS_ORIGINS, FRONTEND_URL).
+const { isPlatformHost, isPlatformOrigin } = require('./utils/platformHost');
 
 
 app.use(cors({
@@ -197,7 +162,7 @@ app.use(cors({
         if (!origin) return callback(null, true);
 
         // Allow localhost and all subdomains of PLATFORM_DOMAIN (covers staging automatically)
-        if (_isPlatformOrigin(origin)) return callback(null, true);
+        if (isPlatformOrigin(origin)) return callback(null, true);
 
         // Allow local development (http variants)
         if (origin.startsWith('http://localhost') || origin.startsWith('http://127.0.0.1')) {
@@ -210,11 +175,14 @@ app.use(cors({
             if (allowed.has(origin)) return callback(null, true);
         } catch (e) { }
 
-        // Not in the allowed list
-        callback(new Error(`Not allowed by CORS: ${origin}`));
+        // Not in the allowed list — deny WITHOUT throwing. Passing an Error here would reach the
+        // global error handler and fire an admin alert + DB row per request, which an attacker can
+        // flood by rotating the Origin header. Denying with (null, false) simply omits CORS headers
+        // so the browser blocks the cross-origin response, with no server-side error/alert.
+        callback(null, false);
     },
     credentials: true,
-    exposedHeaders: ['x-csrf-token']
+    exposedHeaders: ['x-csrf-token', 'X-Has-More']
 }));
 
 // Parse cookies — required for HttpOnly token auth
@@ -261,6 +229,15 @@ app.use('/uploads', (req, res, next) => {
     // Remove Helmet security headers that break iframe/PDF embedding
     res.removeHeader('Content-Security-Policy');
     res.removeHeader('X-Frame-Options');
+    // Never let the browser sniff an upload into an executable type (e.g. treat a
+    // mislabelled file as HTML). SVG uploads are now blocked at ingest, but any
+    // legacy/active-content file (SVG/HTML/XML) is forced to download and sandboxed
+    // so it can never run script in our origin. Images/PDF embedding is unaffected.
+    res.set('X-Content-Type-Options', 'nosniff');
+    if (/\.(svgz?|xht(ml)?|html?|xml)$/i.test(req.path)) {
+        res.set('Content-Disposition', 'attachment');
+        res.set('Content-Security-Policy', "default-src 'none'; sandbox");
+    }
     // Cache uploaded assets for 1 year — filenames are content-unique so cache-busting is automatic
     res.set('Cache-Control', 'public, max-age=31536000, immutable');
     next();
@@ -434,34 +411,46 @@ app.get('/api/health', (req, res) => {
 // Rate-limited to 1 alert per error message per 5 minutes to prevent spam.
 const _sysErrCooldown = new Map();
 app.use(async (err, req, res, next) => {
-    console.error('[GLOBAL ERROR HANDLER]', err.message, err.stack);
+    const status = err.status || 500;
+    console.error('[GLOBAL ERROR HANDLER]', status, req.method, req.path, err.message);
+    if (status >= 500) console.error(err.stack);
 
-    // Fire WA admin alert (rate-limited per error message, 5 min cooldown)
-    try {
-        const errKey = err.message?.substring(0, 80) || 'unknown';
-        const lastFired = _sysErrCooldown.get(errKey);
-        const fiveMinutesAgo = Date.now() - 5 * 60 * 1000;
-        if (!lastFired || lastFired < fiveMinutesAgo) {
-            _sysErrCooldown.set(errKey, Date.now());
-            const { sendAdminAlert } = require('./services/systemMessenger');
-            const AdminNotification = require('./models/AdminNotification');
+    // Fire a WA admin alert ONLY for genuine server faults (5xx). Client errors (4xx) are expected
+    // and must never alert. The cooldown is keyed by route (method:path), not by the error message,
+    // so an attacker cannot defeat it by varying the message (e.g. rotating an Origin header), and
+    // the map is bounded so it cannot grow without limit.
+    if (status >= 500) {
+        try {
+            const errKey = `${req.method}:${req.path}`;
+            const lastFired = _sysErrCooldown.get(errKey);
+            const fiveMinutesAgo = Date.now() - 5 * 60 * 1000;
+            if (!lastFired || lastFired < fiveMinutesAgo) {
+                if (_sysErrCooldown.size > 1000) _sysErrCooldown.clear();
+                _sysErrCooldown.set(errKey, Date.now());
+                const { sendAdminAlert } = require('./services/systemMessenger');
+                const AdminNotification = require('./models/AdminNotification');
 
-            await AdminNotification.create({
-                type: 'SYSTEM_ERROR',
-                message: `Server error on ${req.method} ${req.path}`,
-                data: { error: err.message?.substring(0, 500) || 'Unknown error' }
-            });
+                await AdminNotification.create({
+                    type: 'SYSTEM_ERROR',
+                    message: `Server error on ${req.method} ${req.path}`,
+                    data: { error: err.message?.substring(0, 500) || 'Unknown error' }
+                });
 
-            await sendAdminAlert('system_error', `Server error on ${req.method} ${req.path}`, {
-                error: `${err.message?.substring(0, 200) || 'Unknown error'}`
-            });
+                await sendAdminAlert('system_error', `Server error on ${req.method} ${req.path}`, {
+                    error: `${err.message?.substring(0, 200) || 'Unknown error'}`
+                });
+            }
+        } catch (alertErr) {
+            console.error('[GLOBAL ERROR HANDLER] Failed to send WA alert:', alertErr.message);
         }
-    } catch (alertErr) {
-        console.error('[GLOBAL ERROR HANDLER] Failed to send WA alert:', alertErr.message);
     }
 
     if (res.headersSent) return next(err);
-    res.status(err.status || 500).json({ error: err.message || 'Internal Server Error' });
+    // Never leak internal error details to the client on a server fault.
+    if (status >= 500) {
+        return res.status(status).json({ error: 'Internal Server Error' });
+    }
+    res.status(status).json({ error: err.message || 'Request failed' });
 });
 
 app.get('/health', (req, res) => {
@@ -481,9 +470,10 @@ if (fs.existsSync(distIndex)) {
 
     // In-memory cache: slug → verified customDomain (or null). Avoids a full DB round-trip
     // on every hit to /store/:slug when the store has already redirected once.
-    // TTL: 5 minutes. Stale entries are evicted lazily on next read.
-    const _slugDomainCache = new Map();
-    const _SLUG_CACHE_TTL = 5 * 60 * 1000;
+    // Shared module (audit #36) so the store-update routes can invalidate an entry the
+    // instant a merchant changes/removes their custom domain; short TTL bounds staleness
+    // on any path we miss. Stale entries are evicted lazily on next read.
+    const _slugDomainCache = require('./utils/slugDomainCache');
 
     app.get('/store/:slug', async (req, res) => {
         try {
@@ -498,10 +488,10 @@ if (fs.existsSync(distIndex)) {
             // On first miss the full DB query below populates the cache; on subsequent
             // hits within the TTL we skip the query entirely and redirect in <1ms.
             if (req.query.editor !== 'true') {
-                const cached = _slugDomainCache.get(slug);
-                if (cached && cached.expiresAt > Date.now() && cached.customDomain) {
-                    res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
-                    return res.redirect(301, `https://${cached.customDomain}`);
+                const cachedDomain = _slugDomainCache.get(slug);
+                if (cachedDomain) {
+                    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=60');
+                    return res.redirect(301, `https://${cachedDomain}`);
                 }
             }
 
@@ -509,20 +499,20 @@ if (fs.existsSync(distIndex)) {
                 where: { slug, isActive: true }
             });
 
-            // Populate the cache from the DB result (store null = no redirect, still cached)
+            // Populate the cache from the DB result (store null / no verified domain = cached as no-redirect)
             if (req.query.editor !== 'true') {
                 const customDomain = (store?.customDomain && store?.domainStatus === 'verified')
                     ? store.customDomain : null;
-                _slugDomainCache.set(slug, { customDomain, expiresAt: Date.now() + _SLUG_CACHE_TTL });
+                _slugDomainCache.set(slug, customDomain);
             }
 
             // If store has a verified custom domain, permanently redirect public visitors
             // from the platform subpath (onedash.cloud/store/slug) to their custom domain.
             // Preserves editor iframe access (?editor=true) inside the admin visual editor.
-            // Cache-Control: browsers and CDN will cache this redirect for 5 minutes,
-            // making repeat visits truly instant without hitting the server at all.
+            // Cache-Control: short (60s) so that if the merchant later removes the domain,
+            // the browser's cached 301 self-heals quickly instead of sticking for minutes.
             if (store && store.customDomain && store.domainStatus === 'verified' && req.query.editor !== 'true') {
-                res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+                res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=60');
                 return res.redirect(301, `https://${store.customDomain}`);
             }
 
@@ -576,14 +566,17 @@ if (fs.existsSync(distIndex)) {
                 }
 
                 // OG / SEO meta tags for social sharing & search engines
-                const title = store.name ? `${store.name} | Shop Online` : 'Online Store';
+                // #2: escape merchant-controlled text (name/description/image URL) before it
+                // goes into HTML. title/ogImg are escaped here; desc stays raw and is escaped
+                // at each use AFTER truncation (so a cut never splits an HTML entity).
+                const title = store.name ? `${escapeHtml(store.name)} | Shop Online` : 'Online Store';
                 const desc = store.description || `Shop at ${store.name || 'our store'} — fast checkout via WhatsApp.`;
-                const ogImg = store.logo || lcpImageUrl || '';
+                const ogImg = escapeHtml(store.logo || lcpImageUrl || '');
 
                 injections.push(`<title>${title}</title>`);
-                injections.push(`<meta name="description" content="${desc.replace(/"/g, '&quot;').substring(0, 160)}">`);
+                injections.push(`<meta name="description" content="${escapeHtml(desc.substring(0, 160))}">`);
                 injections.push(`<meta property="og:title" content="${title}">`);
-                injections.push(`<meta property="og:description" content="${desc.replace(/"/g, '&quot;').substring(0, 200)}">`);
+                injections.push(`<meta property="og:description" content="${escapeHtml(desc.substring(0, 200))}">`);
                 if (ogImg) injections.push(`<meta property="og:image" content="${ogImg}">`);
                 injections.push(`<meta property="og:type" content="website">`);
 
@@ -663,8 +656,10 @@ img{display:block;vertical-align:middle}
                 //   JS bundle parse → API call → setStore() → image starts loading
                 // With embedded data: HTML arrives → preload starts immediately → React reads
                 // window.__STORE_INITIAL_DATA__ → renders with data → image already cached.
-                const storeJson = store.toJSON();
-                const productsJson = products.map(p => p.toJSON());
+                // #1: embed the PUBLIC projection only — never the raw row (which carries
+                // paymentConfig secrets, seller PAN/GSTIN and other owner-only config).
+                const storeJson = projectPublicStore(store);
+                const productsJson = products.map(projectPublicProduct);
 
                 // Safely encode to prevent XSS via </script> in store content
                 const safeJson = JSON.stringify({ store: storeJson, products: productsJson, totalProducts })
@@ -858,31 +853,6 @@ img{display:block;vertical-align:middle}
     // middleware resolves the domain → store mapping and serves the same
     // SSR-optimized HTML (LCP preload, OG meta, embedded data) as /store/:slug.
     // MUST come before the generic SPA catch-all.
-    // Platform domain is configured via PLATFORM_DOMAIN env var (e.g. "bluetick.cloud" or "myapp.com").
-    // Subdomains (staging.myapp.com, www.myapp.com) are matched automatically.
-    // Changing domains requires only updating the env var — no code change needed.
-    const _platformDomain = (process.env.PLATFORM_DOMAIN || 'bluetick.cloud').toLowerCase();
-
-    const PLATFORM_HOSTS = new Set(['localhost', '127.0.0.1']);
-
-    function isPlatformHost(hostname) {
-        if (!hostname) return true;
-        if (PLATFORM_HOSTS.has(hostname)) return true;
-        // Direct IP access (e.g. Coolify raw IP or sslip.io)
-        if (/^(\d{1,3}\.){3}\d{1,3}$/.test(hostname)) return true;
-        // PaaS / Dynamic DNS domains — never a merchant's custom domain
-        const paas = ['sslip.io', 'nip.io', 'traefik.me', 'ngrok.io', 'ngrok-free.app', 'railway.app', 'onrender.com', 'vercel.app'];
-        if (paas.some(p => hostname.includes(p))) return true;
-        // PLATFORM_DOMAIN env var: matches exact domain and all its subdomains
-        if (hostname === _platformDomain || hostname.endsWith(`.${_platformDomain}`)) return true;
-        // Check extra platform domains (EXTRA_PLATFORM_DOMAINS env var)
-        if (_extraPlatformDomains.some(d => hostname === d || hostname.endsWith(`.${d}`))) return true;
-        // Built-in dual-domain support (both bluetick.cloud and onedash.cloud are platform domains)
-        if (hostname === 'bluetick.cloud' || hostname.endsWith('.bluetick.cloud') || hostname.includes('bluetick.cloud')) return true;
-        if (hostname === 'onedash.cloud' || hostname.endsWith('.onedash.cloud') || hostname.includes('onedash.cloud')) return true;
-        return false;
-    }
-
     app.get(/.*/, async (req, res, next) => {
         // Skip API routes — they're handled by their own routers
         if (req.path.startsWith('/api/') || req.path.startsWith('/uploads/') || req.path.startsWith('/n/')) {
@@ -951,20 +921,30 @@ img{display:block;vertical-align:middle}
                 } catch (e) { }
             }
 
-            // OG / SEO meta tags — use custom domain as canonical
-            const title = store.name ? `${store.name} | Shop Online` : 'Online Store';
+            // ── #53: canonical host comes from the STORE, never the request header ──────
+            // The store was matched by its registered `customDomain`, so that value is the
+            // authoritative hostname. The X-Forwarded-Host / Host header is client-settable
+            // on a direct API hit, and echoing it into <link rel="canonical"> (which the CDN
+            // then caches) is a cache-poisoning vector. Use store.customDomain and escape
+            // everything that lands in HTML/JSON-LD (escapeHtml, shared). req.path too.
+            const canonicalHost = store.customDomain || lookupHostname;
+            const canonicalBase = `https://${canonicalHost}`;
+
+            // #2: escape merchant-controlled text. title/ogImg escaped here; desc stays raw
+            // and is escaped at each use after truncation (so a cut never splits an entity).
+            const title = store.name ? `${escapeHtml(store.name)} | Shop Online` : 'Online Store';
             const desc = store.description || `Shop at ${store.name || 'our store'} — fast checkout via WhatsApp.`;
-            const ogImg = store.logo || lcpImageUrl || '';
+            const ogImg = escapeHtml(store.logo || lcpImageUrl || '');
 
             injections.push(`<title>${title}</title>`);
-            injections.push(`<meta name="description" content="${desc.replace(/"/g, '&quot;').substring(0, 160)}">`);
+            injections.push(`<meta name="description" content="${escapeHtml(desc.substring(0, 160))}">`);
             injections.push(`<meta property="og:title" content="${title}">`);
-            injections.push(`<meta property="og:description" content="${desc.replace(/"/g, '&quot;').substring(0, 200)}">`);
+            injections.push(`<meta property="og:description" content="${escapeHtml(desc.substring(0, 200))}">`);
             if (ogImg) injections.push(`<meta property="og:image" content="${ogImg}">`);
             injections.push(`<meta property="og:type" content="website">`);
-            injections.push(`<link rel="canonical" href="https://${hostname}${req.path}">`);
-            injections.push(`<link rel="alternate" type="text/markdown" href="https://${hostname}/llms.txt" title="Agentic Site Summary">`);
-            injections.push(`<link rel="help" type="text/markdown" href="https://${hostname}/llms.txt">`);
+            injections.push(`<link rel="canonical" href="${escapeHtml(canonicalBase + req.path)}">`);
+            injections.push(`<link rel="alternate" type="text/markdown" href="${escapeHtml(canonicalBase + '/llms.txt')}" title="Agentic Site Summary">`);
+            injections.push(`<link rel="help" type="text/markdown" href="${escapeHtml(canonicalBase + '/llms.txt')}">`);
 
             // Structured Data for AI Agents & Search Crawlers
             injections.push(`<script type="application/ld+json">${JSON.stringify({
@@ -972,7 +952,7 @@ img{display:block;vertical-align:middle}
                 '@type': 'OnlineStore',
                 name: store.name || 'Online Store',
                 description: desc,
-                url: `https://${hostname}`,
+                url: canonicalBase,
                 currenciesAccepted: store.currency || 'USD',
                 paymentAccepted: 'Cash, Credit Card, UPI, WhatsApp Checkout',
                 priceRange: '$$',
@@ -990,7 +970,7 @@ img{display:block;vertical-align:middle}
                         '@type': 'ListItem',
                         position: i + 1,
                         name: p.name,
-                        url: `https://${hostname}/product/${p.slug || p.id}`
+                        url: `${canonicalBase}/product/${p.slug || p.id}`
                     }))
                 }).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')}</script>`);
             }
@@ -998,9 +978,10 @@ img{display:block;vertical-align:middle}
             // Inject head tags (replacing the generic OneDash ones from index.html)
             html = withPageHeadTags(html, injections);
 
-            // Embed initial store + products data to eliminate API call on first render
-            const storeJson = store.toJSON();
-            const productsJson = products.map(p => p.toJSON());
+            // Embed initial store + products data to eliminate API call on first render.
+            // #1: public projection only — never leak paymentConfig/tax PII into the page.
+            const storeJson = projectPublicStore(store);
+            const productsJson = products.map(projectPublicProduct);
             const safeJson = JSON.stringify({ store: storeJson, products: productsJson, totalProducts })
                 .replace(/</g, '\\u003c')
                 .replace(/>/g, '\\u003e')
@@ -1017,98 +998,6 @@ img{display:block;vertical-align:middle}
         } catch (err) {
             console.error('[Custom Domain SSR] Error:', err.message);
             // Fallback to SPA — CustomDomainRouter in React will handle it
-            next();
-        }
-    });
-
-    // ── Platform Store SSR (/store/:slug) ─────────────────────────────────────────
-    // Injects SEO meta, Schema.org OnlineStore & ItemList JSON-LD, and llms.txt discovery
-    app.get('/store/:slug', async (req, res, next) => {
-        try {
-            const WaStoreModel = require('./models/WaStore');
-            const WaProductModel = require('./models/WaProduct');
-            const { slug } = req.params;
-
-            const store = await WaStoreModel.findOne({
-                where: { slug, isActive: true }
-            });
-
-            if (!store) return next();
-
-            let html = fs.readFileSync(distIndex, 'utf8');
-            const baseUrl = process.env.BASE_URL || `${req.protocol}://${req.get('host')}`;
-            const storeUrl = `${baseUrl}/store/${store.slug}`;
-
-            const [{ count: totalProducts, rows: products }] = await Promise.all([
-                WaProductModel.findAndCountAll({
-                    where: { storeId: store.id },
-                    order: [['createdAt', 'DESC']],
-                    limit: 24
-                })
-            ]);
-
-            const title = store.name ? `${store.name} | Shop Online` : 'Online Store';
-            const desc = store.description || `Shop at ${store.name || 'our store'} — fast checkout via WhatsApp.`;
-            const ogImg = store.logo || store.coverImage || '';
-
-            const injections = [
-                `<title>${title}</title>`,
-                `<meta name="description" content="${desc.replace(/"/g, '&quot;').substring(0, 160)}">`,
-                `<meta property="og:title" content="${title}">`,
-                `<meta property="og:description" content="${desc.replace(/"/g, '&quot;').substring(0, 200)}">`,
-                ogImg ? `<meta property="og:image" content="${ogImg}">` : '',
-                `<meta property="og:type" content="website">`,
-                `<link rel="canonical" href="${storeUrl}">`,
-                `<link rel="alternate" type="text/markdown" href="${storeUrl}/llms.txt" title="Agentic Site Summary">`,
-                `<link rel="help" type="text/markdown" href="${storeUrl}/llms.txt">`,
-                `<script type="application/ld+json">${JSON.stringify({
-                    '@context': 'https://schema.org',
-                    '@type': 'OnlineStore',
-                    name: store.name || 'Online Store',
-                    description: desc,
-                    url: storeUrl,
-                    currenciesAccepted: store.currency || 'USD',
-                    paymentAccepted: 'Cash, Credit Card, UPI, WhatsApp Checkout',
-                    priceRange: '$$',
-                    ...(store.whatsappNumber ? { telephone: store.whatsappNumber } : {}),
-                    ...(store.email ? { email: store.email } : {})
-                }).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')}</script>`,
-            ];
-
-            if (products && products.length > 0) {
-                injections.push(`<script type="application/ld+json">${JSON.stringify({
-                    '@context': 'https://schema.org',
-                    '@type': 'ItemList',
-                    name: `Products — ${store.name || 'Store'}`,
-                    numberOfItems: products.length,
-                    itemListElement: products.slice(0, 20).map((p, i) => ({
-                        '@type': 'ListItem',
-                        position: i + 1,
-                        name: p.name,
-                        url: `${storeUrl}/product/${p.slug || p.id}`
-                    }))
-                }).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')}</script>`);
-            }
-
-            html = withPageHeadTags(html, injections);
-
-            const storeJson = store.toJSON();
-            const productsJson = products.map(p => p.toJSON());
-            const safeJson = JSON.stringify({ store: storeJson, products: productsJson, totalProducts })
-                .replace(/</g, '\\u003c')
-                .replace(/>/g, '\\u003e')
-                .replace(/&/g, '\\u0026');
-
-            html = html.replace(
-                /<script type="module"/,
-                `<script>window.__STORE_INITIAL_DATA__=${safeJson};</script>\n  <script type="module"`
-            );
-
-            res.set('Content-Type', 'text/html; charset=utf-8');
-            res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=600');
-            res.send(html);
-        } catch (err) {
-            console.error('[/store/:slug SSR] Error:', err.message);
             next();
         }
     });
@@ -1154,21 +1043,23 @@ async function backfillMediaTypes() {
             return 'other';
         }
 
-        const rows = await MediaFile.findAll({
+        // Batched (#48): one UPDATE per type per batch, never every row in memory at once.
+        const { forEachBatch } = require('./utils/forEachBatch');
+        let updated = 0;
+        await forEachBatch(MediaFile, {
             where: { [Op.or]: [{ mediaType: null }, { mediaType: 'other' }] },
             attributes: ['id', 'mimeType', 'url', 'mediaType']
-        });
-
-        if (rows.length === 0) return; // already clean — skip silently
-
-        let updated = 0;
-        await Promise.all(rows.map(async (row) => {
-            const derived = deriveMediaType(row.mimeType, row.url);
-            if (derived !== row.mediaType) {
-                await row.update({ mediaType: derived }).catch(() => { });
-                updated++;
+        }, async (rows) => {
+            const byType = {};
+            for (const row of rows) {
+                const derived = deriveMediaType(row.mimeType, row.url);
+                if (derived !== row.mediaType) (byType[derived] ||= []).push(row.id);
             }
-        }));
+            for (const [mediaType, ids] of Object.entries(byType)) {
+                await MediaFile.update({ mediaType }, { where: { id: ids } });
+                updated += ids.length;
+            }
+        });
 
         if (updated > 0) {
             console.log(`[MediaType Migration] Backfilled ${updated} record(s) with correct mediaType.`);
@@ -1243,6 +1134,26 @@ const startServer = async () => {
         // those columns would block a second account's rows, so drop it (sync adds the new one).
         try { await sequelize.query(`DROP INDEX IF EXISTS "wa_usage_dailies_user_id_date_pricing_category_pricing_type_cou";`); } catch (e) { /* ignore */ }
 
+        // ── #31 Weak column types & duplicate indexes ───────────────────────────
+        // Run BEFORE sync so the columns are already the target type/shape and sync
+        // does not try to generate its own (and, for the text→bigint change, uncastable)
+        // ALTER. Each statement is idempotent and independently guarded.
+        //
+        // 1) ChatMessages.mediaUrl: VARCHAR(255) → TEXT. Long signed CDN/media URLs
+        //    overflowed 255 chars and were truncated. varchar→text is a safe, no-rewrite
+        //    change in Postgres.
+        try { await sequelize.query(`ALTER TABLE "ChatMessages" ALTER COLUMN "mediaUrl" TYPE TEXT;`); } catch (e) { /* already text / table not created yet — ignore */ }
+        // 2) MessageLogs.metaTimestamp: VARCHAR → BIGINT (Unix epoch seconds). The USING
+        //    expression coerces any non-numeric/empty legacy value to NULL so the cast can
+        //    never fail on bad data (and so sync's own uncastable ALTER never runs). If the
+        //    column is already BIGINT the `~` match errors and the catch makes it a no-op.
+        try { await sequelize.query(`ALTER TABLE "MessageLogs" ALTER COLUMN "metaTimestamp" TYPE BIGINT USING (CASE WHEN "metaTimestamp" ~ '^[0-9]+$' THEN "metaTimestamp"::bigint ELSE NULL END);`); } catch (e) { /* already bigint / table not created yet — ignore */ }
+        // 3) Drop the duplicate secondary indexes on messageId. Each table keeps the
+        //    unique index created by the column's `unique: true`; these redundant copies
+        //    (Sequelize default names) are removed. IF EXISTS → safe no-op if absent.
+        try { await sequelize.query(`DROP INDEX IF EXISTS "chat_messages_message_id";`); } catch (e) { /* ignore */ }
+        try { await sequelize.query(`DROP INDEX IF EXISTS "message_logs_message_id";`); } catch (e) { /* ignore */ }
+
         await sequelize.sync({ alter: { drop: false } }); // Sync models — never drop constraints/columns
         console.log('Database synced.');
 
@@ -1291,6 +1202,9 @@ const startServer = async () => {
         });
     } catch (err) {
         console.error('Unable to start server:', err);
+        // Never leave a live process with no HTTP listener — the orchestrator would see it as "up"
+        // and never restart it. Exit non-zero so it is restarted.
+        process.exit(1);
     }
 };
 

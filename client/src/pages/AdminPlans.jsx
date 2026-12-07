@@ -14,7 +14,6 @@ import { formatDateTime } from '../utils/dateFormat';
 const AdminPlans = () => {
     const { user } = useAuth();
     const { showModal, showToast } = useUI();
-    const token = user?.token || localStorage.getItem('token');
     const [activeTab, setActiveTab] = useState('plans');
     const [searchTerm, setSearchTerm] = useState('');
 
@@ -50,8 +49,7 @@ const AdminPlans = () => {
             const res = await axios.get('/api/plans');
             setPlans(res.data);
             try {
-                const config = token ? { headers: { Authorization: `Bearer ${token}` } } : {};
-                const addonsRes = await axios.get('/api/admin/addons', config);
+                const addonsRes = await axios.get('/api/admin/addons');
                 setAvailableAddons(Array.isArray(addonsRes.data) ? addonsRes.data.filter(a => a.isActive) : []);
             } catch { }
         } catch (err) {
@@ -93,7 +91,7 @@ const AdminPlans = () => {
         }
         setMetaRatesSaving(true);
         try {
-            await axios.post('/api/plans/meta-rates', metaRatesForm, { headers: { Authorization: `Bearer ${token}` } });
+            await axios.post('/api/plans/meta-rates', metaRatesForm);
             showToast({ type: 'success', message: 'Meta rates saved successfully.' });
             setMetaRatesLastUpdated(new Date().toISOString());
         } catch (err) {
@@ -142,7 +140,7 @@ const AdminPlans = () => {
     // ════════════════════════════════════
     const fetchStoreItems = async () => {
         try {
-            const res = await axios.get('/api/admin/store', { headers: { Authorization: `Bearer ${token}` } });
+            const res = await axios.get('/api/admin/store');
             setStoreItems(res.data);
         } catch (err) {
             console.error("Error fetching store items:", err);
@@ -154,7 +152,7 @@ const AdminPlans = () => {
     const handleDeleteStoreItem = async (id) => {
         if (!window.confirm("Are you sure you want to delete this top-up?")) return;
         try {
-            await axios.delete(`/api/admin/store/${id}`, { headers: { Authorization: `Bearer ${token}` } });
+            await axios.delete(`/api/admin/store/${id}`);
             setStoreItems(storeItems.filter(item => item.id !== id));
             showToast({ type: 'success', message: 'Top-up deleted.' });
         } catch (err) {
@@ -165,11 +163,11 @@ const AdminPlans = () => {
     const handleSaveStoreItem = async (formData) => {
         try {
             if (editingStoreItem) {
-                const res = await axios.put(`/api/admin/store/${editingStoreItem.id}`, formData, { headers: { Authorization: `Bearer ${token}` } });
+                const res = await axios.put(`/api/admin/store/${editingStoreItem.id}`, formData);
                 setStoreItems(storeItems.map(item => item.id === editingStoreItem.id ? res.data : item));
                 showToast({ type: 'success', message: `${res.data.name} updated!` });
             } else {
-                const res = await axios.post('/api/admin/store', formData, { headers: { Authorization: `Bearer ${token}` } });
+                const res = await axios.post('/api/admin/store', formData);
                 setStoreItems([res.data, ...storeItems]);
                 showToast({ type: 'success', message: `${res.data.name} created!` });
             }

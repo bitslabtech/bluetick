@@ -18,37 +18,38 @@ const { processRetries } = require('./retryProcessor');
 async function pruneExpiredTags() {
     try {
         const Contact = require('../models/Contact');
-        // Find all contacts that have a non-null tagExpiry field
-        const contacts = await Contact.findAll({
-            where: {
-                tagExpiry: { [Op.not]: null }
-            },
-            attributes: ['id', 'tags', 'tagExpiry']
-        });
-
+        const { forEachBatch } = require('./forEachBatch');
         const now = new Date();
         let pruned = 0;
+        let touched = 0;
 
-        for (const contact of contacts) {
-            const expiry = contact.tagExpiry || {};
-            const expiredTags = Object.keys(expiry).filter(tag => new Date(expiry[tag]) <= now);
-            if (expiredTags.length === 0) continue;
+        // Batched (#48): contacts with a tag expiry are read a few hundred at a time.
+        await forEachBatch(Contact, {
+            where: { tagExpiry: { [Op.not]: null } },
+            attributes: ['id', 'tags', 'tagExpiry']
+        }, async (contacts) => {
+            for (const contact of contacts) {
+                const expiry = contact.tagExpiry || {};
+                const expiredTags = Object.keys(expiry).filter(tag => new Date(expiry[tag]) <= now);
+                if (expiredTags.length === 0) continue;
 
-            // Remove expired tags from the tags array
-            const updatedTags = (contact.tags || []).filter(t => !expiredTags.includes(t));
-            // Remove expired entries from the tagExpiry map
-            const updatedExpiry = { ...expiry };
-            for (const t of expiredTags) delete updatedExpiry[t];
+                // Remove expired tags from the tags array
+                const updatedTags = (contact.tags || []).filter(t => !expiredTags.includes(t));
+                // Remove expired entries from the tagExpiry map
+                const updatedExpiry = { ...expiry };
+                for (const t of expiredTags) delete updatedExpiry[t];
 
-            await contact.update({
-                tags: updatedTags,
-                tagExpiry: Object.keys(updatedExpiry).length > 0 ? updatedExpiry : null
-            });
-            pruned += expiredTags.length;
-        }
+                await contact.update({
+                    tags: updatedTags,
+                    tagExpiry: Object.keys(updatedExpiry).length > 0 ? updatedExpiry : null
+                });
+                pruned += expiredTags.length;
+                touched += 1;
+            }
+        });
 
         if (pruned > 0) {
-            console.log(`[AutoTagger] Pruned ${pruned} expired tag(s) from ${contacts.length} contact(s).`);
+            console.log(`[AutoTagger] Pruned ${pruned} expired tag(s) from ${touched} contact(s).`);
         }
     } catch (err) {
         console.error('[AutoTagger] pruneExpiredTags error:', err.message);
@@ -77,6 +78,29 @@ function initScheduler() {
         require('../services/AccountDeletion').purgeExpiredLogs()
             .catch((err) => console.error('[ACCOUNT DELETE] Log purge job error:', err.message));
     }, 24 * 60 * 60 * 1000);
+
+    // ── LOG RETENTION (#28, daily): trim operational/usage logs older than the retention window
+    //    (default 180 days) for all accounts. Runs ~1 min after boot, then every 24h. Never throws.
+    {
+        const { pruneOldLogs } = require('../services/logRetention');
+        setTimeout(() => {
+            pruneOldLogs().catch((err) => console.error('[LOG-RETENTION] Startup prune error:', err.message));
+        }, 60 * 1000);
+        setInterval(() => {
+            pruneOldLogs().catch((err) => console.error('[LOG-RETENTION] Prune error:', err.message));
+        }, 24 * 60 * 60 * 1000);
+    }
+
+    // ── WEBHOOK INBOX (#10): reprocess webhook events left PENDING (crash recovery) + retries.
+    //    Run once now to recover anything the previous process dropped mid-handling, then every 60s.
+    //    Reprocessing is idempotent (inbound handling dedups by messageId), and old rows self-prune.
+    {
+        const { processPendingEvents } = require('../services/webhookInbox');
+        processPendingEvents().catch((err) => console.error('[WEBHOOK-INBOX] Startup sweep error:', err.message));
+        setInterval(() => {
+            processPendingEvents().catch((err) => console.error('[WEBHOOK-INBOX] Sweep error:', err.message));
+        }, 60 * 1000);
+    }
 
     // ── STALE CAMPAIGN RECOVERY (Run once on startup) ──
     // If the server crashed mid-campaign, the campaign is stuck in SENDING state.
@@ -109,17 +133,35 @@ function initScheduler() {
                     scheduledFor: {
                         [Op.lte]: new Date()
                     }
-                }
+                },
+                attributes: ['id', 'scheduledFor']
             });
 
             if (dueMessages.length > 0) {
                 console.log(`Found ${dueMessages.length} due campaigns.`);
 
-                // Process each due campaign
-                dueMessages.forEach(msg => {
-                    console.log(`Processing scheduled campaign: ${msg.id} (Due: ${msg.scheduledFor})`);
-                    processCampaign(msg.id).catch(err => console.error(`Scheduler Error [${msg.id}]:`, err));
-                });
+                // Process each due campaign.
+                // #9: Claim each one ATOMICALLY (SCHEDULED -> SENDING) before dispatching.
+                // The conditional UPDATE only succeeds for whichever tick/process gets there
+                // first, so an overlapping tick or a restart can never pick up the same
+                // campaign twice and send it twice. If the claim affects 0 rows, someone
+                // else already took it — skip.
+                for (const msg of dueMessages) {
+                    try {
+                        const [claimed] = await Message.update(
+                            { status: 'SENDING' },
+                            { where: { id: msg.id, status: 'SCHEDULED' } }
+                        );
+                        if (claimed === 1) {
+                            console.log(`Claimed scheduled campaign: ${msg.id} (Due: ${msg.scheduledFor})`);
+                            processCampaign(msg.id).catch(err => console.error(`Scheduler Error [${msg.id}]:`, err));
+                        } else {
+                            console.log(`Scheduled campaign ${msg.id} already claimed by another worker — skipping.`);
+                        }
+                    } catch (claimErr) {
+                        console.error(`Scheduler claim error [${msg.id}]:`, claimErr);
+                    }
+                }
             }
 
             // Add-ons: remind 3 days before the end, expire ended periods (with a notice to the owner)

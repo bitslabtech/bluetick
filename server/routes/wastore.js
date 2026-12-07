@@ -15,6 +15,7 @@ const StoreCustomer = require('../models/StoreCustomer');
 const auth = require('../middleware/auth');
 const axios = require('axios');
 const storageProvider = require('../utils/storageProvider');
+const slugDomainCache = require('../utils/slugDomainCache'); // audit #36 — invalidate store redirect cache on domain change
 
 
 const { Op, fn, col, literal } = require('sequelize');
@@ -23,6 +24,7 @@ const { GoogleGenerativeAI } = require('@google/generative-ai');
 const { fireCAPIEvent } = require('../utils/capi');
 const { priceStoreCart } = require('../utils/storeOrderPricing');
 const { publicCustomerAuthConfig, normalizeCustomerAuthConfig } = require('../utils/customerAuthConfig');
+const { projectPublicStore, projectPublicProduct } = require('../utils/publicStoreView'); // #1 — single public-projection source
 const { syncStoreQuietly: syncCategoryIds, loadCategoryIndex, projectStoreCategories, projectProductCategories } = require('../services/storeCategories');
 const WaCategory = require('../models/WaCategory');
 const dns = require('dns').promises;
@@ -188,6 +190,55 @@ const fireCAPIPurchase = async (store, order) => {
 // ==========================================
 
 // Get Public Store by slug
+// ── #66 / #67: store save & read hardening ──────────────────────────────────
+// Server-controlled fields the client may NEVER set directly (mass-assignment guard).
+// domainStatus / domainVerifiedAt are set only by the DNS-verify endpoint or the
+// server's own domain-change reset; views / userId / id / timestamps are server-owned.
+const STORE_PROTECTED_FIELDS = ['id', 'userId', 'views', 'createdAt', 'updatedAt',
+    'domainStatus', 'domainVerifiedAt', 'categoryIdsSyncedAt'];
+
+// Secret keys inside paymentConfig: never sent to the browser in the clear, and never
+// wiped when the browser echoes back only a mask.
+const PAYMENT_SECRET_KEYS = ['razorpayKeySecret', 'phonepeSaltKey'];
+const SECRET_MASK = '••••••';
+
+const _isMaskedOrEmpty = (v) =>
+    v === undefined || v === null || v === '' || v === SECRET_MASK || /^[•*]+$/.test(String(v));
+
+// Merge incoming paymentConfig over the stored one WITHOUT clearing a stored secret when
+// the client sends back only the mask / a blank (#67 — "old copies never cleared").
+const mergePaymentConfig = (existing, incoming) => {
+    const base = (existing && typeof existing === 'object') ? existing : {};
+    if (!incoming || typeof incoming !== 'object') return base;
+    const merged = { ...base, ...incoming };
+    for (const k of PAYMENT_SECRET_KEYS) {
+        if (_isMaskedOrEmpty(incoming[k])) {
+            if (base[k] !== undefined && base[k] !== '') merged[k] = base[k];
+            else delete merged[k];
+        }
+    }
+    return merged;
+};
+
+// Mask paymentConfig secrets before a store object is returned to the owner's browser (#67).
+const maskStoreSecrets = (store) => {
+    const json = store?.toJSON ? store.toJSON() : (store ? { ...store } : store);
+    if (json && json.paymentConfig && typeof json.paymentConfig === 'object') {
+        const pc = { ...json.paymentConfig };
+        for (const k of PAYMENT_SECRET_KEYS) {
+            if (pc[k]) pc[k] = SECRET_MASK; // reveal only that a secret is set, never its value
+        }
+        json.paymentConfig = pc;
+    }
+    return json;
+};
+
+const stripProtectedStoreFields = (body) => {
+    const clean = { ...body };
+    for (const f of STORE_PROTECTED_FIELDS) delete clean[f];
+    return clean;
+};
+
 router.get('/public/:slug', async (req, res) => {
     try {
         const slug = req.params.slug.toLowerCase();
@@ -253,41 +304,16 @@ router.get('/public/:slug', async (req, res) => {
         };
         const trendingProducts = await WaProduct.findAll(trendingOptions);
 
-        const responseData = store.toJSON();
-        delete responseData.User; // Hide user obj
-        // SEC-1: Strip server-only / payment-secret fields from the public storefront response.
-        // paymentConfig contains Razorpay/PhonePe secret keys — must never reach the browser.
-        delete responseData.paymentConfig;
-        // TAX-FIX-1: Expose only the display-safe subset of taxConfig.
-        // Strips seller PAN, GSTIN and legal name (confidential) but retains fields needed
-        // for the checkout modal to calculate and show tax correctly.
-        if (responseData.taxConfig) {
-            const { sellerPan, sellerGstin, sellerLegalName, sellerAddress, sellerState, sellerStateCode, ...publicTaxConfig } = responseData.taxConfig;
-            responseData.taxConfig = publicTaxConfig;
-        }
-        delete responseData.notificationTemplates;
-        delete responseData.abandonedCartConfig;
-        // Only what the storefront needs, with login required only when a login method works
-        responseData.customerAuthConfig = publicCustomerAuthConfig(responseData.customerAuthConfig);
+        // Strip secrets/PII (paymentConfig, taxConfig seller PII, notificationTemplates,
+        // abandonedCartConfig, customerAuthConfig) via the shared public projection (#1).
+        const responseData = projectPublicStore(store);
         // Converted stores: category names, images and lists come from the category ids
         const categoryIndex = await loadCategoryIndex(store);
         projectStoreCategories(responseData, categoryIndex);
 
-        // DATA-1 FIX: Strip internal/wholesale fields from products returned to the public storefront.
-        // wholesalePrice and costPrice are owner-only data — never expose to customers.
-        const safeProducts = (products || []).map(p => {
-            const obj = p.toJSON ? p.toJSON() : { ...p };
-            delete obj.wholesalePrice;
-            delete obj.costPrice;
-            return projectProductCategories(obj, categoryIndex);
-        });
-
-        const safeTrendingProducts = (trendingProducts || []).map(p => {
-            const obj = p.toJSON ? p.toJSON() : { ...p };
-            delete obj.wholesalePrice;
-            delete obj.costPrice;
-            return projectProductCategories(obj, categoryIndex);
-        });
+        // wholesalePrice and costPrice are owner-only — projectPublicProduct strips them.
+        const safeProducts = (products || []).map(p => projectProductCategories(projectPublicProduct(p), categoryIndex));
+        const safeTrendingProducts = (trendingProducts || []).map(p => projectProductCategories(projectPublicProduct(p), categoryIndex));
 
         res.json({ store: responseData, products: safeProducts, trendingProducts: safeTrendingProducts, totalProducts: count });
     } catch (error) {
@@ -397,29 +423,12 @@ router.get('/public/domain/:domain', async (req, res) => {
 
         const { count, rows: products } = await WaProduct.findAndCountAll(queryOptions);
 
-        const responseData = store.toJSON();
-        delete responseData.User; // Hide user obj
-        // SEC-1 (domain): Same sanitization as /public/:slug — strip payment secrets.
-        delete responseData.paymentConfig;
-        // TAX-FIX-1 (domain): Expose safe taxConfig subset so custom-domain storefronts
-        // also receive tax settings needed for checkout modal calculations.
-        if (responseData.taxConfig) {
-            const { sellerPan, sellerGstin, sellerLegalName, sellerAddress, sellerState, sellerStateCode, ...publicTaxConfig } = responseData.taxConfig;
-            responseData.taxConfig = publicTaxConfig;
-        }
-        delete responseData.notificationTemplates;
-        delete responseData.abandonedCartConfig;
-        responseData.customerAuthConfig = publicCustomerAuthConfig(responseData.customerAuthConfig);
+        // Same shared public projection as /public/:slug — strip secrets/PII (#1).
+        const responseData = projectPublicStore(store);
         const categoryIndex = await loadCategoryIndex(store);
         projectStoreCategories(responseData, categoryIndex);
 
-        // DATA-1 FIX: Strip internal fields from products (same as /public/:slug)
-        const safeProducts2 = (products || []).map(p => {
-            const obj = p.toJSON ? p.toJSON() : { ...p };
-            delete obj.wholesalePrice;
-            delete obj.costPrice;
-            return projectProductCategories(obj, categoryIndex);
-        });
+        const safeProducts2 = (products || []).map(p => projectProductCategories(projectPublicProduct(p), categoryIndex));
 
         res.json({ store: responseData, products: safeProducts2, totalProducts: count });
     } catch (error) {
@@ -640,13 +649,23 @@ router.post('/orders', publicOrderLimiter, async (req, res) => {  // #5 — rate
         const orderNumber = order.orderNumber;
 
         // SEC-3 FIX: Increment coupon timesUsed counter when an order is successfully placed with it.
+        // #45: do it as an ATOMIC conditional claim so concurrent orders can't push timesUsed past
+        // usageLimit (the earlier check and this increment are otherwise a check-then-write race).
         if (storeCoupon) {
             try {
                 const WaStoreCoupon = require('../models/WaStoreCoupon');
-                await WaStoreCoupon.increment('timesUsed', {
-                    by: 1,
-                    where: { id: storeCoupon.id }
-                });
+                const [claimed] = await WaStoreCoupon.update(
+                    { timesUsed: literal('"timesUsed" + 1') },
+                    {
+                        where: {
+                            id: storeCoupon.id,
+                            [Op.and]: [literal('("usageLimit" IS NULL OR "usageLimit" <= 0 OR "timesUsed" < "usageLimit")')],
+                        },
+                    },
+                );
+                if (claimed !== 1) {
+                    console.warn(`[Coupon] Over-redemption prevented for store coupon ${storeCoupon.id} (usage limit reached).`);
+                }
             } catch (couponErr) {
                 console.warn('[Coupon] Failed to increment timesUsed:', couponErr.message);
             }
@@ -1348,6 +1367,14 @@ router.post('/public/:slug/verify-payment', verifyPaymentLimiter, async (req, re
              });
              
              if (response.data.code === 'PAYMENT_SUCCESS') {
+                 // #51 — confirm PhonePe actually collected the order total (paise) before
+                 // marking paid, so an under-payment can never confirm a full order.
+                 const expectedPaise = Math.round(parseFloat(order.subtotal) * 100);
+                 const paidPaise = Number(response.data.data?.amount);
+                 if (!Number.isFinite(paidPaise) || Math.abs(paidPaise - expectedPaise) > 1) {
+                     console.warn(`[PhonePe check] Amount mismatch for order ${order.orderNumber}: paid ${paidPaise}, expected ${expectedPaise}`);
+                     return res.json({ success: false, status: 'AMOUNT_MISMATCH' });
+                 }
                  order.status = 'confirmed';
                  order.notes = (order.notes ? order.notes + '\n' : '') + `PhonePe Txn: ${response.data.data.transactionId}`;
                  await order.save();
@@ -1405,20 +1432,33 @@ router.post('/public/:slug/phonepe-callback', phonepeCbLimiter, async (req, res)
         }
         const crypto = require('crypto');
         const expectedChecksum = crypto.createHash('sha256').update(response + saltKey).digest('hex') + '###' + saltIndex;
-        if (xVerifyHeader !== expectedChecksum) {
+        // #51 — constant-time comparison so the checksum cannot be guessed byte-by-byte
+        // via response timing. Length guard first (timingSafeEqual throws on length mismatch).
+        const _xv = Buffer.from(String(xVerifyHeader));
+        const _exp = Buffer.from(expectedChecksum);
+        if (_xv.length !== _exp.length || !crypto.timingSafeEqual(_xv, _exp)) {
             console.warn('[PhonePe] Checksum mismatch — possible forgery attempt');
             return res.status(400).send('Invalid checksum');
         }
 
         const decoded = JSON.parse(Buffer.from(response, 'base64').toString('utf-8'));
         const orderNumber = decoded.data.merchantTransactionId;
-        
+
         const order = await WaOrder.findOne({ where: { orderNumber, storeId: store.id } });
         // SEC: Idempotency — don't double-confirm orders already marked as confirmed
         if (order && order.status === 'confirmed') {
             return res.send('OK');
         }
         if (order && decoded.code === 'PAYMENT_SUCCESS') {
+            // #51 — the amount PhonePe actually collected must match the order total
+            // (order.subtotal is the final charged amount). Blocks an under-payment or a
+            // tampered order from confirming a full order. PhonePe reports paise.
+            const expectedPaise = Math.round(parseFloat(order.subtotal) * 100);
+            const paidPaise = Number(decoded.data?.amount);
+            if (!Number.isFinite(paidPaise) || Math.abs(paidPaise - expectedPaise) > 1) {
+                console.warn(`[PhonePe] Amount mismatch for order ${orderNumber}: paid ${paidPaise}, expected ${expectedPaise} — not confirming.`);
+                return res.status(400).send('Amount mismatch');
+            }
             order.status = 'confirmed';
             await order.save();
 
@@ -1706,7 +1746,7 @@ router.get('/', async (req, res) => {
             where: { userId: req.user.id },
             order: [['createdAt', 'DESC']]
         });
-        res.json(stores);
+        res.json(stores.map(maskStoreSecrets)); // #67 — never ship payment secrets to the browser
     } catch (error) {
         res.status(500).json({ error: 'Failed to fetch stores' });
     }
@@ -1776,7 +1816,7 @@ router.get('/by-slug/:slug', async (req, res) => {
         
         const store = await WaStore.findOne({ where });
         if (!store) return res.status(404).json({ error: 'Store not found' });
-        res.json(store);
+        res.json(maskStoreSecrets(store)); // #67
     } catch (error) {
         res.status(500).json({ error: 'Failed to fetch store' });
     }
@@ -1807,11 +1847,12 @@ router.post('/', async (req, res) => {
         }
 
         const newStore = await WaStore.create({
-            ...req.body,
+            ...stripProtectedStoreFields(req.body),
+            paymentConfig: mergePaymentConfig({}, req.body.paymentConfig),
             userId: req.user.id
         });
 
-        res.status(201).json(newStore);
+        res.status(201).json(maskStoreSecrets(newStore));
     } catch (error) {
         console.error("Create store error:", error);
         res.status(500).json({ error: 'Failed to create store' });
@@ -1968,9 +2009,17 @@ router.put('/:id', async (req, res) => {
         }
 
 
+        // #66: domain verification status is SERVER-controlled — the client can never set
+        // it. We compute any status change here and apply it after stripping client input.
+        let applyDomainStatus = false;
+        let domainStatusOverride = null;
+        let domainVerifiedAtOverride = null;
+
         // ── Custom domain sanitization & validation ──────────────────────────
-        // Capture old domain BEFORE any changes so we can clean up Cloudflare
+        // Capture old domain + slug BEFORE any changes so we can clean up Cloudflare
+        // and invalidate the slug→domain redirect cache (audit #36).
         const _oldCustomDomain = store.customDomain || null;
+        const _oldSlug = store.slug;
         if (req.body.customDomain !== undefined) {
             let domain = (req.body.customDomain || '').trim().toLowerCase();
             // Strip protocol (http:// or https://)
@@ -2002,14 +2051,16 @@ router.put('/:id', async (req, res) => {
                     if (existingDomain) {
                         return res.status(400).json({ error: 'This domain is already connected to another store.' });
                     }
-                    // Reset verification status when domain changes
-                    req.body.domainStatus = 'pending';
-                    req.body.domainVerifiedAt = null;
+                    // Reset verification status when the domain changes (server-controlled).
+                    applyDomainStatus = true;
+                    domainStatusOverride = 'pending';
+                    domainVerifiedAtOverride = null;
                 }
             } else {
                 // User is clearing the domain
-                req.body.domainStatus = null;
-                req.body.domainVerifiedAt = null;
+                applyDomainStatus = true;
+                domainStatusOverride = null;
+                domainVerifiedAtOverride = null;
             }
             req.body.customDomain = domain || null;
         }
@@ -2023,6 +2074,21 @@ router.put('/:id', async (req, res) => {
         delete updates._isBasicDetails;
         delete updates.isBasicDetailsPage;
         delete updates._source;
+        // #66: strip the server-controlled fields so the client can never self-verify a
+        // domain or tamper with view counts, then re-apply the status the SERVER decided.
+        delete updates.domainStatus;
+        delete updates.domainVerifiedAt;
+        delete updates.views;
+        delete updates.categoryIdsSyncedAt;
+        if (applyDomainStatus) {
+            updates.domainStatus = domainStatusOverride;
+            updates.domainVerifiedAt = domainVerifiedAtOverride;
+        }
+        // #67: merge payment secrets so a masked/blank value echoed back never wipes the
+        // stored secret, and no raw secret is accepted blindly.
+        if (updates.paymentConfig !== undefined) {
+            updates.paymentConfig = mergePaymentConfig(store.paymentConfig, updates.paymentConfig);
+        }
         // Login can't be required at checkout when there is no way to log in
         if (updates.customerAuthConfig !== undefined) {
             updates.customerAuthConfig = normalizeCustomerAuthConfig(updates.customerAuthConfig);
@@ -2034,6 +2100,15 @@ router.put('/:id', async (req, res) => {
         // the store owner swaps or removes an image from store settings.
 
         await store.update(updates);
+
+        // ── Invalidate the slug→domain redirect cache (audit #36) ─────────────────
+        // If the custom domain, its verification status, or the slug changed, drop the
+        // cached /store/:slug redirect immediately so a removed/changed domain stops
+        // (or starts) redirecting at once instead of lingering for the cache TTL.
+        if (updates.customDomain !== undefined || updates.domainStatus !== undefined || updates.slug !== undefined) {
+            slugDomainCache.invalidate(_oldSlug);
+            slugDomainCache.invalidate(store.slug);
+        }
 
         // Converted stores: keep category ids in step with the names just saved
         const CATEGORY_FIELDS = ['categories', 'categoryImages', 'hiddenCategories', 'categoryDetails', 'subcategories'];
@@ -2059,7 +2134,7 @@ router.put('/:id', async (req, res) => {
             }
         }
 
-        res.json(store);
+        res.json(maskStoreSecrets(store)); // #67 — never echo payment secrets back
     } catch (error) {
         res.status(500).json({ error: 'Failed to update store' });
     }
@@ -2133,7 +2208,7 @@ router.post('/:id/verify-domain', auth, async (req, res) => {
                             method = 'A';
                             details = `A record verified: ${d} → ${domainIPs[0]} ✓`;
                         } else if (!details) {
-                            details = `A record for ${d} points to "${domainIPs[0]}" instead of our server (${targetIPs[0] || targetDomain}). Please update your A record.`;
+                            details = `A record for ${d} points to "${domainIPs[0]}" instead of our server (${targetIPs[0] || displayTarget}). Please update your A record.`;
                         }
                     }
                 } catch (aErr) { /* domain not resolvable yet */ }
@@ -2150,6 +2225,10 @@ router.post('/:id/verify-domain', auth, async (req, res) => {
             domainStatus: verified ? 'verified' : 'failed',
             domainVerifiedAt: verified ? new Date() : store.domainVerifiedAt
         });
+
+        // Verification flips whether /store/:slug should redirect — drop the cached
+        // entry so the change takes effect immediately (audit #36).
+        slugDomainCache.invalidate(store.slug);
 
         // Bust the in-memory CORS cache in index.js so the newly verified domain
         // is accepted immediately (without waiting for the 60-second TTL to expire).
@@ -2192,6 +2271,9 @@ router.delete('/:id/domain', auth, async (req, res) => {
             domainStatus: null,
             domainVerifiedAt: null
         });
+
+        // Stop the /store/:slug → custom-domain redirect immediately (audit #36).
+        slugDomainCache.invalidate(store.slug);
 
         res.json({ success: true, message: 'Custom domain removed successfully.' });
     } catch (error) {

@@ -2,6 +2,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const router = express.Router();
 const auth = require('../middleware/auth');
+const requireCapability = require('../middleware/requireCapability');
 const User = require('../models/User');
 const AccountDeletion = require('../services/AccountDeletion');
 const logActivity = require('../utils/logger');
@@ -35,7 +36,7 @@ router.get('/deletion', async (req, res) => {
 });
 
 // POST /api/account/deletion { password }: schedule deletion of the whole workspace in 30 days
-router.post('/deletion', async (req, res) => {
+router.post('/deletion', requireCapability('account:delete'), async (req, res) => {
     try {
         const user = await loadOwner(req, res);
         if (!user) return;
@@ -55,7 +56,7 @@ router.post('/deletion', async (req, res) => {
 });
 
 // DELETE /api/account/deletion: cancel a scheduled deletion
-router.delete('/deletion', async (req, res) => {
+router.delete('/deletion', requireCapability('account:delete'), async (req, res) => {
     try {
         const user = await loadOwner(req, res);
         if (!user) return;

@@ -7,6 +7,7 @@ import { useUI } from '../context/UIContext';
 import AdminHeader from '../components/AdminHeader';
 import ThemeToggle from '../components/ThemeToggle';
 import { formatDateTime } from '../utils/dateFormat';
+import { useLatest } from '../utils/useLatest';
 
 const AdminMessages = () => {
     const { user } = useAuth();
@@ -19,27 +20,55 @@ const AdminMessages = () => {
     const [searchQuery, setSearchQuery] = useState('');
     const [filterStatus, setFilterStatus] = useState('all'); // 'all', 'unread', 'read'
 
-    const fetchMessages = async () => {
+    const [hasMore, setHasMore] = useState(false);
+    const [unreadCount, setUnreadCount] = useState(0);
+    const latest = useLatest();
+
+    // The server sends one page; search and the status filter run there so older messages are found too
+    const fetchMessages = async (before) => {
+        const isLatest = latest.next();
         try {
-            const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/contact`);
-            setMessages(res.data);
+            const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/contact`, {
+                params: {
+                    q: searchQuery.trim() || undefined,
+                    status: filterStatus === 'all' ? undefined : filterStatus,
+                    before
+                }
+            });
+            if (!isLatest()) return;
+            setMessages(prev => before ? [...prev, ...res.data] : res.data);
+            setHasMore(res.headers['x-has-more'] === 'true');
             setLoading(false);
         } catch (err) {
+            if (!isLatest()) return;
             console.error('Failed to fetch messages:', err);
             setLoading(false);
             showToast({ type: 'error', title: 'Error', message: 'Failed to load messages' });
         }
     };
 
+    const fetchUnreadCount = async () => {
+        try {
+            const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/contact/unread-count`);
+            setUnreadCount(res.data.count);
+        } catch (err) {
+            console.error('Failed to fetch unread count:', err);
+        }
+    };
+
+    useEffect(() => { fetchUnreadCount(); }, []);
+
     useEffect(() => {
-        fetchMessages();
-    }, []);
+        const timer = setTimeout(() => fetchMessages(), searchQuery ? 300 : 0);
+        return () => clearTimeout(timer);
+    }, [searchQuery, filterStatus]);
 
     const handleToggleRead = async (id, currentStatus) => {
         try {
             const newStatus = currentStatus === 'read' ? 'unread' : 'read';
             await axios.put(`${import.meta.env.VITE_API_URL}/api/contact/${id}`, { status: newStatus });
-            setMessages(messages.map(m => m.id === id ? { ...m, status: newStatus } : m));
+            setMessages(prev => prev.map(m => m.id === id ? { ...m, status: newStatus } : m));
+            fetchUnreadCount();
             if(newStatus === 'read') {
                 // optional success toast for explicit marking
             }
@@ -53,7 +82,8 @@ const AdminMessages = () => {
         
         try {
             await axios.delete(`${import.meta.env.VITE_API_URL}/api/contact/${id}`);
-            setMessages(messages.filter(m => m.id !== id));
+            setMessages(prev => prev.filter(m => m.id !== id));
+            fetchUnreadCount();
             if (selectedMessageId === id) setSelectedMessageId(null);
             showToast({ type: 'success', title: 'Deleted', message: 'Message removed permanently.' });
         } catch (err) {
@@ -63,8 +93,8 @@ const AdminMessages = () => {
 
     const filteredMessages = useMemo(() => {
         return messages.filter(msg => {
-            const matchesSearch = (msg.name || '').toLowerCase().includes(searchQuery.toLowerCase()) || 
-                                  (msg.email || '').toLowerCase().includes(searchQuery.toLowerCase());
+            const matchesSearch = (msg.name || '').toLowerCase().includes(searchQuery.trim().toLowerCase()) || 
+                                  (msg.email || '').toLowerCase().includes(searchQuery.trim().toLowerCase());
             const matchesFilter = filterStatus === 'all' ? true : msg.status === filterStatus;
             return matchesSearch && matchesFilter;
         });
@@ -106,9 +136,9 @@ const AdminMessages = () => {
                             <div className="flex items-center justify-between">
                                 <h1 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
                                     Support Inquiries
-                                    {messages.filter(m => m.status === 'unread').length > 0 && (
+                                    {unreadCount > 0 && (
                                         <span className="bg-indigo-500 text-white text-xs font-bold px-2 py-0.5 rounded-full">
-                                            {messages.filter(m => m.status === 'unread').length} New
+                                            {unreadCount} New
                                         </span>
                                     )}
                                 </h1>
@@ -178,6 +208,14 @@ const AdminMessages = () => {
                                         </div>
                                     </div>
                                 ))
+                            )}
+                            {hasMore && messages.length > 0 && (
+                                <button
+                                    onClick={() => fetchMessages(messages[messages.length - 1].createdAt)}
+                                    className="w-full py-2 rounded-xl text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/10"
+                                >
+                                    Load older messages
+                                </button>
                             )}
                         </div>
                     </div>

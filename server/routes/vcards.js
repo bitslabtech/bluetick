@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const Vcard = require('../models/Vcard');
 const User = require('../models/User');
+const { getPlatformOwner } = require('../utils/platformAccount');
 const Plan = require('../models/Plan');
 const VcardEnquiry = require('../models/VcardEnquiry');
 const VcardViewLog = require('../models/VcardViewLog');
@@ -105,7 +106,7 @@ router.get('/public/:slug', async (req, res) => {
         }
 
         const Settings = require('../models/Settings');
-        const adminUser = await User.findOne({ where: { isAdmin: true } });
+        const adminUser = await getPlatformOwner();
         if (adminUser) {
             const adminSettings = await Settings.findOne({ where: { userId: adminUser.id } });
             responseData.appName = adminSettings?.appName || 'OneDash';

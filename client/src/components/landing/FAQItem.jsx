@@ -1,3 +1,4 @@
+import { useState } from 'react';
 const FAQItem = ({ faq }) => {
     const [isOpen, setIsOpen] = useState(false);
 

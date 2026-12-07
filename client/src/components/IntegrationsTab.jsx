@@ -9,12 +9,18 @@ import {
 } from 'lucide-react';
 import { useUI } from '../context/UIContext';
 import { useAuth } from '../context/AuthContext';
+import { CAPABILITIES } from '../utils/capabilities';
 import ApiDocs from './ApiDocs';
 import { formatDate, formatDateTime, formatTime } from '../utils/dateFormat';
 
 const IntegrationsTab = () => {
     const { showToast, showModal } = useUI();
-    const { user } = useAuth();
+    const { can } = useAuth();
+    // #62 — gate the sensitive actions from the server-sent capability map, so a team member
+    // who can VIEW this page (menu_integrations) but can't manage keys/webhooks doesn't get
+    // buttons that only 403 on click. The server still enforces these regardless.
+    const canManageKeys = can(CAPABILITIES.APIKEYS);
+    const canManageWebhooks = can(CAPABILITIES.INTEGRATIONS);
     const [activeSection, setActiveSection] = useState('connectors'); // 'connectors', 'keys', 'webhooks'
     const [loading, setLoading] = useState(true);
     
@@ -85,8 +91,9 @@ const IntegrationsTab = () => {
     // API KEY HANDLERS
     // ===================================
     const handleGenerateKey = async () => {
+        if (!canManageKeys) return showToast({ type: 'error', message: 'Your role does not allow managing API keys. Please ask the account owner.' });
         if (!newKeyLabel.trim()) return showToast({ type: 'error', message: 'Please provide a label for the key.' });
-        
+
         setIsGeneratingKey(true);
         try {
             const res = await axios.post(`${import.meta.env.VITE_API_URL}/api/integrations/keys`, 
@@ -133,6 +140,7 @@ const IntegrationsTab = () => {
     };
 
     const handleRevokeKey = async (id) => {
+        if (!canManageKeys) return showToast({ type: 'error', message: 'Your role does not allow managing API keys. Please ask the account owner.' });
         showModal({
             type: 'warning',
             title: 'Revoke API Key',
@@ -155,6 +163,7 @@ const IntegrationsTab = () => {
     // WEBHOOK HANDLERS
     // ===================================
     const handleCreateWebhook = async () => {
+        if (!canManageWebhooks) return showToast({ type: 'error', message: 'Your role does not allow managing webhooks. Please ask the account owner.' });
         if (!newWebhookUrl) return showToast({ type: 'error', message: 'Webhook URL is required.' });
         if (!newWebhookUrl.startsWith('https://')) return showToast({ type: 'error', message: 'URL must use HTTPS for security.' });
         
@@ -175,6 +184,7 @@ const IntegrationsTab = () => {
     };
 
     const handleDeleteWebhook = async (id) => {
+        if (!canManageWebhooks) return showToast({ type: 'error', message: 'Your role does not allow managing webhooks. Please ask the account owner.' });
         try {
             await axios.delete(`${import.meta.env.VITE_API_URL}/api/integrations/webhooks/${id}`);
             setWebhooks(webhooks.filter(w => w.id !== id));
@@ -348,10 +358,11 @@ const IntegrationsTab = () => {
                                         onChange={(e) => setNewKeyLabel(e.target.value)}
                                         className="flex-1 bg-slate-50 dark:bg-black/20 border border-slate-200 dark:border-white/10 rounded-xl px-4 py-2.5 font-medium text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500 focus:outline-none"
                                     />
-                                    <button 
+                                    <button
                                         onClick={handleGenerateKey}
-                                        disabled={isGeneratingKey}
-                                        className="px-4 md:px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl shadow-lg shadow-indigo-500/30 font-semibold transition-all flex items-center justify-center gap-2 whitespace-nowrap"
+                                        disabled={isGeneratingKey || !canManageKeys}
+                                        title={!canManageKeys ? 'Your role does not allow managing API keys. Ask the account owner.' : undefined}
+                                        className="px-4 md:px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl shadow-lg shadow-indigo-500/30 font-semibold transition-all flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none"
                                     >
                                         {isGeneratingKey ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
                                         Create Secret Key
@@ -520,10 +531,11 @@ const IntegrationsTab = () => {
                                     </div>
 
                                     <div className="pt-2">
-                                        <button 
+                                        <button
                                             onClick={handleCreateWebhook}
-                                            disabled={isCreatingWebhook}
-                                            className="px-4 md:px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl shadow-lg shadow-indigo-500/30 font-semibold transition-all flex items-center justify-center gap-2"
+                                            disabled={isCreatingWebhook || !canManageWebhooks}
+                                            title={!canManageWebhooks ? 'Your role does not allow managing webhooks. Ask the account owner.' : undefined}
+                                            className="px-4 md:px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl shadow-lg shadow-indigo-500/30 font-semibold transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none"
                                         >
                                             {isCreatingWebhook ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
                                             Add Webhook

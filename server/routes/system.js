@@ -1180,42 +1180,8 @@ router.post('/actions/:action', superAdmin, async (req, res) => {
     }
 });
 
-// ─── GET /manual-payment-config ── Authenticated: Checkout fetches bank details ─
-router.get('/manual-payment-config', auth, async (req, res) => {
-    try {
-        const config = await SystemConfig.getConfig();
-        const mp = config.settings?.manualPayment || {};
-        res.json({ manualPayment: mp });
-    } catch (err) {
-        console.error('Get Manual Payment Config Error:', err);
-        res.status(500).json({ error: err.message });
-    }
-});
-
-// ─── PUT /manual-payment-config ── Admin: Update bank details ─────────────────
-router.put('/manual-payment-config', ...superAdmin, async (req, res) => {
-    try {
-        const { enabled, accountName, accountNumber, ifscCode, bankName, upiId, instructions } = req.body;
-        const config = await SystemConfig.getConfig();
-        const existingSettings = config.settings || {};
-        config.settings = {
-            ...existingSettings,
-            manualPayment: {
-                enabled: Boolean(enabled),
-                accountName: accountName || '',
-                accountNumber: accountNumber || '',
-                ifscCode: ifscCode || '',
-                bankName: bankName || '',
-                upiId: upiId || '',
-                instructions: instructions || ''
-            }
-        };
-        await config.save();
-        res.json({ success: true, manualPayment: config.settings.manualPayment });
-    } catch (err) {
-        console.error('Update Manual Payment Config Error:', err);
-        res.status(500).json({ error: err.message });
-    }
-});
+// (#41) Removed a duplicate GET/PUT /manual-payment-config pair that was defined again here.
+// Express uses the FIRST registered handler for each route, so these later duplicates never ran —
+// the live definitions are the GET (cached config) and PUT earlier in this file.
 
 module.exports = router;

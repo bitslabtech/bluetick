@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
+import { useLatest } from '../utils/useLatest';
 import { toast } from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
 import { useUI } from '../context/UIContext';
@@ -53,6 +54,8 @@ const WhatsAppInbox = () => {
     const [conversations, setConversations] = useState([]);
     const [selectedChat, setSelectedChat] = useState(null);
     const [messages, setMessages] = useState([]);
+    const [hasOlder, setHasOlder] = useState(false);
+    const [loadingOlder, setLoadingOlder] = useState(false);
     const [loadingMessages, setLoadingMessages] = useState(false);
     const [inputText, setInputText] = useState('');
     const [loading, setLoading] = useState(true);
@@ -157,6 +160,10 @@ const WhatsAppInbox = () => {
     // Refs
     const messagesEndRef = useRef(null);
     const messagesContainerRef = useRef(null);
+    const prependHeightRef = useRef(null);  // scroll height before older messages are added
+    const conversationsRequest = useLatest();
+    const messagesRequest = useLatest();
+    const headerRequest = useLatest();
     const conversationsRef = useRef([]);
     const selectedChatRef = useRef(null);   // always reflects latest selectedChat without stale closure
     const inputRef = useRef(null);
@@ -355,6 +362,7 @@ const WhatsAppInbox = () => {
     // Fetch messages and contact groups when chat opens
     useEffect(() => {
         if (selectedChat) {
+            const isLatestHeader = headerRequest.next();
             if (selectedChat.id !== prevChatIdRef.current) {
                 isInitialChatLoad.current = true;
                 prevChatIdRef.current = selectedChat.id;
@@ -367,9 +375,11 @@ const WhatsAppInbox = () => {
                 fetchMessages(selectedChat.id);
                 // Fetch groups for header
                 axios.get(`${API_BASE}/api/whatsapp/chat/conversations/${selectedChat.id}/contact`).then(res => {
+                    if (!isLatestHeader()) return;
                     setHeaderGroups(res.data.tags || []);
                     setHeaderContactId(res.data.id);
                 }).catch(() => {
+                    if (!isLatestHeader()) return;
                     setHeaderGroups([]);
                     setHeaderContactId(null);
                 });
@@ -378,10 +388,23 @@ const WhatsAppInbox = () => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [selectedChat?.id]);
 
+    // Older messages were added above: keep the reader on the same message
+    useLayoutEffect(() => {
+        const container = messagesContainerRef.current;
+        if (container && prependHeightRef.current !== null) {
+            container.scrollTop += container.scrollHeight - prependHeightRef.current;
+        }
+    }, [messages]);
+
     // Scroll to bottom on new messages or chat change
     useEffect(() => {
         const container = messagesContainerRef.current;
         if (!container) return;
+
+        if (prependHeightRef.current !== null) {
+            prependHeightRef.current = null;
+            return;
+        }
 
         if (isInitialChatLoad.current && messages.length > 0) {
             scrollToBottom('auto');
@@ -463,6 +486,7 @@ const WhatsAppInbox = () => {
 
     // ── API calls ──────────────────────────────────────────────────────────
     const fetchConversations = async (searchStr = searchQuery, filterStr = activeFilter) => {
+        const isLatest = conversationsRequest.next();
         try {
             const res = await axios.get(`${API_BASE}/api/whatsapp/chat/conversations`, {
                 params: {
@@ -472,13 +496,14 @@ const WhatsAppInbox = () => {
                     limit: 300
                 }
             });
+            if (!isLatest()) return;
             setConversations(res.data);
             conversationsRef.current = res.data;
             // Update mine count
             const myId = user?.id;
             setMineCount(res.data.filter(c => c.assignedTo === myId).length);
-        } catch (err) { console.error('Failed to fetch conversations:', err); }
-        finally { setLoading(false); }
+        } catch (err) { if (isLatest()) console.error('Failed to fetch conversations:', err); }
+        finally { if (isLatest()) setLoading(false); }
     };
 
     // Refetch conversations when search or filter change
@@ -490,7 +515,33 @@ const WhatsAppInbox = () => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [searchQuery, activeFilter]);
 
+    // Long chats load the recent part first; older pages come on request.
+    const loadOlderMessages = async () => {
+        const chatId = selectedChat?.id;
+        const oldest = messages[0]?.timestamp;
+        if (!chatId || !oldest || loadingOlder) return;
+        setLoadingOlder(true);
+        const sameVisit = messagesRequest.watch();
+        try {
+            // +1ms and de-duplicate, so messages sharing the oldest timestamp aren't skipped
+            const before = new Date(new Date(oldest).getTime() + 1).toISOString();
+            const res = await axios.get(`${API_BASE}/api/whatsapp/chat/conversations/${chatId}/messages`, { params: { before, limit: 100 } });
+            if (!sameVisit()) return;
+            const known = new Set(messages.map(m => m.id));
+            const older = res.data.filter(m => !known.has(m.id));
+            setHasOlder(older.length > 0 && res.headers['x-has-more'] === 'true');
+            if (older.length === 0) return;
+            prependHeightRef.current = messagesContainerRef.current?.scrollHeight ?? null;
+            setMessages(prev => [...older, ...prev]);
+        } catch (err) { console.error('Failed to fetch older messages:', err); }
+        finally { if (sameVisit()) setLoadingOlder(false); }
+    };
+
     const fetchMessages = async (chatId) => {
+        const isLatest = messagesRequest.next();
+        setHasOlder(false);
+        setLoadingOlder(false);
+        prependHeightRef.current = null;
         if (typeof chatId === 'string' && chatId.startsWith('new-')) {
             setMessages([]);
             setLoadingMessages(false);
@@ -499,8 +550,10 @@ const WhatsAppInbox = () => {
         setLoadingMessages(true);
         setMessages([]);
         try {
-            const res = await axios.get(`${API_BASE}/api/whatsapp/chat/conversations/${chatId}/messages`);
+            const res = await axios.get(`${API_BASE}/api/whatsapp/chat/conversations/${chatId}/messages`, { params: { sinceDays: 30, limit: 100 } });
+            if (!isLatest()) return;
             setMessages(res.data);
+            setHasOlder(res.headers['x-has-more'] === 'true');
             const conv = conversationsRef.current.find(c => c.id === chatId);
             if (conv?.unreadCount > 0) {
                 await axios.post(`${API_BASE}/api/whatsapp/chat/conversations/${chatId}/read`, {});
@@ -508,7 +561,7 @@ const WhatsAppInbox = () => {
                 window.dispatchEvent(new Event('whatsapp_unread_update'));
             }
         } catch (err) { console.error('Failed to fetch messages:', err); }
-        finally { setLoadingMessages(false); }
+        finally { if (isLatest()) setLoadingMessages(false); }
     };
 
     const fetchQuickReplies = async () => {
@@ -960,10 +1013,6 @@ const WhatsAppInbox = () => {
                 mediaUrl: fileToUpload.url,
                 mediaType: fileToUpload.mediaType,
                 caption: captionToSend
-            }, {
-                headers: {
-                    Authorization: `Bearer ${user?.token || localStorage.getItem('token')}`
-                }
             });
             setMessages(prev => [...prev, res.data]);
             notifyIfFailed(res.data);
@@ -1507,7 +1556,20 @@ const WhatsAppInbox = () => {
                                         <div className="w-72 h-20 bg-[#d9fdd3] dark:bg-[#005c4b] rounded-2xl rounded-tr-sm shadow-sm" />
                                     </div>
                                 </div>
-                            ) : messagesWithDateSeparators.map((item, i) => {
+                            ) : <>
+                            {hasOlder && (
+                                <div className="flex justify-center mb-2">
+                                    <button
+                                        type="button"
+                                        onClick={loadOlderMessages}
+                                        disabled={loadingOlder}
+                                        className="bg-white dark:bg-[#202c33] text-slate-600 dark:text-slate-300 text-xs font-semibold px-4 py-1.5 rounded-full shadow-sm disabled:opacity-60"
+                                    >
+                                        {loadingOlder ? 'Loading…' : 'Load earlier messages'}
+                                    </button>
+                                </div>
+                            )}
+                            {messagesWithDateSeparators.map((item, i) => {
                                 // Date separator
                                 if (item.type === 'date') return (
                                     <div key={`date-${i}`} className="flex justify-center my-3">
@@ -1821,6 +1883,7 @@ const WhatsAppInbox = () => {
                                     </div>
                                 );
                             })}
+                            </>}
                             <div ref={messagesEndRef} />
                         </div>
 

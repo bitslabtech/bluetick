@@ -4,17 +4,18 @@ const { fetchPhoneDetails, findPhoneNumberId, applyPhoneDetails } = require('../
 const router = express.Router();
 const axios = require('axios');
 const auth = require('../middleware/auth');
+const requireCapability = require('../middleware/requireCapability');
 const User = require('../models/User');
 const { hasMetaConsent, recordMetaConsent, MISSING_MESSAGE } = require('../utils/metaConsent');
 
 // POST /api/whatsapp/exchange-token
 // Exchanges the Facebook OAuth code for a System User Access Token and retrieves the WABA ID
-router.post('/exchange-token', auth, async (req, res) => {
+router.post('/exchange-token', auth, requireCapability('integrations:manage'), async (req, res) => {
     try {
         const { code, hintWabaId, hintPhoneNumberId } = req.body;
         console.log('[WA DEBUG] ========== /exchange-token START ==========');
         console.log('[WA DEBUG] User ID:', req.user?.id);
-        console.log('[WA DEBUG] Received code:', code ? `${code.substring(0, 20)}... (length: ${code.length})` : '(MISSING!)');
+        console.log('[WA DEBUG] Received code:', code ? `present (length: ${code.length})` : '(MISSING!)');
         console.log('[WA DEBUG] Hint WABA ID from browser postMessage:', hintWabaId || '(none)');
         console.log('[WA DEBUG] Hint Phone Number ID from browser postMessage:', hintPhoneNumberId || '(none)');
 
@@ -29,8 +30,9 @@ router.post('/exchange-token', auth, async (req, res) => {
 
         const clientId = process.env.FB_CLIENT_ID;
         const clientSecret = process.env.FB_CLIENT_SECRET;
-        console.log('[WA DEBUG] FB_CLIENT_ID:', clientId ? `${clientId.substring(0, 8)}...` : '(MISSING!)');
-        console.log('[WA DEBUG] FB_CLIENT_SECRET:', clientSecret ? `${clientSecret.substring(0, 8)}...` : '(MISSING!)');
+        // Never log any part of the client id/secret — presence only.
+        console.log('[WA DEBUG] FB_CLIENT_ID:', clientId ? 'present' : '(MISSING!)');
+        console.log('[WA DEBUG] FB_CLIENT_SECRET:', clientSecret ? 'present' : '(MISSING!)');
 
         if (!clientId || !clientSecret) {
             console.error("[WA DEBUG] ❌ Missing FB_CLIENT_ID or FB_CLIENT_SECRET in .env");
@@ -536,7 +538,7 @@ router.get('/status', auth, async (req, res) => {
 
 // DELETE /api/whatsapp/disconnect
 // Disconnects WhatsApp by clearing Meta tokens and WABA ID
-router.delete('/disconnect', auth, async (req, res) => {
+router.delete('/disconnect', auth, requireCapability('integrations:manage'), async (req, res) => {
     try {
         const user = await User.findByPk(req.user.id);
         if (!user) {
@@ -591,7 +593,7 @@ router.delete('/disconnect', auth, async (req, res) => {
 // One-shot repair: if a user completed Embedded Signup but their Settings table is missing
 // the phone number ID or access token (due to the old overwrite-with-empty bug), this
 // endpoint re-syncs the User model data into Settings without requiring a full re-connect.
-router.post('/heal-settings', auth, async (req, res) => {
+router.post('/heal-settings', auth, requireCapability('integrations:manage'), async (req, res) => {
     try {
         const user = await User.findByPk(req.user.id);
         if (!user) return res.status(404).json({ error: 'User not found' });
@@ -666,7 +668,7 @@ router.post('/heal-settings', auth, async (req, res) => {
 // One-shot repair: registers the phone number on the Cloud API for customers
 // who are stuck in "Pending" status without needing to redo Embedded Signup.
 // Uses the same PIN strategy as /exchange-token: last 6 digits of display phone number.
-router.post('/register-phone', auth, async (req, res) => {
+router.post('/register-phone', auth, requireCapability('integrations:manage'), async (req, res) => {
     try {
         const user = await User.findByPk(req.user.id);
         if (!user) return res.status(404).json({ error: 'User not found' });

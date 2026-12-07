@@ -72,9 +72,7 @@ const AiBotSettings = () => {
     useEffect(() => {
         const fetchConfig = async () => {
             try {
-                const res = await axios.get('/api/addons/my/ai_bot/config', {
-                    headers: { Authorization: `Bearer ${token}` }
-                });
+                const res = await axios.get('/api/addons/my/ai_bot/config');
                 setConfig(prev => ({ ...prev, ...res.data }));
                 setHasAddon(true);
             } catch (err) {
@@ -98,9 +96,7 @@ const AiBotSettings = () => {
         e.preventDefault();
         setSaving(true);
         try {
-            await axios.put('/api/addons/my/ai_bot/config', config, {
-                headers: { Authorization: `Bearer ${token}` }
-            });
+            await axios.put('/api/addons/my/ai_bot/config', config);
             toast.success("Settings saved successfully!");
         } catch (err) {
             toast.error(err.response?.data?.error || "Failed to save settings");
@@ -342,7 +338,7 @@ const AiBotSettings = () => {
                                         const fd = new FormData();
                                         fd.append('file', file);
                                         const res = await axios.post('/api/addons/my/ai_bot/parse-knowledge-file', fd, {
-                                            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'multipart/form-data' }
+                                            headers: { 'Content-Type': 'multipart/form-data' }
                                         });
                                         if (res.data?.text) {
                                             const separator = config.knowledgeBase?.trim() ? '\n\n--- Imported from: ' + file.name + ' ---\n\n' : '';
