@@ -1,7 +1,6 @@
 const crypto = require('crypto');
 const ApiKey = require('../models/ApiKey');
 const User = require('../models/User');
-const Plan = require('../models/Plan');
 
 module.exports = async function (req, res, next) {
     const apiKeyRaw = req.header('x-api-key');
@@ -28,10 +27,13 @@ module.exports = async function (req, res, next) {
         }
 
         // ─── Subscription Checks ───────────────────────────────────────────────
+        // Resolve by plan id (rename-safe) and use the workspace OWNER's plan for
+        // team members (H5), not the member's own leftover sign-up plan.
+        const { getAccountPlan } = require('../services/accountPlan');
+        const acct = await getAccountPlan(dbUser);
 
         // 1. Check plan allows API access
-        const plan = await Plan.findOne({ where: { name: dbUser.plan } });
-        if (!plan || !plan.allowApiAccess) {
+        if (!acct.plan || !acct.plan.allowApiAccess) {
             return res.status(403).json({
                 error: 'Your current subscription plan does not include Developer API access. Please upgrade.',
                 code: 'PLAN_NO_API_ACCESS'
@@ -39,19 +41,19 @@ module.exports = async function (req, res, next) {
         }
 
         // 2. Check subscription is active (handles manual suspensions)
-        if (dbUser.planStatus && dbUser.planStatus !== 'Active') {
+        if (acct.planStatus && acct.planStatus !== 'Active') {
             return res.status(403).json({
-                error: `Your subscription is currently ${dbUser.planStatus}. Please contact support or renew your plan.`,
+                error: `Your subscription is currently ${acct.planStatus}. Please contact support or renew your plan.`,
                 code: 'PLAN_INACTIVE'
             });
         }
 
         // 3. Check subscription has not expired
-        if (dbUser.planExpiry && new Date(dbUser.planExpiry) < new Date()) {
+        if (acct.isExpired) {
             return res.status(403).json({
                 error: 'Your subscription has expired. Please renew your plan to continue using the API.',
                 code: 'PLAN_EXPIRED',
-                expiredAt: dbUser.planExpiry
+                expiredAt: acct.planExpiry
             });
         }
 

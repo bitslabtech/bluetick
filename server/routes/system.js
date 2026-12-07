@@ -413,8 +413,10 @@ router.post('/actions/:action', superAdmin, async (req, res) => {
                 
                 if (!targetUser) return res.status(404).json({ error: 'User not found' });
 
-                // Ensure a System CRM plan exists
-                let crmPlan = await Plan.findOne({ where: { name: 'System CRM' } });
+                // Ensure a System CRM plan exists. Resolve the internal plan by its
+                // flag (rename-safe, H6), falling back to the legacy name for old rows.
+                let crmPlan = await Plan.findOne({ where: { isInternal: true } })
+                    || await Plan.findOne({ where: { name: 'System CRM' } });
                 if (!crmPlan) {
                     crmPlan = await Plan.create({
                         name: 'System CRM',
@@ -425,12 +427,14 @@ router.post('/actions/:action', superAdmin, async (req, res) => {
                         templateLimit: 999,
                         teamMemberLimit: 999,
                         features: ['Unlimited'],
-                        isPublic: false // internal plan — never listed or sold
+                        isPublic: false, // internal plan — never listed or sold
+                        isInternal: true // marks it internal regardless of the name
                     });
                 }
 
-                // Upgrade User
-                targetUser.plan = 'System CRM';
+                // Upgrade User — write the canonical current name + id (dual-write hook also sets planId)
+                targetUser.plan = crmPlan.name;
+                targetUser.planId = crmPlan.id;
                 targetUser.aiTokenBalance = 999999999;
                 targetUser.isAdmin = false; // Ensure they are a STANDARD user so they can access the normal dashboard
                 await targetUser.save();
@@ -457,8 +461,10 @@ router.post('/actions/:action', superAdmin, async (req, res) => {
                 let existing = await User.findOne({ where: { email } });
                 if (existing) return res.status(400).json({ error: 'User with this email already exists.' });
 
-                // Ensure a System CRM plan exists
-                let crmPlan = await Plan.findOne({ where: { name: 'System CRM' } });
+                // Ensure a System CRM plan exists. Resolve the internal plan by its
+                // flag (rename-safe, H6), falling back to the legacy name for old rows.
+                let crmPlan = await Plan.findOne({ where: { isInternal: true } })
+                    || await Plan.findOne({ where: { name: 'System CRM' } });
                 if (!crmPlan) {
                     crmPlan = await Plan.create({
                         name: 'System CRM',
@@ -469,7 +475,8 @@ router.post('/actions/:action', superAdmin, async (req, res) => {
                         templateLimit: 999,
                         teamMemberLimit: 999,
                         features: ['Unlimited'],
-                        isPublic: false // internal plan — never listed or sold
+                        isPublic: false, // internal plan — never listed or sold
+                        isInternal: true // marks it internal regardless of the name
                     });
                 }
 
@@ -481,7 +488,8 @@ router.post('/actions/:action', superAdmin, async (req, res) => {
                     email,
                     phone,
                     password: hashedPassword,
-                    plan: 'System CRM',
+                    plan: crmPlan.name,
+                    planId: crmPlan.id,
                     aiTokenBalance: 999999999,
                     isAdmin: false // Ensure they are a STANDARD user
                 });
