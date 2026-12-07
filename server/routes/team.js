@@ -329,11 +329,16 @@ router.delete('/:id', auth, async (req, res) => {
         const targetMember = await User.findOne({ where: { id: req.params.id, parentUserId: req.user.id } });
         if (!targetMember) return res.status(404).json({ error: 'Member not found.' });
 
-        // Unlink them, reverting them to a solo Free plan
+        // No free tier (decision #1): unlink to a solo account with NO active plan.
+        // The save hook clears planId (the 'Free' sentinel resolves to no plan), and
+        // Expired status makes the checkout wall explicit — they must pick a plan
+        // (or a trial, if still eligible) to use the workspace on their own.
         targetMember.parentUserId = null;
         targetMember.teamRole = 'owner';
         targetMember.teamPermissions = [];
-        targetMember.plan = 'Free';
+        targetMember.plan = 'Free';           // canonical no-plan sentinel (planId → null via hook)
+        targetMember.planStatus = 'Expired';
+        targetMember.planExpiry = null;
         await targetMember.save();
 
         await logActivity(req, 'TEAM_MEMBER_REMOVED', `Removed ${targetMember.email} from the team.`);

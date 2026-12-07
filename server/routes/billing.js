@@ -278,7 +278,7 @@ const applyUpgrade = async (userId, targetPlan, extraTxnFields = {}) => {
                             if (referrer.techPartnerStatus !== 'approved') {
                                 for (const reward of (rules.referrerRewards || [])) {
                                     if (reward.type === 'validity_months') {
-                                        if (referrer.plan !== 'Free' && referrer.planExpiry) {
+                                        if (referrer.planId && referrer.planExpiry) {
                                             const d = new Date(referrer.planExpiry);
                                             d.setMonth(d.getMonth() + reward.value);
                                             referrer.planExpiry = d;
@@ -454,8 +454,9 @@ const applyUpgrade = async (userId, targetPlan, extraTxnFields = {}) => {
 // ─── Helper: calculate upgrade discount ─────────────────────────────────────
 
 const calculateUpgradeDiscount = async (user, targetPlan) => {
-    // If no active paid plan or no expiry date, no credit
-    if (!user.planExpiry || user.plan === 'Free' || user.planStatus !== 'Active') {
+    // If no active paid plan or no expiry date, no credit. No free tier: a real
+    // plan always carries a planId (backfilled), so "has a plan" == !!user.planId.
+    if (!user.planExpiry || !user.planId || user.planStatus !== 'Active') {
         return { creditAmount: 0, finalPrice: parseFloat(targetPlan.price), remainingDays: 0, currentPlanName: user.plan, totalDays: 0, dailyRate: 0, paidAmount: 0 };
     }
 
@@ -798,7 +799,7 @@ router.get('/calculate-upgrade/:planName', async (req, res) => {
             paidAmount: upgradeCalc.paidAmount,
             // New trial protection fields
             hasUsedTrial: user.hasUsedTrial || false,
-            isCurrentPlanPaid: user.planStatus === 'Active' && user.plan !== 'Free'
+            isCurrentPlanPaid: user.planStatus === 'Active' && !!user.planId
         });
     } catch (err) {
         console.error('Calculate Upgrade Error:', err);
@@ -878,7 +879,7 @@ router.post('/create-order', async (req, res) => {
             targetPlan.interval = pricing.interval;
 
             // Trial is NOT a paid subscription — trial users can freely pick any plan
-            const isMidSubscription = user.planStatus === 'Active' && user.plan !== 'Free' && (!user.planExpiry || new Date(user.planExpiry) > new Date());
+            const isMidSubscription = user.planStatus === 'Active' && !!user.planId && (!user.planExpiry || new Date(user.planExpiry) > new Date());
 
             // Use actual paid amount from last transaction for accurate downgrade comparison
             const lastTxn = await Transaction.findOne({
@@ -917,7 +918,7 @@ router.post('/create-order', async (req, res) => {
             orderNotes.interval = targetPlan.interval; // Track which interval was bought
 
             // Upgrade logic
-            if (isUpgrade && user.planStatus === 'Active' && user.planExpiry && user.plan !== 'Free') {
+            if (isUpgrade && user.planStatus === 'Active' && user.planExpiry && user.planId) {
                 const math = await calculateUpgradeDiscount(user, targetPlan);
                 finalPriceToCharge = math.finalPrice;
             }
@@ -1535,9 +1536,9 @@ router.post('/verify-payment', async (req, res) => {
 // Only superadmins can use it to manually grant plan access (e.g., for comped accounts, migrations).
 router.post('/upgrade', adminMiddleware, async (req, res) => {
     try {
-        const { planName, interval } = req.body;
-        const targetPlan = await Plan.findOne({ where: { name: planName } });
-        if (!targetPlan) return res.status(404).json({ error: `Plan '${planName}' not found.` });
+        const { planName, planId, interval } = req.body;
+        const targetPlan = await resolveTargetPlan({ planId, planName }); // id-first, rename-safe
+        if (!targetPlan) return res.status(404).json({ error: `Plan '${planName || planId}' not found.` });
 
         // Override price and interval based on selection
         if (interval === 'month' && targetPlan.monthlyPrice > 0) targetPlan.price = targetPlan.monthlyPrice;
@@ -1546,69 +1547,34 @@ router.post('/upgrade', adminMiddleware, async (req, res) => {
         if (interval) targetPlan.interval = interval;
 
         await applyUpgrade(req.user.id, targetPlan, { paymentGateway: 'admin_grant', amountPaid: 0 });
-        console.log(`[SECURITY] Admin ${req.user.id} manually granted ${planName} via /upgrade endpoint`);
-        res.json({ success: true, message: `Upgraded to ${planName}` });
+        console.log(`[SECURITY] Admin ${req.user.id} manually granted ${targetPlan.name} via /upgrade endpoint`);
+        res.json({ success: true, message: `Upgraded to ${targetPlan.name}` });
     } catch (err) {
         console.error('Upgrade Error:', err);
         res.status(500).json({ error: err.message });
     }
 });
 
-// POST /downgrade-to-free - User voluntarily cancels and drops to Free
+// POST /downgrade-to-free - retired (decision #1: no free tier)
+// There is no plan to downgrade TO. A paid subscription simply runs until its
+// expiry and then hits the checkout wall, so this no longer zeroes the plan
+// (which would strip paid days and force-wall the user immediately). The route
+// stays registered so any stale client/mobile call gets a clear message.
 router.post('/downgrade-to-free', async (req, res) => {
-    try {
-        const user = await User.findByPk(req.user.id);
-        if (!user) return res.status(404).json({ error: 'User not found' });
-
-        const previousPlan = user.plan;
-        const previousExpiry = user.planExpiry;
-
-        await user.update({
-            plan: 'Free',
-            planStatus: 'Active',
-            planExpiry: null
-        });
-
-        // MED-2 FIX: Log cancellation as a transaction record and alert admin
-        // Prevents silent cancellation via CSRF/XSS and gives admin visibility
-        try {
-            await Transaction.create({
-                userId: user.id,
-                amount: 0,
-                currency: 'INR',
-                planName: 'Free',
-                status: 'COMPLETED',
-                paymentGateway: 'system',
-                transactionReference: `downgrade_${Date.now()}`,
-                userName: user.name || null,
-                userEmail: user.email || null,
-                userPhone: user.phone || null,
-                manualPaymentNote: `User voluntarily downgraded from ${previousPlan} (expiry: ${previousExpiry ? new Date(previousExpiry).toISOString() : 'none'})`
-            });
-            await AdminNotification.create({
-                type: 'PLAN_CHANGE',
-                message: `Plan Cancellation: ${user.name || user.email} downgraded from ${previousPlan} to Free (had expiry: ${previousExpiry ? new Date(previousExpiry).toLocaleDateString() : 'none'})`,
-                data: { userId: user.id, previousPlan, previousExpiry }
-            });
-        } catch (logErr) {
-            console.error('[BILLING] Failed to log downgrade event:', logErr.message);
-        }
-
-        res.json({ success: true, message: 'Downgraded to Free plan' });
-    } catch (err) {
-        console.error('Downgrade Error:', err);
-        res.status(500).json({ error: err.message });
-    }
+    return res.status(400).json({
+        error: 'There is no free plan to switch to. Your current subscription stays active until it expires, after which you can choose a new plan.',
+        code: 'NO_FREE_TIER'
+    });
 });
 
 // POST /start-trial - Start trial for a specific plan
 router.post('/start-trial', async (req, res) => {
     try {
-        const { planName } = req.body;
-        const targetPlan = await Plan.findOne({ where: { name: planName } });
-        
+        const { planName, planId } = req.body;
+        const targetPlan = await resolveTargetPlan({ planId, planName }); // id-first, rename-safe
+
         if (!targetPlan) {
-            return res.status(404).json({ error: `Plan '${planName}' not found.` });
+            return res.status(404).json({ error: `Plan '${planName || planId}' not found.` });
         }
 
         const user = await User.findByPk(req.user.id);
@@ -1627,7 +1593,7 @@ router.post('/start-trial', async (req, res) => {
             return res.status(403).json({ error: 'You have already used a free trial on this account.' });
         }
 
-        if (user.planStatus === 'Active' && user.plan !== 'Free') {
+        if (user.planStatus === 'Active' && user.planId) {
             return res.status(403).json({ error: 'Cannot start a trial while on an active paid subscription.' });
         }
 
@@ -1666,7 +1632,7 @@ router.post('/start-trial', async (req, res) => {
             return res.status(403).json({ error: 'You have already used a free trial on this account.' });
         }
 
-        res.json({ success: true, message: `Started ${trialDays}-day free trial for ${planName} plan` });
+        res.json({ success: true, message: `Started ${trialDays}-day free trial for ${targetPlan.name} plan` });
     } catch (err) {
         console.error('Start Trial Error:', err);
         res.status(500).json({ error: err.message });
@@ -1774,7 +1740,7 @@ router.post('/manual-payment-request', async (req, res) => {
         let appliedDiscount = 0;
         let appliedCouponCode = null;
 
-        const isUpgrade = user.planStatus === 'Active' && user.planExpiry && user.plan !== 'Free';
+        const isUpgrade = user.planStatus === 'Active' && user.planExpiry && !!user.planId;
         let upgradeCreditApplied = false;
         if (isUpgrade) {
             const math = await calculateUpgradeDiscount(user, targetPlan);

@@ -239,7 +239,7 @@ function initScheduler() {
                 let userLastQuotaAlerts = user.lastQuotaAlerts || {};
 
                 // ─── 1. SUBSCRIPTION EXPIRY ALERTS ───
-                if (expiryTpl?.enabled && user.planExpiry && user.plan !== 'Free') {
+                if (expiryTpl?.enabled && user.planExpiry && user.planId) {
                     const expiryDate = new Date(user.planExpiry);
                     const daysLeft = Math.ceil((expiryDate - now) / (1000 * 60 * 60 * 24));
                     
@@ -661,7 +661,7 @@ function initScheduler() {
                     where: {
                         planStatus: 'Trial',
                         planExpiry: { [Op.between]: [windowStart, windowEnd] },
-                        plan: { [Op.ne]: 'Free' }
+                        planId: { [Op.ne]: null }
                     },
                     attributes: ['id', 'name', 'email', 'planExpiry']
                 });
