@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, Fragment } from 'react';
 import { createPortal } from 'react-dom';
 import DOMPurify from 'dompurify';
 import TrialBanner from '../components/TrialBanner';
@@ -32,6 +32,7 @@ const AdminUsers = () => {
     const [isViewModalOpen, setIsViewModalOpen] = useState(false);
     const [viewUserDetails, setViewUserDetails] = useState(null);
     const [detailsLoading, setDetailsLoading] = useState(false);
+    const [expandedTeam, setExpandedTeam] = useState(null);
 
     // Fetch Users
     useEffect(() => {
@@ -115,6 +116,28 @@ const AdminUsers = () => {
         (u.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
         (u.email || '').toLowerCase().includes(searchTerm.toLowerCase())
     );
+
+    // ── Team grouping (superadmin view) ──────────────────────────────────────
+    // The admin user list already carries parentUserId / teamRole / teamMemberDisabled,
+    // so we can show each owner's team without an extra request.
+    const isSearching = searchTerm.trim().length > 0;
+    const membersByOwner = {};
+    safeUsers.forEach(u => {
+        if (u.parentUserId) (membersByOwner[u.parentUserId] = membersByOwner[u.parentUserId] || []).push(u);
+    });
+    const planById = {}, planByName = {};
+    (Array.isArray(availablePlans) ? availablePlans : []).forEach(p => { planById[p.id] = p; planByName[p.name] = p; });
+    const seatInfo = (owner) => {
+        const plan = (owner.planId && planById[owner.planId]) || planByName[owner.plan];
+        const base = plan?.teamMemberLimit || 0;
+        const topupValid = owner.teamMemberTopupExpiry && new Date(owner.teamMemberTopupExpiry) > new Date();
+        const topup = topupValid ? (owner.extraTopupTeamMembers || 0) : 0;
+        return { used: (membersByOwner[owner.id] || []).length, limit: base + topup };
+    };
+    const ownerLabel = (id) => { const o = safeUsers.find(u => u.id === id); return o ? (o.company || o.name || o.email) : 'owner'; };
+    // When searching, keep the flat matched list (members included) so search still finds
+    // them; otherwise show owners/admins/solo at top level and tuck members into accordions.
+    const topLevelUsers = isSearching ? filteredUsers : filteredUsers.filter(u => !u.parentUserId);
 
     const handleImpersonate = async (targetUser) => {
         showModal({
@@ -252,16 +275,17 @@ const AdminUsers = () => {
                                 <th className="px-3 md:px-5 py-3 rounded-tl-xl">User</th>
                                 <th className="px-3 md:px-5 py-3 w-44 hidden md:table-cell">Plan</th>
                                 <th className="px-3 md:px-5 py-3 w-36 hidden lg:table-cell">Activity</th>
+                                <th className="px-3 md:px-5 py-3 w-40 hidden lg:table-cell">Team</th>
                                 <th className="px-3 md:px-5 py-3 w-[132px] sm:w-[250px] rounded-tr-xl"><span className="sr-only">Actions</span></th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-white/5 text-sm">
                             {loading ? (
-                                <tr><td colSpan="4" className="p-4 md:p-8 text-center text-slate-500">Loading users...</td></tr>
+                                <tr><td colSpan="5" className="p-4 md:p-8 text-center text-slate-500">Loading users...</td></tr>
                             ) : filteredUsers.length === 0 ? (
-                                <tr><td colSpan="4" className="p-4 md:p-8 text-center text-slate-500">No users found matching "{searchTerm}"</td></tr>
+                                <tr><td colSpan="5" className="p-4 md:p-8 text-center text-slate-500">No users found matching "{searchTerm}"</td></tr>
                             ) : (
-                                filteredUsers.map((u) => {
+                                topLevelUsers.map((u) => {
                                     const plan = availablePlans.find(p => p.name === u.plan);
                                     const colorMap = {
                                         blue: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:border-blue-900/50',
@@ -282,8 +306,47 @@ const AdminUsers = () => {
                                             {u.planStatus === 'Trial' && <span className="text-[9px] opacity-70">(Trial)</span>}
                                         </span>
                                     );
+                                    // Team data for this row (owner → seats + members; member → owner name)
+                                    const teamMembers = membersByOwner[u.id] || [];
+                                    const seats = seatInfo(u);
+                                    const isTeamOwner = !u.parentUserId && !u.isAdmin && teamMembers.length > 0;
+                                    const isExpanded = expandedTeam === u.id;
+                                    const accordion = (!isSearching && isExpanded && teamMembers.length > 0) ? (
+                                        <tr key={`${u.id}-team`} className="bg-slate-50/70 dark:bg-white/[0.02]">
+                                            <td colSpan="5" className="px-3 md:px-5 pb-3 pt-0">
+                                                <div className="rounded-lg border border-slate-200 dark:border-white/10 overflow-hidden">
+                                                    <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider font-bold text-slate-400 bg-white dark:bg-surface-dark">
+                                                        Team members · {seats.used}/{seats.limit} seat{seats.limit !== 1 ? 's' : ''}
+                                                    </div>
+                                                    {teamMembers.map(m => (
+                                                        <div key={m.id} className="flex items-center gap-3 px-3 py-2 border-t border-slate-100 dark:border-white/5">
+                                                            <div className="flex-1 min-w-0">
+                                                                <div className="flex items-center gap-2 flex-wrap">
+                                                                    <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">{m.name}</span>
+                                                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/10 text-slate-500 uppercase tracking-wide">{m.teamRole || 'member'}</span>
+                                                                    {m.teamMemberDisabled
+                                                                        ? <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-50 text-red-600 dark:bg-red-900/30 dark:text-red-400 font-bold uppercase">Disabled</span>
+                                                                        : <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-400 font-bold uppercase">Active</span>}
+                                                                </div>
+                                                                <div className="text-xs text-slate-500 truncate">{m.email} · Login: {m.lastLogin ? formatDate(m.lastLogin) : 'Never'}</div>
+                                                            </div>
+                                                            <button onClick={() => handleViewUser(m)} title="View" className="flex items-center gap-1.5 text-xs font-bold px-2.5 py-1.5 rounded-lg border bg-blue-50 text-blue-600 hover:bg-blue-100 border-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:hover:bg-blue-900/50 dark:border-blue-800 transition-colors">
+                                                                <Eye className="w-4 h-4" /> <span className="hidden sm:inline">View</span>
+                                                            </button>
+                                                            {m.status !== 'deleted' && (
+                                                                <button onClick={() => handleImpersonate(m)} title="Impersonate" className="flex items-center gap-1.5 text-xs font-bold px-2.5 py-1.5 rounded-lg border bg-amber-50 text-amber-700 hover:bg-amber-100 border-amber-200 dark:bg-amber-900/20 dark:text-amber-400 dark:hover:bg-amber-900/40 dark:border-amber-800/50 transition-colors">
+                                                                    <LogIn className="w-4 h-4" /> <span className="hidden sm:inline">Impersonate</span>
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    ) : null;
                                     return (
-                                        <tr key={u.id} className={`hover:bg-slate-50 dark:hover:bg-white/5 transition-colors ${u.status === 'deleted' ? 'opacity-50' : ''}`}>
+                                        <Fragment key={u.id}>
+                                        <tr className={`hover:bg-slate-50 dark:hover:bg-white/5 transition-colors ${u.status === 'deleted' ? 'opacity-50' : ''}`}>
                                             {/* User: name, email, company, role, consent */}
                                             <td className="px-3 md:px-5 py-3 min-w-0">
                                                 <div className="flex items-center gap-2 min-w-0">
@@ -294,6 +357,7 @@ const AdminUsers = () => {
                                                         </span>
                                                     )}
                                                     {u.status === 'deleted' && <span className="shrink-0 text-[10px] text-red-500 font-bold uppercase tracking-wider">Deleted</span>}
+                                                    {u.teamMemberDisabled && <span className="shrink-0 text-[10px] text-red-500 font-bold uppercase tracking-wider">Disabled</span>}
                                                 </div>
                                                 <div className="text-slate-500 text-xs mt-0.5 truncate" title={u.email}>{u.email}</div>
                                                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1 text-xs text-slate-500 dark:text-slate-400">
@@ -328,6 +392,26 @@ const AdminUsers = () => {
                                             <td className="px-3 md:px-5 py-3 hidden lg:table-cell text-xs text-slate-600 dark:text-slate-300">
                                                 <div className="text-[10px] uppercase tracking-wider font-bold text-slate-400">Last login</div>
                                                 <div className="mt-0.5">{u.lastLogin ? formatDate(u.lastLogin) : 'Never'}</div>
+                                            </td>
+
+                                            {/* Team: seat usage for owners (click to expand), owner for members */}
+                                            <td className="px-3 md:px-5 py-3 hidden lg:table-cell">
+                                                {u.parentUserId ? (
+                                                    <span className="inline-flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400" title={`Team member of ${ownerLabel(u.parentUserId)}`}>
+                                                        <Users className="w-3.5 h-3.5 shrink-0" /> <span className="truncate">{ownerLabel(u.parentUserId)}</span>
+                                                    </span>
+                                                ) : isTeamOwner ? (
+                                                    <button
+                                                        onClick={() => setExpandedTeam(isExpanded ? null : u.id)}
+                                                        className="inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-lg border bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-900/30 dark:text-indigo-300 dark:border-indigo-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors"
+                                                        title="View team members"
+                                                    >
+                                                        <Users className="w-3.5 h-3.5" /> {seats.used}/{seats.limit}
+                                                        {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                                                    </button>
+                                                ) : (
+                                                    <span className="text-xs text-slate-400 dark:text-slate-600">—</span>
+                                                )}
                                             </td>
 
                                             {/* Actions: View and Impersonate always visible, the rest in the menu */}
@@ -365,6 +449,8 @@ const AdminUsers = () => {
                                                 </div>
                                             </td>
                                         </tr>
+                                        {accordion}
+                                        </Fragment>
                                     );
                                 })
                             )}
