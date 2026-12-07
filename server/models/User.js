@@ -71,6 +71,18 @@ const User = sequelize.define('User', {
         type: DataTypes.JSON,
         defaultValue: []
     },
+    // Team member enable/disable: an owner can suspend a member's access without
+    // removing them from the workspace. Only meaningful on member rows (parentUserId set).
+    teamMemberDisabled: {
+        type: DataTypes.BOOLEAN,
+        defaultValue: false,
+        comment: 'If true, this team member is suspended by their owner: blocked at login and mid-session'
+    },
+    teamMemberDisabledAt: {
+        type: DataTypes.DATE,
+        allowNull: true,
+        comment: 'When the owner last disabled this team member (null when active)'
+    },
     inviteToken: {
         type: DataTypes.STRING,
         allowNull: true

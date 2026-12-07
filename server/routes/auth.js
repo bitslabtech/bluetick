@@ -796,6 +796,13 @@ async function handleLogin(req, res, { includeTokenInBody = false } = {}) {
             return res.status(400).json({ error: 'Invalid Credentials' });
         }
 
+        // Team enable/disable: a member suspended by their owner can't sign in.
+        if (user.parentUserId && user.teamMemberDisabled) {
+            const owner = await User.findByPk(user.parentUserId, { attributes: ['company', 'name'] });
+            const ownerLabel = (owner && (owner.company || owner.name)) || 'the account owner';
+            return res.status(403).json({ error: `Your access has been disabled by ${ownerLabel}. Please contact them to restore it.` });
+        }
+
         // Block access for deleted or suspended accounts
         if (user.status === 'deleted') {
             return res.status(401).json({ error: 'This account no longer exists.' });

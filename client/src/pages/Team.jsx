@@ -4,7 +4,7 @@ import {
     Users, UserPlus, Shield, MoreVertical, Trash2, Edit3, Link as LinkIcon,
     AlertCircle, Copy, Check, Info, BarChart2, X, MessageSquare, FileText,
     PieChart, Activity, ShieldCheck, Mail, Zap, Smartphone, Globe, Lock, CreditCard, Box, Settings, CheckCircle2,
-    Sparkles, Plus, Minus, Clock, ShoppingBag
+    Sparkles, Plus, Minus, Clock, ShoppingBag, Ban, Power
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useUI } from '../context/UIContext';
@@ -430,6 +430,40 @@ export default function Team() {
                     showToast({ type: 'error', message: 'Failed to remove member.' });
                 }
             }
+        });
+    };
+
+    // Disable keeps the member on your team (role, permissions and seat intact)
+    // but blocks every sign-in and request until re-enabled. Enable is instant
+    // and needs no confirmation.
+    const toggleMemberStatus = (member) => {
+        const disabling = !member.teamMemberDisabled;
+        const apply = async () => {
+            try {
+                await axios.patch(`${import.meta.env.VITE_API_URL}/api/team/${member.id}/status`, {
+                    disabled: disabling
+                });
+                showToast({
+                    type: 'success',
+                    message: disabling
+                        ? `${member.name} has been disabled and can no longer sign in.`
+                        : `${member.name} has been re-enabled.`
+                });
+                fetchTeam();
+            } catch (err) {
+                showToast({ type: 'error', message: 'Failed to update member access.' });
+            }
+        };
+
+        if (!disabling) return apply(); // enabling is non-destructive
+
+        showModal({
+            type: 'warning',
+            title: 'Disable Team Member',
+            message: `Disable ${member.name}? They will be signed out and blocked from your workspace until you re-enable them. Their role, permissions and seat are kept.`,
+            confirmText: 'Disable',
+            cancelText: 'Cancel',
+            onConfirm: apply
         });
     };
 
@@ -926,6 +960,13 @@ export default function Team() {
                                                 {member.teamRole}
                                             </span>
 
+                                            {member.id !== user.id && member.teamMemberDisabled && (
+                                                <span className="px-3 sm:px-4 py-1.5 sm:py-2 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-black uppercase tracking-widest flex items-center gap-1.5 sm:gap-2 bg-red-50 text-red-700 border border-red-200 dark:bg-red-500/10 dark:text-red-400 dark:border-red-500/20" title="This member cannot sign in">
+                                                    <Ban className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                                                    Disabled
+                                                </span>
+                                            )}
+
                                             {member.teamPolicy && (
                                                 <span className="px-3 sm:px-4 py-1.5 sm:py-2 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-bold uppercase tracking-widest flex items-center gap-1.5 sm:gap-2 bg-orange-50 text-orange-700 border border-orange-200 dark:bg-orange-500/10 dark:text-orange-400 dark:border-orange-500/20" title="Inbox Visibility">
                                                     <MessageSquare className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
@@ -956,6 +997,18 @@ export default function Team() {
                                                 >
                                                     <Edit3 className="w-4 h-4 sm:w-5 sm:h-5" />
                                                     <span className="md:hidden">Edit</span>
+                                                </button>
+                                                <button
+                                                    onClick={() => toggleMemberStatus(member)}
+                                                    className={`flex-1 md:flex-none p-2 sm:p-3 rounded-lg sm:rounded-xl transition-all font-bold flex items-center justify-center gap-2 text-xs sm:text-sm ${member.teamMemberDisabled
+                                                        ? 'text-emerald-600 bg-emerald-50 hover:bg-emerald-100 hover:text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400 dark:hover:bg-emerald-500/20'
+                                                        : 'text-amber-600 bg-amber-50 hover:bg-amber-100 hover:text-amber-700 dark:bg-amber-500/10 dark:text-amber-400 dark:hover:bg-amber-500/20'}`}
+                                                    title={member.teamMemberDisabled ? 'Enable member' : 'Disable member'}
+                                                >
+                                                    {member.teamMemberDisabled
+                                                        ? <Power className="w-4 h-4 sm:w-5 sm:h-5" />
+                                                        : <Ban className="w-4 h-4 sm:w-5 sm:h-5" />}
+                                                    <span className="md:hidden">{member.teamMemberDisabled ? 'Enable' : 'Disable'}</span>
                                                 </button>
                                                 <button
                                                     onClick={() => removeMember(member.id)}

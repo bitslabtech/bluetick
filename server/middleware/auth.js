@@ -60,6 +60,17 @@ module.exports = async function (req, res, next) {
 
             // Admins and impersonated sessions are never blocked by subscription checks.
             if (!dbUser.isAdmin && !verifiedAdminUser) {
+                // Team enable/disable: a member whose owner has suspended them is
+                // blocked on EVERY request (not path-exempt — unlike an expired plan,
+                // they can't self-resolve), with the owner named so they know who to
+                // ask. subjectUser is the owner for a member.
+                if (dbUser.parentUserId && dbUser.teamMemberDisabled) {
+                    return res.status(403).json({
+                        error: `Your access has been disabled by ${(subjectUser && (subjectUser.company || subjectUser.name)) || 'the account owner'}. Please contact them to restore it.`,
+                        code: 'TEAM_MEMBER_DISABLED'
+                    });
+                }
+
                 // Allow billing, auth, and public endpoints even if expired
                 const allowedPaths = ['/api/auth', '/api/account', '/api/billing', '/api/plans', '/api/system', '/api/webhook', '/api/coupons', '/api/support'];
                 const isAllowedPath = allowedPaths.some(p => req.originalUrl.startsWith(p));

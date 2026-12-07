@@ -27,7 +27,7 @@ router.get('/', auth, async (req, res) => {
                     { id: req.user.id } // Include the owner themselves in the list
                 ]
             },
-            attributes: ['id', 'name', 'email', 'teamRole', 'teamPermissions', 'teamPolicy', 'createdAt', 'lastLogin', 'parentUserId']
+            attributes: ['id', 'name', 'email', 'teamRole', 'teamPermissions', 'teamPolicy', 'createdAt', 'lastLogin', 'parentUserId', 'teamMemberDisabled', 'teamMemberDisabledAt']
         });
 
         // Map online status (safe - socket may not be ready)
@@ -317,6 +317,43 @@ router.put('/:id/permissions', auth, async (req, res) => {
         } });
     } catch (err) {
         console.error('Update member error:', err);
+        res.status(500).json({ error: 'Server Error' });
+    }
+});
+
+// PATCH enable/disable a team member — the owner suspends or restores a member's
+// access without removing them from the workspace. Disabled members are blocked at
+// login and on their next request mid-session (see auth.js / middleware/auth.js).
+router.patch('/:id/status', auth, async (req, res) => {
+    try {
+        if (req.user.parentUserId) return res.status(403).json({ error: 'Unauthorized.' });
+
+        const { disabled } = req.body;
+        if (typeof disabled !== 'boolean') {
+            return res.status(400).json({ error: 'A boolean "disabled" value is required.' });
+        }
+
+        const targetMember = await User.findOne({ where: { id: req.params.id, parentUserId: req.user.id } });
+        if (!targetMember) return res.status(404).json({ error: 'Member not found.' });
+
+        targetMember.teamMemberDisabled = disabled;
+        targetMember.teamMemberDisabledAt = disabled ? new Date() : null;
+        await targetMember.save();
+
+        await logActivity(req, disabled ? 'TEAM_MEMBER_DISABLED' : 'TEAM_MEMBER_ENABLED',
+            `${disabled ? 'Disabled' : 'Enabled'} team member ${targetMember.email}`);
+
+        res.json({
+            msg: `Member ${disabled ? 'disabled' : 'enabled'} successfully.`,
+            member: {
+                id: targetMember.id,
+                email: targetMember.email,
+                teamMemberDisabled: targetMember.teamMemberDisabled,
+                teamMemberDisabledAt: targetMember.teamMemberDisabledAt
+            }
+        });
+    } catch (err) {
+        console.error('Toggle member status error:', err);
         res.status(500).json({ error: 'Server Error' });
     }
 });
