@@ -15,6 +15,7 @@ const Settings = require('../models/Settings');
 const User = require('../models/User');
 const Template = require('../models/Template');
 const SystemNotification = require('../models/SystemNotification');
+const { handleNameUpdate } = require('../services/waDisplayName');
 const UserAddon = require('../models/UserAddon');
 const Addon = require('../models/Addon');
 const Contact = require('../models/Contact'); // NEW
@@ -330,6 +331,17 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                         }
                     } catch (err) {
                         console.error('[WEBHOOK ERROR] Failed to handle quality rating update:', err.message);
+                    }
+                    continue;
+                }
+
+                // ─── Display name review result. Needs the "phone_number_name_update" webhook field subscribed. ───
+                if (change.field === 'phone_number_name_update') {
+                    try {
+                        await handleNameUpdate(entry.id, change.value);
+                    } catch (err) {
+                        // Not rethrown: a retry would call Meta's register again, which is capped at 10 per 72h.
+                        console.error('[WEBHOOK ERROR] Failed to handle display name update:', err.message);
                     }
                     continue;
                 }

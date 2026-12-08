@@ -433,6 +433,12 @@ token code removed (#59). Plan IDs (#20) are finished in another session and nee
 
 Left as full lists on purpose (screens search/export them, and their size follows the account): store products, a user's own invoices, superadmin Users, import duplicate check, campaign recipients.
 
+## 32. WhatsApp display names apply automatically — one switch in Meta needed
+- In the Meta App Dashboard → WhatsApp → Configuration → Webhook fields, subscribe
+  **`phone_number_name_update`**. Without it the automatic re-register never runs.
+- Approvals that happened before this: the customer opens Settings → WhatsApp and presses
+  **Re-register number**.
+
 ### Env vars introduced so far (all optional / safe defaults)
 | Env var | Default | When to set |
 |---|---|---|
