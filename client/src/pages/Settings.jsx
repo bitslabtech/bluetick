@@ -179,6 +179,7 @@ const Settings = () => {
 
     const [metaStatus, setMetaStatus] = useState(null);
     const [metaStatusLoading, setMetaStatusLoading] = useState(false);
+    const [registeringPhone, setRegisteringPhone] = useState(false);
     const [crmTemplates, setCrmTemplates] = useState([]);
 
     // Manual Payment Config State (Superadmin Only)
@@ -1020,6 +1021,19 @@ const Settings = () => {
                 }
             }
         });
+    };
+
+    const handleReregisterPhone = async () => {
+        try {
+            setRegisteringPhone(true);
+            const res = await axios.post(`${import.meta.env.VITE_API_URL}/api/whatsapp/register-phone`);
+            showToast({ type: 'success', title: 'Number Re-registered', message: res.data.message });
+            await fetchMetaStatus();
+        } catch (err) {
+            showModal({ type: 'error', title: 'Re-register Failed', message: err.response?.data?.error || err.message, confirmText: 'Close' });
+        } finally {
+            setRegisteringPhone(false);
+        }
     };
 
     const handleRepairSettings = async () => {
@@ -1979,6 +1993,29 @@ const Settings = () => {
                                                              'Quality rating not yet available from Meta.'}
                                                         </p>
                                                     </div>
+                                                </div>
+                                            )}
+                                            {!metaStatusLoading && metaStatus?.verifiedName && (
+                                                <div className="mt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-white/10 rounded-2xl p-4">
+                                                    <div className="text-sm text-slate-600 dark:text-slate-400">
+                                                        <p className="font-semibold text-slate-900 dark:text-white mb-1">Display name: {metaStatus.verifiedName}</p>
+                                                        <p>
+                                                            {metaStatus.nameStatus === 'DECLINED'
+                                                                ? 'Meta rejected this name. Edit it in WhatsApp Manager.'
+                                                                : 'It shows on your business profile first, and in chat lists after Meta raises your messaging limit. If you changed the name and the old one still shows, re-register the number.'}
+                                                        </p>
+                                                    </div>
+                                                    {metaStatus.nameStatus !== 'DECLINED' && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={handleReregisterPhone}
+                                                            disabled={registeringPhone}
+                                                            className="shrink-0 px-4 py-2 rounded-xl border border-indigo-200 dark:border-indigo-400/30 text-indigo-600 dark:text-indigo-400 text-sm font-semibold flex items-center justify-center gap-2 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 disabled:opacity-60 disabled:cursor-not-allowed"
+                                                        >
+                                                            <RefreshCw className={`w-4 h-4 ${registeringPhone ? 'animate-spin' : ''}`} />
+                                                            Re-register number
+                                                        </button>
+                                                    )}
                                                 </div>
                                             )}
                                             {!metaStatusLoading && metaStatus?.hasPaymentMethod === false && (
