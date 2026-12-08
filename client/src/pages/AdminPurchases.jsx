@@ -8,6 +8,10 @@ import { InvoiceDetailModal } from './AdminInvoices';
 import { useUI } from '../context/UIContext';
 import { formatDateTime } from '../utils/dateFormat';
 
+// Billing period bought (Transaction.billingInterval). Empty for store/add-on purchases and old rows.
+const VALIDITY_LABELS = { month: '1 Month', 'half-year': '6 Months', year: '1 Year', lifetime: 'Lifetime' };
+const validityOf = (t) => VALIDITY_LABELS[t.billingInterval] || null;
+
 const AdminPurchases = ({ isComponent = false, parentSearchTerm }) => {
     const [transactions, setTransactions] = useState([]);
     const [stats, setStats] = useState({ todayRevenue: 0, totalRevenue: 0, failedTransactions: 0, pendingManualPayments: 0 });
@@ -95,7 +99,7 @@ const AdminPurchases = ({ isComponent = false, parentSearchTerm }) => {
         showModal({
             type: 'warning',
             title: 'Approve Manual Payment?',
-            message: `Confirm payment of ₹${parseFloat(txn.amount).toLocaleString()} from ${txn.user?.name || txn.user?.email} for ${txn.planName} plan.\nUTR: ${txn.manualPaymentRef}`,
+            message: `Confirm payment of ₹${parseFloat(txn.amount).toLocaleString()} from ${txn.user?.name || txn.user?.email} for ${txn.planName} plan. Validity: ${validityOf(txn) || 'not recorded'}. UTR: ${txn.manualPaymentRef || 'N/A'}`,
             confirmText: 'Approve & Activate Plan',
             cancelText: 'Cancel',
             onConfirm: async () => {
@@ -246,6 +250,9 @@ const AdminPurchases = ({ isComponent = false, parentSearchTerm }) => {
                                                     <span className="inline-block px-2 py-1 rounded bg-indigo-50 dark:bg-indigo-900/20 text-indigo-600 dark:text-indigo-400 text-xs font-bold">
                                                         {t.planName}
                                                     </span>
+                                                    {validityOf(t) && (
+                                                        <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">{validityOf(t)}</div>
+                                                    )}
                                                 </td>
                                                 <td className="px-4 md:px-6 py-4 font-medium text-slate-900 dark:text-white">
                                                     {t.currency === 'INR' ? '₹' : '$'}{parseFloat(t.amount).toLocaleString()}
@@ -347,6 +354,12 @@ const AdminPurchases = ({ isComponent = false, parentSearchTerm }) => {
                                                                             <span className="text-slate-600 dark:text-slate-300">Amount Paid</span>
                                                                             <span className="font-bold text-slate-900 dark:text-white">{t.currency === 'INR' ? '₹' : '$'}{parseFloat(t.amount).toLocaleString()} {t.currency}</span>
                                                                         </div>
+                                                                        {validityOf(t) && (
+                                                                            <div className="flex justify-between text-sm">
+                                                                                <span className="text-slate-600 dark:text-slate-300">Plan Validity</span>
+                                                                                <span className="font-bold text-slate-900 dark:text-white">{validityOf(t)}</span>
+                                                                            </div>
+                                                                        )}
                                                                         <div className="flex justify-between text-sm">
                                                                             <span className="text-slate-600 dark:text-slate-300">Discount Applied</span>
                                                                             {t.couponCode ? (
