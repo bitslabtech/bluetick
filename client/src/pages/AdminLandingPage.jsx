@@ -2720,9 +2720,11 @@ const AdminLandingPage = () => {
                                     <div className="space-y-2 md:col-span-2">
                                         <label className="text-xs font-bold uppercase text-slate-400 tracking-wider">Valid Billing Cycles</label>
                                         <div className="flex flex-wrap gap-4 mt-2">
-                                            {[...new Set(plans.map(p => p.interval))].filter(Boolean).map(interval => {
+                                            {/* Every cycle a plan can be sold on (planRules PLAN_INTERVALS), not just the
+                                                plans' legacy single interval, so 6 months is always offered. */}
+                                            {[['month', 'Monthly'], ['half-year', 'Half-yearly (6 months)'], ['year', 'Yearly']].map(([interval, label]) => {
                                                 const selectedIntervals = couponForm.validIntervals ? couponForm.validIntervals.split(',').map(s => s.trim().toLowerCase()).filter(Boolean) : [];
-                                                const isChecked = selectedIntervals.includes(interval.toLowerCase());
+                                                const isChecked = selectedIntervals.includes(interval);
 
                                                 return (
                                                     <label key={interval} className="flex items-center gap-2 cursor-pointer">
@@ -2740,7 +2742,7 @@ const AdminLandingPage = () => {
                                                             }}
                                                             className="w-4 h-4 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500"
                                                         />
-                                                        <span className="text-sm font-medium text-slate-700 dark:text-slate-300 capitalize">{interval}</span>
+                                                        <span className="text-sm font-medium text-slate-700 dark:text-slate-300">{label}</span>
                                                     </label>
                                                 );
                                             })}
