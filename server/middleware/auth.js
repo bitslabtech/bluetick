@@ -29,7 +29,7 @@ module.exports = async function (req, res, next) {
                 return res.status(401).json({ error: 'This account no longer exists.', code: 'SESSION_INVALID' });
             }
             if (dbUser.status === 'suspended') {
-                return res.status(401).json({ error: 'Your account has been suspended.', code: 'SESSION_INVALID' });
+                return res.status(401).json({ error: dbUser.deletionScheduledFor ? 'This account has been closed.' : 'Your account has been suspended.', code: 'SESSION_INVALID' });
             }
             if (dbUser.sessionsRevokedAt) {
                 // Compare at second granularity: decoded.iat is whole seconds, so a token
@@ -53,6 +53,10 @@ module.exports = async function (req, res, next) {
             let subjectUser = dbUser;
             if (dbUser.parentUserId) {
                 const owner = await User.findByPk(dbUser.parentUserId);
+                // A closed (deleted, or suspended / awaiting deletion) workspace locks its team out too.
+                if (owner && (owner.status === 'deleted' || owner.status === 'suspended')) {
+                    return res.status(401).json({ error: 'This workspace has been closed.', code: 'SESSION_INVALID' });
+                }
                 if (owner) subjectUser = owner;
             }
             req.user.plan = subjectUser.plan;

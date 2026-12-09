@@ -843,7 +843,16 @@ async function handleLogin(req, res, { includeTokenInBody = false } = {}) {
             return res.status(401).json({ error: 'This account no longer exists.' });
         }
         if (user.status === 'suspended') {
-            return res.status(403).json({ error: 'Your account has been suspended. Please contact support.' });
+            return res.status(403).json({ error: user.deletionScheduledFor
+                ? 'This account has been closed. Please contact support if you want it restored.'
+                : 'Your account has been suspended. Please contact support.' });
+        }
+        // A team member can't sign in to a closed workspace.
+        if (user.parentUserId) {
+            const owner = await User.findByPk(user.parentUserId, { attributes: ['status'] });
+            if (owner && (owner.status === 'deleted' || owner.status === 'suspended')) {
+                return res.status(403).json({ error: 'This workspace has been closed. Please contact the account owner.' });
+            }
         }
 
         // Check password

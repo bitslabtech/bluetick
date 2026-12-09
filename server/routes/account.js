@@ -35,7 +35,7 @@ router.get('/deletion', async (req, res) => {
     }
 });
 
-// POST /api/account/deletion { password }: schedule deletion of the whole workspace in 30 days
+// POST /api/account/deletion { password }: schedule deletion of the whole workspace in GRACE_DAYS (90) days
 router.post('/deletion', requireCapability('account:delete'), async (req, res) => {
     try {
         const user = await loadOwner(req, res);

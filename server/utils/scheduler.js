@@ -60,7 +60,7 @@ async function pruneExpiredTags() {
 function initScheduler() {
     console.log('Campaign Scheduler initialized. Checking every 60 seconds...');
 
-    // ── ACCOUNT DELETION (hourly): purge workspaces whose 30-day grace period has ended ──
+    // ── ACCOUNT DELETION (hourly): purge accounts whose 90-day grace period has ended ──
     setInterval(() => {
         require('../services/AccountDeletion').runDueDeletions()
             .catch((err) => console.error('[ACCOUNT DELETE] Job error:', err.message));
@@ -77,6 +77,12 @@ function initScheduler() {
     setInterval(() => {
         require('../services/AccountDeletion').purgeExpiredLogs()
             .catch((err) => console.error('[ACCOUNT DELETE] Log purge job error:', err.message));
+    }, 24 * 60 * 60 * 1000);
+
+    // ── ACCOUNTING RECORDS (daily): 8 years after deletion, kept payments/invoices lose the person's details ──
+    setInterval(() => {
+        require('../services/AccountDeletion').anonymiseExpiredAccounts()
+            .catch((err) => console.error('[ACCOUNT ANON] Job error:', err.message));
     }, 24 * 60 * 60 * 1000);
 
     // ── LOG RETENTION (#28, daily): trim operational/usage logs older than the retention window

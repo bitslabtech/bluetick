@@ -119,7 +119,12 @@ const initSocket = (server) => {
         try {
             const User = require('./models/User'); // lazy: avoids a circular import at load time
             const dbUser = await User.findByPk(socket.user?.id, { attributes: ['id', 'status', 'sessionsRevokedAt', 'parentUserId', 'teamMemberDisabled'] });
-            const refusal = socketRefusal(dbUser, socket.tokenIat);
+            let refusal = socketRefusal(dbUser, socket.tokenIat);
+            // A team member of a closed (deleted or awaiting deletion) workspace is refused too.
+            if (!refusal && dbUser?.parentUserId) {
+                const owner = await User.findByPk(dbUser.parentUserId, { attributes: ['status'] });
+                if (owner && (owner.status === 'deleted' || owner.status === 'suspended')) refusal = 'workspace closed';
+            }
             if (refusal) return next(new Error('Access denied: ' + refusal));
         } catch (e) {
             console.error('[SOCKET] account check failed:', e.message);

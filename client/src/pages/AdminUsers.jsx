@@ -61,12 +61,21 @@ const AdminUsers = () => {
         fetchUsers();
     }, [user]);
 
-    const handleDelete = async () => {
+    // A superadmin deletion waits out the grace period (account locked, restorable) unless "Delete now".
+    const isPendingDeletion = (u) => u?.status === 'suspended' && !!u?.deletionScheduledFor;
+
+    const handleDelete = async (now = false) => {
         if (!deleteId) return;
+        const target = users.find(u => u.id === deleteId);
         try {
-            await axios.delete(`${import.meta.env.VITE_API_URL}/api/admin/users/${deleteId}`);
-            setUsers(users.map(u => u.id === deleteId ? { ...u, status: 'deleted' } : u));
+            const res = await axios.delete(`${import.meta.env.VITE_API_URL}/api/admin/users/${deleteId}${now ? '?now=1' : ''}`);
+            const { status, deletionScheduledFor } = res.data || {};
+            // Deleting an owner now takes its team with it.
+            setUsers(users.map(u => (u.id === deleteId || (now && !target?.parentUserId && u.parentUserId === deleteId))
+                ? { ...u, status: u.id === deleteId ? (status || 'deleted') : 'deleted', deletionScheduledFor: u.id === deleteId ? (deletionScheduledFor || null) : null }
+                : u));
             setDeleteId(null);
+            showModal({ type: 'success', title: now ? 'User deleted' : 'Account closed', message: res.data?.message || 'Done.', confirmText: 'OK' });
         } catch (err) {
             console.error('Error deleting user:', err);
             showModal({
@@ -79,20 +88,25 @@ const AdminUsers = () => {
     };
 
     const handleReactivate = async (targetUser) => {
+        const pending = isPendingDeletion(targetUser);
         showModal({
             type: 'warning',
-            title: 'Reactivate Account',
-            message: `Reactivate ${targetUser.name}'s account?\n\nTheir login access will be restored. Note: operational data (contacts, store, etc.) deleted during closure is gone, but all transaction and usage history is intact.`,
-            confirmText: 'Reactivate',
+            title: pending ? 'Restore Account' : 'Reactivate Account',
+            message: pending
+                ? `Restore ${targetUser.name}'s account?\n\nNothing has been deleted yet. They can sign in again with their own password.`
+                : `Reactivate ${targetUser.name}'s account?\n\nTheir login access will be restored. Note: operational data (contacts, store, etc.) deleted during closure is gone, but all transaction and usage history is intact.`,
+            confirmText: pending ? 'Restore' : 'Reactivate',
             cancelText: 'Cancel',
             onConfirm: async () => {
                 try {
                     await axios.patch(`${import.meta.env.VITE_API_URL}/api/admin/users/${targetUser.id}/reactivate`);
-                    setUsers(users.map(u => u.id === targetUser.id ? { ...u, status: 'active' } : u));
+                    setUsers(users.map(u => u.id === targetUser.id ? { ...u, status: 'active', deletionScheduledFor: null } : u));
                     showModal({
                         type: 'success',
-                        title: 'Account Reactivated',
-                        message: `${targetUser.name}'s account is now active. Please send them a password reset link so they can log in.`,
+                        title: pending ? 'Account Restored' : 'Account Reactivated',
+                        message: pending
+                            ? `${targetUser.name}'s account is active again with all its data.`
+                            : `${targetUser.name}'s account is now active. Please send them a password reset link so they can log in.`,
                         confirmText: 'OK'
                     });
                 } catch (err) {
@@ -364,6 +378,11 @@ const AdminUsers = () => {
                                                         </span>
                                                     )}
                                                     {u.status === 'deleted' && <span className="shrink-0 text-[10px] text-red-500 font-bold uppercase tracking-wider">Deleted</span>}
+                                                    {isPendingDeletion(u) && (
+                                                        <span className="shrink-0 text-[10px] text-amber-600 dark:text-amber-400 font-bold uppercase tracking-wider" title="Account locked. Its data is deleted on this date unless restored.">
+                                                            Closed · deletes {fmtDate(u.deletionScheduledFor)}
+                                                        </span>
+                                                    )}
                                                     {u.teamMemberDisabled && <span className="shrink-0 text-[10px] text-red-500 font-bold uppercase tracking-wider">Disabled</span>}
                                                 </div>
                                                 <div className="text-slate-500 text-xs mt-0.5 truncate" title={u.email}>{u.email}</div>
@@ -478,7 +497,7 @@ const AdminUsers = () => {
                                 if (!u) return null;
                                 return (
                                     <>
-                                        {u.status !== 'deleted' && (
+                                        {u.status !== 'deleted' && !isPendingDeletion(u) && (
                                             <button onClick={() => { handleImpersonate(u); setActiveMenu(null); }} className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-amber-600 dark:text-amber-500 hover:bg-slate-50 dark:hover:bg-white/5 font-medium text-left">
                                                 <Eye className="w-4 h-4" /> Impersonate
                                             </button>
@@ -488,24 +507,24 @@ const AdminUsers = () => {
                                         </button>
                                         <div className="my-1 border-t border-slate-100 dark:border-white/5"></div>
                                         {/* Edit — hidden for admin accounts */}
-                                        {u.status !== 'deleted' && !u.isAdmin && (
+                                        {u.status !== 'deleted' && !isPendingDeletion(u) && !u.isAdmin && (
                                             <button onClick={() => { openEditModal(u); setActiveMenu(null); }} className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-slate-700 dark:text-text-secondary hover:bg-slate-50 dark:hover:bg-white/5 font-medium text-left">
                                                 <Edit className="w-4 h-4" /> Edit User
                                             </button>
                                         )}
-                                        {u.status !== 'deleted' && (
+                                        {u.status !== 'deleted' && !isPendingDeletion(u) && (
                                             <button onClick={() => { openTrialModal(u); setActiveMenu(null); }} className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-green-600 hover:bg-green-50 dark:hover:bg-green-900/20 font-medium text-left">
                                                 <ShieldCheck className="w-4 h-4" /> Grant Trial
                                             </button>
                                         )}
-                                        {u.status === 'deleted' && (
+                                        {(u.status === 'deleted' || isPendingDeletion(u)) && (
                                             <button onClick={() => { handleReactivate(u); setActiveMenu(null); }} className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/20 font-medium text-left">
-                                                <ShieldCheck className="w-4 h-4" /> Reactivate Account
+                                                <ShieldCheck className="w-4 h-4" /> {isPendingDeletion(u) ? 'Restore Account' : 'Reactivate Account'}
                                             </button>
                                         )}
                                         {u.status !== 'deleted' && (
                                             <button onClick={() => { setDeleteId(u.id); setActiveMenu(null); }} className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 font-medium text-left">
-                                                <Trash2 className="w-4 h-4" /> Delete User
+                                                <Trash2 className="w-4 h-4" /> {isPendingDeletion(u) ? 'Delete Now' : 'Delete User'}
                                             </button>
                                         )}
                                     </>
@@ -517,19 +536,38 @@ const AdminUsers = () => {
 
             </main>
 
-            {/* Delete Modal */}
-            {deleteId && (
+            {/* Delete Modal: close with a 90-day grace period (default), or delete now */}
+            {deleteId && (() => {
+                const target = users.find(u => u.id === deleteId);
+                const pending = isPendingDeletion(target);
+                const isOwner = target && !target.parentUserId;
+                return (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/20 backdrop-blur-sm animate-in fade-in">
-                    <div className="bg-white dark:bg-surface-dark rounded-xl shadow-2xl max-w-sm w-full p-4 md:p-6 border border-slate-200 dark:border-white/10">
-                        <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-2">Delete User?</h3>
-                        <p className="text-slate-500 dark:text-text-secondary mb-6 text-sm">This action cannot be undone. Usually we recommend deactivating instead of deleting.</p>
-                        <div className="flex justify-end gap-3">
+                    <div className="bg-white dark:bg-surface-dark rounded-xl shadow-2xl max-w-md w-full p-4 md:p-6 border border-slate-200 dark:border-white/10">
+                        <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-2">{pending ? 'Delete Now?' : 'Delete User?'}</h3>
+                        {pending ? (
+                            <p className="text-slate-500 dark:text-text-secondary mb-6 text-sm">
+                                {target?.name}'s account is closed and due for deletion on <strong>{fmtDate(target.deletionScheduledFor)}</strong>.
+                                Deleting now wipes {isOwner ? 'the whole workspace, its team and uploaded files' : 'their data'} immediately. This cannot be undone.
+                            </p>
+                        ) : (
+                            <div className="text-slate-500 dark:text-text-secondary mb-6 text-sm space-y-2">
+                                <p><strong className="text-slate-700 dark:text-slate-200">Close account</strong>: {target?.name} is signed out and can't sign in{isOwner ? ', nor can their team' : ''}. Everything is deleted after 90 days. You can restore the account until then.</p>
+                                <p><strong className="text-red-600">Delete now</strong>: wipes {isOwner ? 'the whole workspace, its team and uploaded files' : 'their data'} immediately, e.g. for abuse. This cannot be undone.</p>
+                                <p className="text-xs">Invoices and payment records are kept for accounting either way.</p>
+                            </div>
+                        )}
+                        <div className="flex flex-wrap justify-end gap-3">
                             <button onClick={() => setDeleteId(null)} className="px-4 py-2 text-slate-600 dark:text-slate-300 font-medium hover:bg-slate-100 dark:hover:bg-white/5 rounded-lg transition-colors text-sm">Cancel</button>
-                            <button onClick={handleDelete} className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-medium rounded-lg shadow-lg shadow-red-500/30 transition-colors text-sm">Delete User</button>
+                            <button onClick={() => handleDelete(true)} className={`px-4 py-2 font-medium rounded-lg transition-colors text-sm ${pending ? 'bg-red-600 hover:bg-red-700 text-white shadow-lg shadow-red-500/30' : 'text-red-600 border border-red-300 dark:border-red-700 hover:bg-red-50 dark:hover:bg-red-900/20'}`}>Delete now</button>
+                            {!pending && (
+                                <button onClick={() => handleDelete(false)} className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-medium rounded-lg shadow-lg shadow-red-500/30 transition-colors text-sm">Close account (90 days)</button>
+                            )}
                         </div>
                     </div>
                 </div>
-            )}
+                );
+            })()}
 
             {/* History Modal */}
             {isHistoryOpen && (

@@ -333,11 +333,13 @@ router.get('/users', async (req, res) => {
     }
 });
 
-// DELETE User — Soft Delete
-// Preserves ALL admin reporting data (Transaction, AiTokenLog, MessageLog, ActivityLog)
-// while removing operational content and blocking login.
+// DELETE User — closes the account. By default it is locked at once and wiped after the
+// 90-day grace period (AccountDeletion.GRACE_DAYS), restorable until then with /reactivate.
+// ?now=1 ("Delete now", e.g. abuse) wipes it immediately: cannot be undone.
+// Either way invoices/payments, usage and activity logs are kept for the books.
 router.delete('/users/:id', async (req, res) => {
     try {
+        const AccountDeletion = require('../services/AccountDeletion');
         const user = await User.findByPk(req.params.id);
         if (!user) {
             return res.status(404).json({ error: 'User not found' });
@@ -349,25 +351,34 @@ router.delete('/users/:id', async (req, res) => {
         if (user.isAdmin) {
             return res.status(403).json({ error: 'Superadmin accounts cannot be deleted.' });
         }
+        if (user.status === 'deleted') {
+            return res.status(400).json({ error: 'This account is already deleted.' });
+        }
 
-        // Log the action FIRST while real data is still available
-        await logActivity(req, 'Delete User', `Admin soft-deleted user ${user.email} (ID: ${user.id})`);
+        const now = req.query.now === '1' || req.query.now === 'true' || req.body?.now === true;
+        if (now) {
+            // Log the action FIRST while real data is still available
+            await logActivity(req, 'Delete User Now', `Admin permanently deleted user ${user.email} (ID: ${user.id}) without a grace period`);
+            const team = await AccountDeletion.deleteNow(user);
+            return res.json({ message: `User deleted permanently${team ? ` with ${team} team member(s)` : ''}.`, status: 'deleted', deletionScheduledFor: null });
+        }
 
-        await require('../services/AccountDeletion').purgeUser(user);
-
-        res.json({ message: 'User deleted successfully.' });
+        const when = await AccountDeletion.scheduleAdminDeletion(user);
+        await logActivity(req, 'Delete User', `Admin closed user ${user.email} (ID: ${user.id}); data will be deleted on ${when.toISOString()} unless restored`);
+        res.json({ message: `Account closed. Its data will be deleted in ${AccountDeletion.GRACE_DAYS} days unless restored.`, status: user.status, deletionScheduledFor: when });
     } catch (err) {
         console.error('[ADMIN DELETE USER]', err);
         res.status(500).json({ error: 'Server Error' });
     }
 });
 
-// REACTIVATE User — Reverse a soft-delete
-// Restores login access. Operational data (contacts, store, etc.) that was
-// cleaned during deletion is gone, but all historical reporting data
-// (Transactions, AiTokenLogs, MessageLogs, ActivityLogs) remains intact.
+// REACTIVATE User
+// - Closed and waiting out the grace period: restored as it was (data and password intact).
+// - Already wiped: restores login access only. Operational data (contacts, store, etc.) is gone,
+//   historical reporting data (Transactions, AiTokenLogs, MessageLogs, ActivityLogs) remains.
 router.patch('/users/:id/reactivate', async (req, res) => {
     try {
+        const AccountDeletion = require('../services/AccountDeletion');
         const user = await User.findByPk(req.params.id);
         if (!user) {
             return res.status(404).json({ error: 'User not found' });
@@ -375,6 +386,19 @@ router.patch('/users/:id/reactivate', async (req, res) => {
 
         if (user.status === 'active') {
             return res.status(400).json({ error: 'User account is already active.' });
+        }
+
+        if (AccountDeletion.isPendingAdminDeletion(user)) {
+            await AccountDeletion.restoreAdminDeletion(user);
+            await logActivity(req, 'Restore User', `Admin restored user ${user.email} (ID: ${user.id}) before its scheduled deletion`);
+            return res.json({
+                message: 'Account restored. Nothing was deleted, and the user can sign in with their own password.',
+                restored: true,
+                user: { id: user.id, name: user.name, email: user.email, status: user.status }
+            });
+        }
+        if (String(user.email || '').endsWith(AccountDeletion.ANON_DOMAIN)) {
+            return res.status(400).json({ error: "This account's details were removed after the record-keeping period. It cannot be reactivated." });
         }
 
         const crypto = require('crypto');
@@ -387,6 +411,7 @@ router.patch('/users/:id/reactivate', async (req, res) => {
 
         user.status = 'active';
         user.deletedAt = null;
+        user.deletionScheduledFor = null;
         user.password = hashedTemp; // Temp password; user will need to reset
         await user.save();
 
