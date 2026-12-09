@@ -58,7 +58,9 @@ router.post('/keys', auth, requireCapability('apikeys:manage'), checkPlanAccess,
         const rawKey = 'sk_live_' + crypto.randomBytes(32).toString('hex');
         const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex');
         const last4 = rawKey.slice(-4);
-        const keyPrefix = rawKey.slice(0, 15); // 'sk_live_' + 7 chars = safe preview
+        // The column (ApiKey.keyPrefix) is 12 characters: 'sk_live_' + 4. A longer slice made
+        // Postgres reject every insert, so key creation always failed with a server error.
+        const keyPrefix = rawKey.slice(0, 12);
 
         // Validate scopes if provided
         const allowedScopes = ['messages:send', 'contacts:read', 'contacts:write', 'templates:read'];
