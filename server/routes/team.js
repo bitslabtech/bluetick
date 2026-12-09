@@ -9,7 +9,7 @@ const Message = require('../models/Message');
 const crypto = require('crypto');
 const logActivity = require('../utils/logger');
 const { Op } = require('sequelize');
-const { isUserOnline } = require('../socket');
+const { isUserOnline, disconnectUser } = require('../socket');
 const { applyPrivacyMask } = require('../utils/privacy');
 
 // GET all team members (Only owner can view)
@@ -348,6 +348,8 @@ router.patch('/:id/status', auth, async (req, res) => {
         targetMember.teamMemberDisabled = disabled;
         targetMember.teamMemberDisabledAt = disabled ? new Date() : null;
         await targetMember.save();
+        // Cut their open live connection too, or it keeps receiving the team's chats.
+        if (disabled) disconnectUser(targetMember.id);
 
         await logActivity(req, disabled ? 'TEAM_MEMBER_DISABLED' : 'TEAM_MEMBER_ENABLED',
             `${disabled ? 'Disabled' : 'Enabled'} team member ${targetMember.email}`);
@@ -386,6 +388,8 @@ router.delete('/:id', auth, async (req, res) => {
         targetMember.planStatus = 'Expired';
         targetMember.planExpiry = null;
         await targetMember.save();
+        // Their open live connection is still in this team's room: close it.
+        disconnectUser(targetMember.id);
 
         await logActivity(req, 'TEAM_MEMBER_REMOVED', `Removed ${targetMember.email} from the team.`);
 

@@ -131,6 +131,7 @@ async function purgeUser(user) {
     user.inviteToken = null;
     user.referralCode = null;
     await user.save();
+    try { require('../socket').disconnectUser(user.id); } catch (e) { /* live connections end on their own */ }
 }
 
 /** Soft-delete the workspace's team members (their data lives under the owner and is purged with it). */
@@ -144,6 +145,7 @@ async function purgeTeam(ownerId) {
         m.inviteToken = null;
         m.referralCode = null;
         await m.save();
+        try { require('../socket').disconnectUser(m.id); } catch (e) { /* ignore */ }
     }
     return members.length;
 }

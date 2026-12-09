@@ -18,6 +18,22 @@ const userRooms = new Map();
 const { isPlatformOrigin: _isSocketOriginAllowed } = require('./utils/platformHost');
 
 /**
+ * Why a verified token may still not open a live connection — the same account rules the
+ * HTTP auth middleware applies on every request: a deleted or suspended account, a session
+ * ended by "log out everywhere", or a team member their owner has disabled. Without this a
+ * disabled member could keep (or open) a socket and go on receiving the team's live chats.
+ * Returns a short reason, or null when the connection is allowed.
+ */
+function socketRefusal(dbUser, iat) {
+    if (!dbUser) return 'account not found';
+    if (dbUser.status === 'deleted' || dbUser.status === 'suspended') return 'account ' + dbUser.status;
+    if (dbUser.sessionsRevokedAt && typeof iat === 'number'
+        && iat < Math.floor(new Date(dbUser.sessionsRevokedAt).getTime() / 1000)) return 'session ended';
+    if (dbUser.parentUserId && dbUser.teamMemberDisabled) return 'team access disabled';
+    return null;
+}
+
+/**
  * Join the rooms this authenticated user needs, using the verified JWT (never client input):
  *   - `<userId>`            personal room (assignment notices, and the owner's workspace room,
  *                           which is where the WhatsApp webhook emits new_message)
@@ -94,10 +110,21 @@ const initSocket = (server) => {
         try {
             const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
             socket.user = decoded.user;
-            next();
+            socket.tokenIat = decoded.iat;
         } catch (e) {
-            next(new Error('Invalid token'));
+            return next(new Error('Invalid token'));
         }
+        // Account rules (see socketRefusal). A database hiccup must not take live updates
+        // down for everyone, so only a definite refusal blocks the connection.
+        try {
+            const User = require('./models/User'); // lazy: avoids a circular import at load time
+            const dbUser = await User.findByPk(socket.user?.id, { attributes: ['id', 'status', 'sessionsRevokedAt', 'parentUserId', 'teamMemberDisabled'] });
+            const refusal = socketRefusal(dbUser, socket.tokenIat);
+            if (refusal) return next(new Error('Access denied: ' + refusal));
+        } catch (e) {
+            console.error('[SOCKET] account check failed:', e.message);
+        }
+        next();
     });
 
     io.on('connection', (socket) => {
@@ -204,6 +231,17 @@ async function emitNewMessageToTeam(ownerId, payload) {
     }
 }
 
+/**
+ * Close every live connection a user has open (each socket sits in the user's personal
+ * room). Used when their access ends mid-session — a team member disabled or removed, an
+ * account deleted — so they stop receiving the workspace's live chats at once instead of
+ * at their next page load. Best-effort: never throws.
+ */
+function disconnectUser(userId) {
+    if (!io || !userId) return;
+    try { io.in(String(userId)).disconnectSockets(true); } catch (e) { /* socket layer not ready */ }
+}
+
 // Helper function to check if a specific user is currently online
 const isUserOnline = (userId) => {
     // Check if the userId exists as a value in our Map
@@ -213,4 +251,4 @@ const isUserOnline = (userId) => {
     return false;
 };
 
-module.exports = { initSocket, getIo, isUserOnline, emitNewMessageToTeam };
+module.exports = { initSocket, getIo, isUserOnline, emitNewMessageToTeam, disconnectUser, socketRefusal };
