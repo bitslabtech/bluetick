@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import TrialBanner from '../components/TrialBanner';
 import axios from 'axios';
-import { CreditCard, Plus, Check, X, Edit, Trash2, ShieldCheck, Users, Store, Zap, MessageSquare, FileText, Sparkles, Save, Loader2, Settings, DollarSign, Activity, Layers, List, Star, Eye, GripVertical } from 'lucide-react';
+import { CreditCard, Plus, Check, X, Edit, Trash2, ShieldCheck, Users, Store, Zap, MessageSquare, FileText, Sparkles, Save, Loader2, Settings, DollarSign, Activity, Layers, List, Star, Eye, GripVertical, RotateCcw } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useUI } from '../context/UIContext';
 import AdminHeader from '../components/AdminHeader';
@@ -120,6 +120,19 @@ const AdminPlans = () => {
             }
         } catch (err) {
             showModal({ type: 'error', title: 'Error', message: err.response?.data?.error || 'Failed to delete plan', confirmText: 'Close' });
+        }
+    };
+
+    // Gap 3: an archived plan can be put back. It returns as active but keeps its
+    // Public/Hidden setting, so the admin decides separately whether to sell it to everyone.
+    const handleRestorePlan = async (plan) => {
+        if (!window.confirm(`Restore "${plan.name}"? Its subscribers can renew it again${plan.isPublic ? ' and new customers can buy it' : '. It stays hidden from new customers until you tick Public'}.`)) return;
+        try {
+            await axios.put(`/api/plans/${plan.id}`, { isActive: true });
+            await fetchPlans();
+            showToast({ type: 'success', message: plan.isPublic ? `"${plan.name}" restored and on sale again.` : `"${plan.name}" restored (hidden). Edit it and tick Public to sell it to new customers.` });
+        } catch (err) {
+            showModal({ type: 'error', title: 'Error', message: err.response?.data?.error || 'Failed to restore plan', confirmText: 'Close' });
         }
     };
 
@@ -265,6 +278,7 @@ const AdminPlans = () => {
                                         plan={plan}
                                         onEdit={() => { setEditingPlan(plan); setIsPlanModalOpen(true); }}
                                         onDelete={() => handleDeletePlan(plan.id)}
+                                        onRestore={() => handleRestorePlan(plan)}
                                     />
                                 ))}
                             </div>
@@ -444,7 +458,7 @@ const AdminPlans = () => {
 // ════════════════════════════════════════════
 //  PLAN CARD
 // ════════════════════════════════════════════
-const PlanCard = ({ plan, onEdit, onDelete }) => {
+const PlanCard = ({ plan, onEdit, onDelete, onRestore }) => {
     const isPopular = plan.isPopular;
     const themeColors = {
         blue: { 
@@ -513,6 +527,9 @@ const PlanCard = ({ plan, onEdit, onDelete }) => {
                     <ShieldCheck className="w-6 h-6" />
                 </div>
                 <div className="flex gap-2">
+                    {plan.isActive === false && (
+                        <button onClick={onRestore} title="Restore this plan" className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 dark:text-emerald-300 dark:bg-emerald-900/20 rounded-lg border border-emerald-200 dark:border-emerald-800 transition-colors"><RotateCcw className="w-3.5 h-3.5" /> Restore</button>
+                    )}
                     <button onClick={onEdit} className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-white transition-colors"><Edit className="w-4 h-4" /></button>
                     <button onClick={onDelete} className="p-2 text-slate-400 hover:text-red-500 transition-colors"><Trash2 className="w-4 h-4" /></button>
                 </div>
@@ -527,6 +544,11 @@ const PlanCard = ({ plan, onEdit, onDelete }) => {
                             DEFAULT PLAN
                         </span>
                     )}
+                    {plan.isActive === false && (
+                        <span className="px-2.5 py-1 bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 text-xs font-bold rounded-full border border-amber-200 dark:border-amber-800">
+                            ARCHIVED · NOT SOLD
+                        </span>
+                    )}
                     {!plan.isPublic && (
                         <span className="px-2.5 py-1 bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-400 text-xs font-bold rounded-full border border-gray-200 dark:border-gray-700">
                             HIDDEN
@@ -537,7 +559,7 @@ const PlanCard = ({ plan, onEdit, onDelete }) => {
                             <Zap className="w-3 h-3" /> API ACCESS
                         </span>
                     )}
-                    {plan.isPublic && (
+                    {plan.isPublic && plan.isActive !== false && (
                         <span className="px-2.5 py-1 bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 text-xs font-bold rounded-full border border-green-200 dark:border-green-800">
                             PUBLIC
                         </span>

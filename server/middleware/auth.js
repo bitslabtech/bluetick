@@ -91,8 +91,10 @@ module.exports = async function (req, res, next) {
                     });
                 }
 
-                // Allow billing, auth, and public endpoints even if expired
-                const allowedPaths = ['/api/auth', '/api/account', '/api/billing', '/api/plans', '/api/system', '/api/webhook', '/api/coupons', '/api/support'];
+                // Allow billing, auth, and public endpoints even if expired.
+                // /api/team/join too: accepting an invite makes the user a member governed by the
+                // owner's plan, so their own (often missing) plan must not stop them joining.
+                const allowedPaths = ['/api/auth', '/api/account', '/api/billing', '/api/plans', '/api/system', '/api/webhook', '/api/coupons', '/api/support', '/api/team/join'];
                 const isAllowedPath = allowedPaths.some(p => req.originalUrl.startsWith(p));
 
                 if (!isAllowedPath) {
