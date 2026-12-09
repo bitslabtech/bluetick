@@ -608,17 +608,20 @@ const AdminUsers = () => {
 // Handles both Create User and Edit User. Role is always 'User' (no Admin creation).
 // For Create: shows trial-only plan selector. For Edit: shows name/email/password only.
 const UserModal = ({ user, plans, onClose, onSave }) => {
+    const trialPlans = plans || [];
     const [formData, setFormData] = useState({
         name: user?.name || '',
         email: user?.email || '',
         password: '',
-        plan: user?.plan || 'Free'
+        plan: user?.plan || ''
     });
+    // New users start on a plan trial (like Grant Trial); there is no "Free" choice. Until the admin
+    // picks one, the first trial plan is selected (the list can arrive after the modal opens).
+    const selectedPlan = formData.plan || trialPlans[0]?.name || '';
+    const noTrialPlans = !user && trialPlans.length === 0;
 
     const handleChange = (e) => setFormData({ ...formData, [e.target.name]: e.target.value });
-    const handleSubmit = (e) => { e.preventDefault(); onSave(formData); };
-
-    const trialPlans = plans || [];
+    const handleSubmit = (e) => { e.preventDefault(); if (noTrialPlans) return; onSave({ ...formData, plan: selectedPlan }); };
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-in fade-in">
@@ -659,25 +662,30 @@ const UserModal = ({ user, plans, onClose, onSave }) => {
                     {/* Starting Plan — only shown for new user creation, trial plans only */}
                     {!user && (
                         <div>
-                            <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Starting Plan</label>
-                            <select name="plan" value={formData.plan} onChange={handleChange}
-                                className="w-full px-3 py-2 bg-slate-50 dark:bg-white/5 border border-slate-300 dark:border-white/10 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white">
-                                <option value="Free" className="bg-white dark:bg-zinc-800">Free (No expiry)</option>
-                                {trialPlans.map(p => (
-                                    <option key={p.id} value={p.name} className="bg-white dark:bg-zinc-800">
-                                        {p.name} — {p.trialDays}-day trial
-                                    </option>
-                                ))}
-                            </select>
+                            <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Starting Trial</label>
+                            {noTrialPlans ? (
+                                <p className="text-sm text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-600/40 rounded-lg px-3 py-2">
+                                    No plan has a free trial. Set trial days on a plan first, then add the user.
+                                </p>
+                            ) : (
+                                <select name="plan" value={selectedPlan} onChange={handleChange} required
+                                    className="w-full px-3 py-2 bg-slate-50 dark:bg-white/5 border border-slate-300 dark:border-white/10 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white">
+                                    {trialPlans.map(p => (
+                                        <option key={p.id} value={p.name} className="bg-white dark:bg-zinc-800">
+                                            {p.name} — {p.trialDays}-day trial
+                                        </option>
+                                    ))}
+                                </select>
+                            )}
                             <p className="text-xs text-slate-500 dark:text-text-secondary mt-1">
-                                Only trial plans are available at creation. Use "Grant Trial" or billing to assign a paid plan later.
+                                The user starts on this plan's free trial. Use billing to give them a paid plan later.
                             </p>
                         </div>
                     )}
 
                     <div className="flex justify-end gap-3 mt-6">
                         <button type="button" onClick={onClose} className="px-4 py-2 text-slate-600 dark:text-slate-300 font-medium hover:bg-slate-100 dark:hover:bg-white/5 rounded-lg transition-colors text-sm">Cancel</button>
-                        <button type="submit" className="px-4 py-2 bg-[#0088cc] hover:bg-[#0077b3] text-white font-medium rounded-lg shadow-lg shadow-blue-500/30 transition-colors text-sm">
+                        <button type="submit" disabled={noTrialPlans} className="px-4 py-2 bg-[#0088cc] hover:bg-[#0077b3] text-white font-medium rounded-lg shadow-lg shadow-blue-500/30 transition-colors text-sm disabled:opacity-50 disabled:cursor-not-allowed">
                             {user ? 'Save Changes' : 'Create User'}
                         </button>
                     </div>
