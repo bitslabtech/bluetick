@@ -637,7 +637,14 @@ router.get('/', async (req, res) => {
             }
         }
 
+        // A hidden plan the user is on is not in /api/plans/public, but they may still renew it
+        // (isPlanPurchasable). Send it so the Billing page can show it as its own card.
+        const renewablePlan = (planDetails && !planDetails.isPublic && !planDetails.isDefault && isPlanPurchasable(planDetails, user))
+            ? (typeof planDetails.toJSON === 'function' ? planDetails.toJSON() : planDetails)
+            : null;
+
         res.json({
+            renewablePlan,
             plan: {
                 id: planDetails ? planDetails.id : null,
                 name: planDetails ? planDetails.name : planName, // canonical current name

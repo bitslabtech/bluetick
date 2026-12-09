@@ -275,6 +275,16 @@ const PlanCard = ({ plan, currentPlan, billingInterval, usage, metaRates, onUpgr
             )}
 
             <h3 className="text-xl font-bold mb-2 pt-2">{plan.name}</h3>
+            {plan.notOffered && (
+                <div className="mb-3">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-600/50">
+                        No longer offered
+                    </span>
+                    <p className="text-[11px] mt-1.5 font-medium text-amber-700 dark:text-amber-400">
+                        New customers can't choose this plan. You can keep renewing it.
+                    </p>
+                </div>
+            )}
             <p className="text-xs mb-6 font-medium text-slate-500 dark:text-slate-400">{plan.description || 'Perfect for growing businesses.'}</p>
 
             <div className="flex flex-col gap-1 mb-2 pb-6 border-b border-indigo-500/20 dark:border-white/10 min-h-[110px] justify-end">
@@ -563,7 +573,13 @@ const Billing = () => {
                     axios.get(`${API_BASE}/api/plans/meta-rates`).catch(() => ({ data: null }))
                 ]);
                 setBillingInfo(billingRes.data);
-                setPlans(plansRes.data);
+                // A hidden plan the user is on (no longer offered to new customers) gets its own
+                // card first, so they can keep renewing it.
+                const renewable = billingRes.data?.renewablePlan;
+                const publicPlans = Array.isArray(plansRes.data) ? plansRes.data : [];
+                setPlans(renewable && !publicPlans.some(p => p.id === renewable.id)
+                    ? [{ ...renewable, notOffered: true }, ...publicPlans]
+                    : publicPlans);
                 if (metaRatesRes && metaRatesRes.data) {
                     setMetaRates(metaRatesRes.data);
                 }
