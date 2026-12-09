@@ -1823,6 +1823,17 @@ router.get('/by-slug/:slug', async (req, res) => {
 });
 
 // Create new store
+// A store's WhatsApp number: with country code, 8 to 15 digits (spaces, dashes and a leading + allowed).
+// Returns the error to show, or null when the number is fine.
+const storeWhatsappNumberError = (value) => {
+    const text = typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
+    if (!text) return 'A WhatsApp number is required. Orders are sent to it.';
+    if (!/^\+?[\d\s()-]+$/.test(text)) return 'Enter the WhatsApp number using digits only, with the country code.';
+    const digits = text.replace(/\D/g, '').length;
+    if (digits < 8 || digits > 15) return 'Enter a valid WhatsApp number with the country code (8 to 15 digits).';
+    return null;
+};
+
 router.post('/', async (req, res) => {
     try {
         // Enforce Plan Limits
@@ -1836,6 +1847,10 @@ router.post('/', async (req, res) => {
         if (userPlan.waStoreLimit > 0 && currentCount >= userPlan.waStoreLimit) {
             return res.status(403).json({ error: `Plan limit reached. You can only create ${userPlan.waStoreLimit} stores.` });
         }
+
+        // Orders are sent to the store's WhatsApp number, so a store can't exist without one.
+        const numberError = storeWhatsappNumberError(req.body.whatsappNumber);
+        if (numberError) return res.status(400).json({ error: numberError });
 
         // Validate Slug uniqueness
         const { slug } = req.body;
@@ -1968,6 +1983,13 @@ router.put('/:id', async (req, res) => {
             where: { id: req.params.id, userId: req.user.id }
         });
         if (!store) return res.status(404).json({ error: 'Store not found' });
+
+        // The WhatsApp number can be changed but never cleared (orders are sent to it). Pages that
+        // send the whole store back unchanged are not checked, so an old stored value never blocks them.
+        if (req.body.whatsappNumber !== undefined && req.body.whatsappNumber !== store.whatsappNumber) {
+            const numberError = storeWhatsappNumberError(req.body.whatsappNumber);
+            if (numberError) return res.status(400).json({ error: numberError });
+        }
 
         // If trying to change slug, check uniqueness
         if (req.body.slug && req.body.slug !== store.slug) {
