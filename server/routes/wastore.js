@@ -2390,6 +2390,9 @@ router.get('/:storeId/products/import-template', auth, async (req, res) => {
 });
 
 
+// Product import columns and checks, shared by parse and confirm
+const { normalizeImportRow, importPrices, importWholesale, productSlug } = require('../utils/productImportColumns');
+
 // POST /:storeId/products/import/parse — Parse & validate (NO DB write)
 router.post('/:storeId/products/import/parse', auth, async (req, res) => {
     try {
@@ -2420,28 +2423,9 @@ router.post('/:storeId/products/import/parse', auth, async (req, res) => {
         const validatedRows = [];
 
         // ── Normalize incoming row keys ──────────────────────────────────────────────
-        // Frontend sends lowercase keys (e.g. 'saleprice', 'instock') after our BOM/lowercase fix.
-        // Map any case variant to the canonical camelCase field name the rest of this route expects.
-        const KEY_MAP = {
-            name: 'name', description: 'description', price: 'price',
-            saleprice: 'salePrice', salesprice: 'salePrice',
-            category: 'category', sku: 'sku',
-            subcategories: 'subCategories', subcategory: 'subCategories', subcats: 'subCategories', subcat: 'subCategories',
-            instock: 'inStock', stockquantity: 'stockQuantity', stockqty: 'stockQuantity',
-            trackquantity: 'trackQuantity', trackqty: 'trackQuantity',
-            lowstockthreshold: 'lowStockThreshold', lowstock: 'lowStockThreshold',
-            taxrate: 'taxRate', tax: 'taxRate',
-            imageurls: 'imageUrls', imageurl: 'imageUrls', images: 'imageUrls',
-            metatitle: 'metaTitle', metadescription: 'metaDescription',
-        };
-        const normalizeRow = (row) => {
-            const out = {};
-            Object.keys(row).forEach(k => {
-                const canonical = KEY_MAP[k.toLowerCase().replace(/[^a-z]/g, '')] || k;
-                out[canonical] = row[k];
-            });
-            return out;
-        };
+        // Any case or spacing maps to the camelCase field this route expects, and the export's own
+        // column names ("Regular Price", "Sale Price", "In Stock"...) are read back too.
+        const normalizeRow = normalizeImportRow;
 
         rawRows.forEach((rawRow, idx) => {
             const row = normalizeRow(rawRow);
@@ -2563,6 +2547,12 @@ router.post('/:storeId/products/import/parse', auth, async (req, res) => {
             // ── Meta Description ──
             const metaDescription = String(row.metaDescription || '').trim();
 
+            // ── Wholesale price, minimum wholesale quantity and slug (all optional; in the export) ──
+            // An unreadable wholesale value is left empty on import, so it is a warning, not an error
+            const wholesale = importWholesale(row);
+            for (const [k, msg] of Object.entries(wholesale.errors)) warnings[k] = `${msg}; left empty.`;
+            const slug = productSlug(row.slug) || null;
+
             const hasErrors = Object.keys(errors).length > 0;
 
             validatedRows.push({
@@ -2574,8 +2564,7 @@ router.post('/:storeId/products/import/parse', auth, async (req, res) => {
                 description,
                 // price column = MRP/regular, salePrice column = actual selling price
                 // In DB: price = what customer pays, compareAtPrice = MRP (strikethrough)
-                price: salePrice !== null ? salePrice : (isNaN(price) ? 0 : price),
-                compareAtPrice: salePrice !== null ? (isNaN(price) ? null : price) : null,
+                ...importPrices(price, salePrice),
                 category: resolvedCategory,
                 subCategories: resolvedSubCategories,
                 sku: sku || null,
@@ -2587,6 +2576,9 @@ router.post('/:storeId/products/import/parse', auth, async (req, res) => {
                 imageUrls,
                 metaTitle,
                 metaDescription,
+                wholesalePrice: wholesale.wholesalePrice,
+                minWholesaleQty: wholesale.minWholesaleQty,
+                slug,
             });
         });
 
@@ -2640,6 +2632,7 @@ router.post('/:storeId/products/import/confirm', auth, async (req, res) => {
 
         const toInsert = [];
         const skipped = [];
+        const usedSlugs = new Set();
 
         const storeCategories = store.categories || [];
         
@@ -2665,17 +2658,16 @@ router.post('/:storeId/products/import/confirm', auth, async (req, res) => {
                 if (found) category = found;
             }
 
-            // Generate slug — DATA-4 FIX: safe for non-Latin product names
-            let baseSlug = (name || 'product').toLowerCase()
-                .replace(/[^a-z0-9\u0900-\u097f\u0600-\u06ff\u4e00-\u9fff-]/g, '-')
-                .replace(/-+/g, '-')
-                .replace(/^-+|-+$/g, '')
-                .substring(0, 80);
-            if (!baseSlug || /^-+$/.test(baseSlug)) baseSlug = 'product-' + Date.now().toString(36);
+            // Slug: the file's own slug column if given, else from the name (safe for non-Latin names).
+            // Unique in the store and within this file (two rows with the same name got the same slug).
+            let baseSlug = productSlug(row.slug) || productSlug(name);
+            if (!baseSlug) baseSlug = 'product-' + Date.now().toString(36);
             let slug = baseSlug;
-            let slugExists = await WaProduct.findOne({ where: { storeId: store.id, slug } });
             let counter = 1;
-            while (slugExists) { slug = `${baseSlug}-${counter++}`; slugExists = await WaProduct.findOne({ where: { storeId: store.id, slug } }); }
+            while (usedSlugs.has(slug) || await WaProduct.findOne({ where: { storeId: store.id, slug } })) slug = `${baseSlug}-${counter++}`;
+            usedSlugs.add(slug);
+
+            const wholesale = importWholesale(row);
 
             toInsert.push({
                 storeId: store.id,
@@ -2694,6 +2686,8 @@ router.post('/:storeId/products/import/confirm', auth, async (req, res) => {
                 imageUrls: Array.isArray(row.imageUrls) ? row.imageUrls : [],
                 metaTitle: row.metaTitle || null,
                 metaDescription: row.metaDescription || null,
+                wholesalePrice: wholesale.errors.wholesalePrice ? null : wholesale.wholesalePrice,
+                minWholesaleQty: wholesale.errors.minWholesaleQty ? null : wholesale.minWholesaleQty,
                 slug,
             });
         }
