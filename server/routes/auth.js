@@ -998,7 +998,8 @@ router.get('/me', require('../middleware/auth'), async (req, res) => {
         userData.capabilities = capabilitiesFor({
             isAdmin: req.user.isAdmin,
             parentUserId: req.user.parentUserId,
-            teamRole: req.user.teamRole
+            teamRole: req.user.teamRole,
+            teamPolicy: req.user.teamPolicy // the owner's "Manage team" switch for an admin member
         });
         // No free tier (decision #1): flag an account whose governing subscription
         // (the owner's, for a team member) resolves to no active plan, so the client

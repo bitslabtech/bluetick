@@ -1,4 +1,4 @@
-const { roleHasCapability, CAPABILITY_LABELS } = require('../config/permissions');
+const { userHasCapability, CAPABILITY_LABELS } = require('../config/permissions');
 
 /**
  * Gate a sensitive action behind the acting user's role (#3). MUST run after the `auth`
@@ -19,7 +19,7 @@ function requireCapability(capability) {
         // Platform admin, or the workspace owner (team members have a parentUserId) → full access.
         if (req.user.isAdmin || !req.user.parentUserId) return next();
 
-        if (roleHasCapability(req.user.teamRole, capability)) return next();
+        if (userHasCapability(req.user, capability)) return next();
 
         return res.status(403).json({
             error: `Your role does not allow you to ${CAPABILITY_LABELS[capability] || 'perform this action'}. Please ask the account owner.`,

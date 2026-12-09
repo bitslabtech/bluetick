@@ -20,7 +20,8 @@ const CAPABILITY_ROLES = {
     'settings:manage':     ['admin'],   // app / business / security settings
     'integrations:manage': ['admin'],   // connect / disconnect WhatsApp & Meta, webhooks, dev ecosystem
     'apikeys:manage':      ['admin'],   // create / revoke developer API keys
-    'team:manage':         ['admin'],   // invite / remove / change team members
+    'team:manage':         ['admin'],   // invite / remove / change team members — admins only while the
+                                        // owner leaves their "Manage team" switch on (canManageTeam below)
     'account:delete':      [],          // OWNER ONLY — not even an admin team member
 };
 
@@ -61,16 +62,32 @@ function hasFeatureAccess({ isAdmin, parentUserId, teamRole, teamPermissions } =
 }
 
 /**
+ * May this user manage the team (invite, edit, disable, remove members)?
+ *   - platform admin or the workspace owner → yes;
+ *   - an 'admin' team member → yes, unless the owner switched it off for them
+ *     (teamPolicy.canManageTeam === false; missing means on, so admins have it by default);
+ *   - anyone else → no.
+ * What an admin manager may change is narrower than the owner (see routes/team.js).
+ */
+function canManageTeam({ isAdmin, parentUserId, teamRole, teamPolicy } = {}) {
+    if (isAdmin || !parentUserId) return true;
+    if (String(teamRole || '').toLowerCase() !== 'admin') return false;
+    return !(teamPolicy && teamPolicy.canManageTeam === false);
+}
+
+/** Does this user context hold a capability? The single check used by the server and the client map. */
+function userHasCapability(ctx = {}, capability) {
+    if (ctx.isAdmin || !ctx.parentUserId) return true;
+    if (capability === 'team:manage') return canManageTeam(ctx);
+    return roleHasCapability(ctx.teamRole, capability);
+}
+
+/**
  * The full capability map for a user context, for sending to the client so the UI can
  * gate from the SAME source the server enforces (#62 — no more client/server drift).
  */
-function capabilitiesFor({ isAdmin, parentUserId, teamRole } = {}) {
-    const all = Object.keys(CAPABILITY_ROLES);
-    if (isAdmin || !parentUserId) {
-        // platform admin or workspace owner → everything
-        return all.reduce((o, c) => { o[c] = true; return o; }, {});
-    }
-    return all.reduce((o, c) => { o[c] = roleHasCapability(teamRole, c); return o; }, {});
+function capabilitiesFor(ctx = {}) {
+    return Object.keys(CAPABILITY_ROLES).reduce((o, c) => { o[c] = userHasCapability(ctx, c); return o; }, {});
 }
 
-module.exports = { CAPABILITY_ROLES, CAPABILITY_LABELS, roleHasCapability, capabilitiesFor, hasFeatureAccess };
+module.exports = { CAPABILITY_ROLES, CAPABILITY_LABELS, roleHasCapability, capabilitiesFor, hasFeatureAccess, canManageTeam, userHasCapability };
