@@ -121,6 +121,34 @@ const getMaxDimensions = (folder) => FOLDER_MAX_DIMENSIONS[folder] || { maxWidth
 /**
  * File Filters for Multer
  */
+// The real file extension for each image type we accept anywhere. SVG is not here on purpose.
+const IMAGE_EXTENSIONS = {
+    'image/jpeg': ['.jpg', '.jpeg'],
+    'image/png':  ['.png'],
+    'image/webp': ['.webp'],
+    'image/gif':  ['.gif'],
+};
+
+/**
+ * For any file declared as an image: its bytes must really be that image type (so an SVG or
+ * other markup sent as "image/png" is refused), and its name must end in a matching extension
+ * (a ".svg" name is changed to ".png" etc.), so the stored file is never served as SVG.
+ * Returns an error message, or null when the file is fine. Non-image files are left alone.
+ */
+function checkImageUpload(file) {
+    if (!file || typeof file.mimetype !== 'string' || !file.mimetype.startsWith('image/')) return null;
+    const exts = IMAGE_EXTENSIONS[file.mimetype];
+    if (!exts) return 'This image type is not supported. Please upload a JPG, PNG, WebP or GIF image (SVG is not supported).';
+    if (validateMagicBytes(file.buffer, file.mimetype)) {
+        return 'This file is not a real JPG, PNG, WebP or GIF image (SVG is not supported). Upload rejected.';
+    }
+    const name = String(file.originalname || 'image');
+    if (!exts.includes(path.extname(name).toLowerCase())) {
+        file.originalname = name.replace(/\.[^/.]*$/, '') + exts[0];
+    }
+    return null;
+}
+
 const generalImageFilter = (req, file, cb) => {
     const allowed = ['image/jpeg', 'image/png', 'image/webp'];
     if (allowed.includes(file.mimetype)) {
@@ -377,6 +405,14 @@ const storageProvider = (folderName, options = {}) => {
                             const magicError = validateMagicBytes(req.file.buffer, req.file.mimetype);
                             if (magicError) {
                                 return res.status(400).json({ error: `Security check failed: ${magicError}` });
+                            }
+                        }
+                        // Every IMAGE upload, whatever the route's filter: the filters only read the
+                        // type the browser declares, so an SVG sent as "image/png" got through (#13).
+                        if (req.file.buffer) {
+                            const imageError = checkImageUpload(req.file);
+                            if (imageError) {
+                                return res.status(400).json({ error: imageError });
                             }
                         }
 
@@ -868,3 +904,4 @@ module.exports.classifyMediaType = classifyMediaType;
 module.exports.processAndStoreBuffer = processAndStoreBuffer;
 module.exports.classifyMediaType = classifyMediaType;
 module.exports.validateMagicBytes = validateMagicBytes;
+module.exports.checkImageUpload = checkImageUpload;
