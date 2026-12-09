@@ -237,7 +237,7 @@ const AdminNotifications = () => {
                                                     >
                                                         <option value="" className="bg-white dark:bg-[#1e293b]">Select Plan...</option>
                                                         {plansList.map(p => (
-                                                            <option key={p.id} value={p.name} className="bg-white dark:bg-[#1e293b]">{p.name}</option>
+                                                            <option key={p.id} value={p.id} className="bg-white dark:bg-[#1e293b]">{p.name}</option>
                                                         ))}
                                                     </select>
                                                 </div>
@@ -418,7 +418,7 @@ const AdminNotifications = () => {
                                             <span className="font-bold text-slate-900 dark:text-white truncate text-right">
                                                 {formData.targetType === 'Specific User' 
                                                     ? usersList.find(u => u.id === formData.targetValue)?.name + ' (' + usersList.find(u => u.id === formData.targetValue)?.email + ')'
-                                                    : formData.targetValue
+                                                    : (plansList.find(p => p.id === formData.targetValue)?.name || formData.targetValue)
                                                 }
                                             </span>
                                         </div>

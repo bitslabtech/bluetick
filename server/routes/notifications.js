@@ -69,7 +69,10 @@ router.post('/', [auth, admin], async (req, res) => {
             recipient = targetedUser.email; // Store email as recipient identifier
             target = `User: ${targetedUser.name} (${targetedUser.email})`;
         } else if (targetType === 'Plan Subscribers') {
-            const plan = await Plan.findOne({ where: { [Op.or]: [{ id: targetValue }, { name: targetValue }] } });
+            // Look up by id when given an id, else by name. Comparing a name with the uuid id column
+            // makes Postgres fail ("invalid input syntax for type uuid"), which is what broke sending.
+            const isId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(targetValue || ''));
+            const plan = await Plan.findOne({ where: isId ? { id: targetValue } : { name: String(targetValue || '') } });
             if (!plan) return res.status(404).json({ error: 'Plan not found' });
 
             recipient = 'Plan Subscribers';
