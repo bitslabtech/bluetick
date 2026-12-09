@@ -103,7 +103,16 @@ const Checkout = () => {
         setLoading(false); // ensure initial spinner is gone once plan is known
         axios.get(`${API}/api/billing/calculate-upgrade/${encodeURIComponent(plan.name)}?interval=${plan.interval || 'month'}${plan.id ? `&planId=${plan.id}` : ''}`)
             .then(res => { setUpgradeData(res.data); })
-            .catch(err => { console.error('Failed to calculate upgrade', err); })
+            .catch(err => {
+                // The plan was archived since it was picked: it can't be bought, so choose another.
+                if (err.response?.data?.code === 'PLAN_ARCHIVED') {
+                    localStorage.removeItem('pendingPlan');
+                    showToast({ type: 'error', title: 'Plan not available', message: err.response.data.error });
+                    navigate('/billing');
+                    return;
+                }
+                console.error('Failed to calculate upgrade', err);
+            })
             .finally(() => { setRecalculating(false); });
     }, [plan?.name, plan?.interval]); // recalculate on name or interval change
 

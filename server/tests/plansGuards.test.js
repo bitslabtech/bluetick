@@ -159,6 +159,32 @@ describe('DELETE /api/plans/:id guards', () => {
     });
 });
 
+describe('DELETE the default plan', () => {
+    test('is refused and nothing changes', async () => {
+        const plan = fakePlan({ isDefault: true });
+        Plan.findByPk.mockResolvedValue(plan);
+        const res = await request(app).delete(`/api/plans/${ID}`);
+        expect(res.status).toBe(409);
+        expect(res.body.code).toBe('PLAN_IS_DEFAULT');
+        expect(plan.destroy).not.toHaveBeenCalled();
+        expect(plan.update).not.toHaveBeenCalled();
+    });
+});
+
+describe('DELETE with a bank-transfer request waiting', () => {
+    test('archives (never deletes) and reports the waiting request, with no subscribers at all', async () => {
+        const plan = fakePlan();
+        Plan.findByPk.mockResolvedValue(plan);
+        User.count.mockResolvedValue(0);
+        Transaction.count.mockImplementation(async ({ where }) => (Array.isArray(where.status) ? 1 : 0));
+        const res = await request(app).delete(`/api/plans/${ID}`);
+        expect(res.status).toBe(200);
+        expect(res.body).toMatchObject({ archived: true, bankRequests: 1 });
+        expect(res.body.message).toMatch(/waiting for approval/);
+        expect(plan.destroy).not.toHaveBeenCalled();
+    });
+});
+
 describe('GET /api/plans/:id/public (L6 single-plan, purchasable-only)', () => {
     const { isPlanPurchasable } = require('../utils/planRules');
 

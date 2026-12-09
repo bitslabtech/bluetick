@@ -22,11 +22,15 @@ const RESERVED_PLAN_NAME_PREFIX = /^(Store|Addon):/i;
 // while anyone is on the plan would orphan them (see plan-ids audit, C1/C2/H2).
 async function planUsage(plan) {
     const byName = plan.name;
-    const [users, pendingOrders] = await Promise.all([
+    const ofPlan = [{ planId: plan.id }, { planName: byName }];
+    const [users, onlineOrders, bankRequests] = await Promise.all([
         User.count({ where: { [Op.or]: [{ planId: plan.id }, { plan: byName }] } }),
-        Transaction.count({ where: { [Op.or]: [{ planId: plan.id }, { planName: byName }], status: 'PENDING' } })
+        Transaction.count({ where: { [Op.or]: ofPlan, status: 'PENDING' } }),
+        // Bank transfers waiting for (or in the middle of) approval: approval needs the plan to exist.
+        Transaction.count({ where: { [Op.or]: ofPlan, status: ['PENDING_APPROVAL', 'LOCKED'] } })
     ]);
-    return { users, pendingOrders, inUse: users > 0 || pendingOrders > 0 };
+    const pendingOrders = onlineOrders + bankRequests;
+    return { users, pendingOrders, bankRequests, inUse: users > 0 || pendingOrders > 0 };
 }
 
 // GET All Plans (Admin - shows all plans, including hidden/internal). L6: this
@@ -466,12 +470,19 @@ router.delete('/:id', async (req, res) => {
         if (plan.isInternal || INTERNAL_PLAN_NAMES.includes(plan.name)) {
             return res.status(403).json({ error: 'The internal system plan cannot be deleted.' });
         }
+        // New sign-ups are put on the default plan, so it can be neither deleted nor archived.
+        if (plan.isDefault) {
+            return res.status(409).json({
+                error: `"${plan.name}" is the default plan. Make another plan the default first, then you can delete this one.`,
+                code: 'PLAN_IS_DEFAULT'
+            });
+        }
         const usage = await planUsage(plan);
 
         // Stage 3 (decision #4): with live subscribers or open orders, ARCHIVE
         // instead of hard-deleting. The plan is hidden from sale but existing
-        // subscribers keep their planId reference and can renew until expiry, then
-        // hit the checkout wall. A hard delete is allowed only at zero usage.
+        // subscribers keep their planId reference until expiry (no renewal), then
+        // hit the checkout wall and pick another plan. A hard delete is allowed only at zero usage.
         if (usage.inUse) {
             await plan.update({ isActive: false, isPublic: false });
             cacheManager.invalidate('public_plans');
@@ -479,9 +490,12 @@ router.delete('/:id', async (req, res) => {
             await logActivity(req, 'Plan Archived', `Admin archived plan: ${plan.name} (${usage.users} subscriber(s), ${usage.pendingOrders} pending order(s))`);
             return res.json({
                 archived: true,
-                message: `"${plan.name}" has ${usage.users} subscriber(s) and ${usage.pendingOrders} pending order(s), so it was archived (hidden from sale) instead of deleted. Existing subscribers keep it until expiry.`,
+                message: usage.bankRequests > 0
+                    ? `"${plan.name}" was not deleted: ${usage.bankRequests} bank-transfer request(s) for it are waiting for approval. It is archived (hidden from sale) and has ${usage.users} subscriber(s). Approve or reject the request(s) under Purchases.`
+                    : `"${plan.name}" has ${usage.users} subscriber(s) and ${usage.pendingOrders} pending order(s), so it was archived (hidden from sale) instead of deleted. Existing subscribers keep it until expiry.`,
                 users: usage.users,
-                pendingOrders: usage.pendingOrders
+                pendingOrders: usage.pendingOrders,
+                bankRequests: usage.bankRequests
             });
         }
 

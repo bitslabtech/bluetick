@@ -108,7 +108,12 @@ const AdminPlans = () => {
             if (res.data?.archived) {
                 // Archived, not deleted — keep it visible (now inactive) and tell the admin why.
                 await fetchPlans();
-                showToast({ type: 'success', message: res.data.message || 'Plan archived (it has active subscribers).' });
+                if (res.data.bankRequests > 0) {
+                    // Someone has paid by bank transfer: a toast is too easy to miss.
+                    showModal({ type: 'warning', title: 'Payment requests are waiting', message: res.data.message, confirmText: 'OK' });
+                } else {
+                    showToast({ type: 'success', message: res.data.message || 'Plan archived (it has active subscribers).' });
+                }
             } else {
                 setPlans(plans.filter(p => p.id !== id));
                 showToast({ type: 'success', message: 'Plan deleted.' });

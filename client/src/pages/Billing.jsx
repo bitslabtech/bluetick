@@ -5,7 +5,7 @@ import axios from 'axios';
 import {
     Sparkles, Zap, Check, X, MessageSquare, Users, Layout,
     Clock, TrendingUp, Shield, ChevronRight, RefreshCw, Menu, Info,
-    MousePointerClick, Megaphone, CreditCard, ShoppingCart, Bot, Store
+    MousePointerClick, Megaphone, CreditCard, ShoppingCart, Bot, Store, AlertTriangle
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import ThemeToggle from '../components/ThemeToggle';
@@ -678,6 +678,31 @@ const Billing = () => {
                     </div>
                 ) : (
                     <div className="p-4 sm:p-6 md:p-10 max-w-[1400px] max-w-full mx-auto space-y-10">
+
+                        {/* ── Withdrawn plan warning ── */}
+                        {billingInfo?.plan?.archived && (() => {
+                            const { name, expiry, status } = billingInfo.plan;
+                            const ended = status === 'Expired' || (!!expiry && new Date(expiry) < new Date());
+                            return (
+                                <div role="alert" className="flex items-start gap-4 p-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-600/40 rounded-2xl shadow-sm">
+                                    <div className="w-10 h-10 bg-amber-100 dark:bg-amber-800/40 rounded-full flex items-center justify-center shrink-0">
+                                        <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400" />
+                                    </div>
+                                    <div className="flex-1 min-w-0">
+                                        <p className="font-bold text-amber-800 dark:text-amber-200 text-sm">
+                                            The {name} plan is no longer sold
+                                        </p>
+                                        <p className="text-xs text-amber-700 dark:text-amber-400 mt-0.5">
+                                            {ended
+                                                ? 'It has ended and cannot be renewed. Choose a plan below to continue.'
+                                                : expiry
+                                                    ? <>You can keep using it until <strong>{fmtDate(expiry)}</strong>. It cannot be renewed, so choose another plan when it ends.</>
+                                                    : 'You can keep using it, but it cannot be bought again.'}
+                                        </p>
+                                    </div>
+                                </div>
+                            );
+                        })()}
 
                         {/* ── Pending Manual Payment Banner ── */}
                         {pendingManualRequest && (

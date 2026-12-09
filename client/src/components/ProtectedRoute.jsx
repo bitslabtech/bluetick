@@ -19,6 +19,19 @@ const ProtectedRoute = () => {
     if (user && !user.isAdmin) {
         let pendingPlan = localStorage.getItem('pendingPlan');
 
+        // An archived plan (no longer sold) can't be renewed: a locked account on one picks another
+        // plan on /billing instead of being sent to checkout for it.
+        const planArchived = user.planDetails?.isActive === false;
+        const lockTarget = planArchived ? '/billing' : '/checkout';
+        if (planArchived && pendingPlan) {
+            let pendingId = null;
+            try { pendingId = JSON.parse(pendingPlan).id; } catch { /* unreadable: leave it */ }
+            if (pendingId === user.planDetails.id) {
+                localStorage.removeItem('pendingPlan');
+                pendingPlan = null;
+            }
+        }
+
         // No free tier (decision #1): the server flags accounts whose governing plan
         // resolves to nothing (retired "Free" sentinel / deleted plan). They have no
         // plan to renew, so send them to /billing to pick one (checkout is also allowed).
@@ -48,10 +61,10 @@ const ProtectedRoute = () => {
         // 2. If user's plan is explicitly Expired, lock them to /checkout or /billing
         if (user.planStatus === 'Expired') {
             if (location.pathname !== '/checkout' && location.pathname !== '/billing') {
-                if (!pendingPlan && user.planDetails) {
+                if (!pendingPlan && user.planDetails && !planArchived) {
                     localStorage.setItem('pendingPlan', JSON.stringify(user.planDetails));
                 }
-                return <Navigate to="/checkout" replace />;
+                return <Navigate to={lockTarget} replace />;
             }
         }
 
@@ -61,7 +74,7 @@ const ProtectedRoute = () => {
             const expiryDate = new Date(user.planExpiry);
             if (expiryDate < new Date() && location.pathname !== '/checkout' && location.pathname !== '/billing') {
                 // Give them a pending plan based on their current plan so they can renew
-                if (!pendingPlan) {
+                if (!pendingPlan && !planArchived) {
                     if (user.planDetails) {
                         localStorage.setItem('pendingPlan', JSON.stringify(user.planDetails));
                     } else {
@@ -69,13 +82,13 @@ const ProtectedRoute = () => {
                         localStorage.setItem('pendingPlan', JSON.stringify({ name: 'Default', price: 0 }));
                     }
                 }
-                return <Navigate to="/checkout" replace />;
+                return <Navigate to={lockTarget} replace />;
             }
         }
 
         // 4. If user is on a non-Free plan with no planExpiry at all and status is Pending, lock them
         if (user.planStatus === 'Pending' && location.pathname !== '/checkout' && location.pathname !== '/billing') {
-            if (!pendingPlan) {
+            if (!pendingPlan && !planArchived) {
                 if (user.planDetails) {
                     localStorage.setItem('pendingPlan', JSON.stringify(user.planDetails));
                 } else {
@@ -83,7 +96,7 @@ const ProtectedRoute = () => {
                     localStorage.setItem('pendingPlan', JSON.stringify({ name: 'Default', price: 0 }));
                 }
             }
-            return <Navigate to="/checkout" replace />;
+            return <Navigate to={lockTarget} replace />;
         }
     }
 

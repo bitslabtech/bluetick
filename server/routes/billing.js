@@ -95,6 +95,12 @@ const computePlanExpiry = (interval, currentExpiryDate, isRenewal) => {
 // ─── Plan rules: which plans can be bought, and the price/duration per interval ──
 const { INTERNAL_PLAN_NAMES, isPlanPurchasable, resolvePlanPricing } = require('../utils/planRules');
 
+// Answer for a plan that can't be bought. An archived plan gets its own message (and code, so the
+// checkout page can send the user to pick another); anything else stays "not found".
+const unavailablePlan = (res, plan, planName) => res.status(404).json(plan.isActive === false
+    ? { error: `The ${plan.name} plan is no longer available. Please choose another plan.`, code: 'PLAN_ARCHIVED' }
+    : { error: `Plan '${planName || plan.name}' not found.` });
+
 // ─── Helper: validate a platform coupon for a plan purchase ───────────────────
 // Single rule set shared by online checkout and bank-transfer requests.
 // Returns { coupon, discount } or null when the coupon does not apply.
@@ -635,6 +641,7 @@ router.get('/', async (req, res) => {
             plan: {
                 id: planDetails ? planDetails.id : null,
                 name: planDetails ? planDetails.name : planName, // canonical current name
+                archived: !!(planDetails && planDetails.isActive === false), // no longer sold or renewable
                 status: user.planStatus || 'Active',
                 expiry: user.planExpiry,
                 price: planPrice,
@@ -785,6 +792,7 @@ router.get('/calculate-upgrade/:planName', async (req, res) => {
         const { interval, planId } = req.query;
         let targetPlan = await resolveTargetPlan({ planId, planName });
         if (!targetPlan) return res.status(404).json({ error: `Plan '${planName}' not found.` });
+        if (targetPlan.isActive === false) return unavailablePlan(res, targetPlan, planName);
 
         // Same price resolution as create-order, so the preview matches what is charged
         const pricing = resolvePlanPricing(targetPlan, interval);
@@ -877,7 +885,7 @@ router.post('/create-order', requireCapability('billing:manage'), async (req, re
             if (!targetPlan) return res.status(404).json({ error: `Plan '${planName}' not found.` });
             if (!isPlanPurchasable(targetPlan, user)) {
                 console.warn(`[SECURITY] create-order blocked — plan '${planName}' is not purchasable. User: ${req.user.id}`);
-                return res.status(404).json({ error: `Plan '${planName}' not found.` });
+                return unavailablePlan(res, targetPlan, planName);
             }
 
             // Resolve price + duration from the plan's own interval prices FIRST (before any comparisons).
@@ -1604,7 +1612,7 @@ router.post('/start-trial', requireCapability('billing:manage'), async (req, res
 
         if (!isPlanPurchasable(targetPlan, user)) {
             console.warn(`[SECURITY] start-trial blocked — plan '${planName}' is not available. User: ${req.user.id}`);
-            return res.status(404).json({ error: `Plan '${planName}' not found.` });
+            return unavailablePlan(res, targetPlan, planName);
         }
 
         if (!targetPlan.trialDays || targetPlan.trialDays <= 0) {
@@ -1748,7 +1756,7 @@ router.post('/manual-payment-request', requireCapability('billing:manage'), asyn
 
         if (!isPlanPurchasable(targetPlan, user)) {
             console.warn(`[SECURITY] manual-payment-request blocked — plan '${planName}' is not purchasable. User: ${req.user.id}`);
-            return res.status(404).json({ error: `Plan '${planName}' not found.` });
+            return unavailablePlan(res, targetPlan, planName);
         }
 
         // Same price + duration rules as online checkout
