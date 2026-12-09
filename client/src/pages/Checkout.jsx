@@ -156,6 +156,7 @@ const Checkout = () => {
             const res = await axios.post(`${API}/api/coupons/validate`, {
                 code: couponCode.trim(),
                 planName: plan.name,
+                planId: plan.id,
                 planPrice: currentTotal,
                 isUpgrade: upgradeData?.creditAmount > 0,
                 interval: plan.interval
