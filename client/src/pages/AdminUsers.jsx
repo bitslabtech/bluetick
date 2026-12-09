@@ -132,7 +132,8 @@ const AdminUsers = () => {
         const base = plan?.teamMemberLimit || 0;
         const topupValid = owner.teamMemberTopupExpiry && new Date(owner.teamMemberTopupExpiry) > new Date();
         const topup = topupValid ? (owner.extraTopupTeamMembers || 0) : 0;
-        return { used: (membersByOwner[owner.id] || []).length, limit: base + topup };
+        // A deleted member stays listed (history) but no longer holds a seat.
+        return { used: (membersByOwner[owner.id] || []).filter(m => m.status !== 'deleted').length, limit: base + topup };
     };
     const ownerLabel = (id) => { const o = safeUsers.find(u => u.id === id); return o ? (o.company || o.name || o.email) : 'owner'; };
     // When searching, keep the flat matched list (members included) so search still finds
@@ -286,7 +287,10 @@ const AdminUsers = () => {
                                 <tr><td colSpan="5" className="p-4 md:p-8 text-center text-slate-500">No users found matching "{searchTerm}"</td></tr>
                             ) : (
                                 topLevelUsers.map((u) => {
-                                    const plan = availablePlans.find(p => p.name === u.plan);
+                                    // A team member uses the OWNER's plan (their own row only holds a placeholder),
+                                    // so show the owner's plan, status and expiry on the member's row.
+                                    const billUser = (u.parentUserId && safeUsers.find(x => x.id === u.parentUserId)) || u;
+                                    const plan = availablePlans.find(p => p.name === billUser.plan);
                                     const colorMap = {
                                         blue: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:border-blue-900/50',
                                         purple: 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-900/30 dark:text-purple-400 dark:border-purple-900/50',
@@ -299,11 +303,12 @@ const AdminUsers = () => {
                                     };
                                     // Pending = signed up but has not paid or started a trial. The stored plan name is
                                     // only a placeholder ("Free"), so never show it as if it were their plan.
-                                    const isPending = u.planStatus === 'Pending';
+                                    const isPending = billUser.planStatus === 'Pending';
                                     const planBadge = (
                                         <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-bold border max-w-full truncate ${isPending ? colorMap.amber : (colorMap[plan?.color] || colorMap.blue)}`}>
-                                            {isPending ? 'Pending payment' : (u.plan || 'Free')}
-                                            {u.planStatus === 'Trial' && <span className="text-[9px] opacity-70">(Trial)</span>}
+                                            {isPending ? 'Pending payment' : (billUser.plan || 'Free')}
+                                            {billUser.planStatus === 'Trial' && <span className="text-[9px] opacity-70">(Trial)</span>}
+                                            {billUser !== u && <span className="text-[9px] opacity-70 font-semibold">· owner's</span>}
                                         </span>
                                     );
                                     // Team data for this row (owner → seats + members; member → owner name)
@@ -324,7 +329,9 @@ const AdminUsers = () => {
                                                                 <div className="flex items-center gap-2 flex-wrap">
                                                                     <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">{m.name}</span>
                                                                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/10 text-slate-500 uppercase tracking-wide">{m.teamRole || 'member'}</span>
-                                                                    {m.teamMemberDisabled
+                                                                    {m.status === 'deleted'
+                                                                        ? <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 dark:bg-white/10 dark:text-slate-400 font-bold uppercase">Deleted · seat freed</span>
+                                                                        : m.teamMemberDisabled
                                                                         ? <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-50 text-red-600 dark:bg-red-900/30 dark:text-red-400 font-bold uppercase">Disabled</span>
                                                                         : <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-400 font-bold uppercase">Active</span>}
                                                                 </div>
@@ -381,7 +388,7 @@ const AdminUsers = () => {
                                             <td className="px-3 md:px-5 py-3 hidden md:table-cell">
                                                 {planBadge}
                                                 <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                                                    {u.planExpiry ? `Expires ${formatDate(u.planExpiry)}` : 'No expiry'}
+                                                    {billUser.planExpiry ? `Expires ${formatDate(billUser.planExpiry)}` : 'No expiry'}
                                                 </div>
                                                 <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 lg:hidden">
                                                     Login: {u.lastLogin ? formatDate(u.lastLogin) : 'Never'}

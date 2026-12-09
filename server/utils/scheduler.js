@@ -425,7 +425,7 @@ function initScheduler() {
                     await checkThresholds(groupCount, planDetails.groupLimit, 'Groups');
 
                     // Team Members Quota — use combined limit (plan + valid topup seats)
-                    const teamCount = await User.count({ where: { parentUserId: user.id } });
+                    const teamCount = await User.count({ where: { parentUserId: user.id, status: { [Op.ne]: 'deleted' } } });
                     const teamTopupValid = user.teamMemberTopupExpiry && new Date(user.teamMemberTopupExpiry) > new Date();
                     const teamTopupSeats = teamTopupValid ? (user.extraTopupTeamMembers || 0) : 0;
                     const effectiveTeamLimit = planDetails.teamMemberLimit + teamTopupSeats;

@@ -23,7 +23,8 @@ router.get('/', auth, async (req, res) => {
         const team = await User.findAll({
             where: {
                 [Op.or]: [
-                    { parentUserId: req.user.id },
+                    // A deleted member keeps parentUserId (history) but is no longer on the team.
+                    { parentUserId: req.user.id, status: { [Op.ne]: 'deleted' } },
                     { id: req.user.id } // Include the owner themselves in the list
                 ]
             },
@@ -82,7 +83,8 @@ router.post('/invite', auth, async (req, res) => {
         const topupSeats = topupValid ? (req.user.extraTopupTeamMembers || 0) : 0;
         const memberLimit = planLimit + topupSeats;
 
-        const currentMemberCount = await User.count({ where: { parentUserId: req.user.id } });
+        // Deleted members no longer hold a seat.
+        const currentMemberCount = await User.count({ where: { parentUserId: req.user.id, status: { [Op.ne]: 'deleted' } } });
 
         if (currentMemberCount >= memberLimit) {
             return res.status(403).json({ error: `You have reached your team member limit of ${memberLimit} seat${memberLimit !== 1 ? 's' : ''}. Please upgrade your plan or purchase more seats from the Store.` });
@@ -156,7 +158,7 @@ router.post('/join', auth, async (req, res) => {
         // two people accepting invites at the same instant can't both slip past the seat limit.
         const { withAccountLock } = require('../utils/accountLock');
         const joinResult = await withAccountLock(parentId, async (t) => {
-            const currentMemberCount = await User.count({ where: { parentUserId: parentId }, transaction: t });
+            const currentMemberCount = await User.count({ where: { parentUserId: parentId, status: { [Op.ne]: 'deleted' } }, transaction: t });
             if (currentMemberCount >= memberLimit) {
                 return { ok: false, reason: 'limit' };
             }
@@ -409,7 +411,7 @@ router.get('/for-assign', auth, async (req, res) => {
         const members = await User.findAll({
             where: {
                 [Op.or]: [
-                    { parentUserId: ownerId },
+                    { parentUserId: ownerId, status: { [Op.ne]: 'deleted' } },
                     { id: ownerId } // Include owner themselves
                 ]
             },
