@@ -38,7 +38,7 @@ router.get('/privacy-policy', (req, res) => {
 <body>
 <div class="container">
     <h1>Privacy Policy <span class="badge">Bluetick</span></h1>
-    <p class="subtitle">Last updated: May 2026</p>
+    <p class="subtitle">Last updated: December 2026</p>
 
     <p>This Privacy Policy ("Policy") explains how our platform ("we", "us", "our") collects, uses, shares, and protects your personal data and Meta Platform Data when you use our WhatsApp Cloud messaging services.</p>
     
@@ -77,7 +77,7 @@ router.get('/privacy-policy', (req, res) => {
     <h2>5. Data Retention and Deletion</h2>
     <p>We retain your data only for as long as your account is active or as necessary to provide our services and comply with legal obligations.</p>
     <ul>
-        <li>If you choose to delete your account, we will permanently delete or anonymize your personal data and Meta Platform Data within 30 days, unless legally required to retain it.</li>
+        <li>If you choose to delete your account, we will permanently delete or anonymize your personal data and Meta Platform Data 90 days after your request (you can cancel during those 90 days), except records we are legally required to keep, such as invoices.</li>
         <li>Meta Platform Data that is no longer needed for its original permitted purpose is automatically purged from our systems.</li>
     </ul>
 

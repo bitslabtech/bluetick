@@ -1183,10 +1183,10 @@ router.put('/password', require('../middleware/auth'), async (req, res) => {
 // DELETE MY ACCOUNT — Soft Delete
 // Preserves ALL admin reporting data (Transaction, AiTokenLog, MessageLog, ActivityLog)
 // while removing operational content and blocking login.
-// Immediate self-deletion was replaced by the 30-day grace flow (POST /api/account/deletion with the
+// Immediate self-deletion was replaced by the 90-day grace flow (POST /api/account/deletion with the
 // password), used by both the web and the mobile app. Kept as a clear error for old clients.
 router.delete('/me', require('../middleware/auth'), (req, res) => {
-    res.status(410).json({ error: 'Account deletion now has a 30-day grace period. Use Settings → Delete Account.' });
+    res.status(410).json({ error: 'Account deletion now has a 90-day grace period. Use Settings → Delete Account.' });
 });
 
 module.exports = router;
