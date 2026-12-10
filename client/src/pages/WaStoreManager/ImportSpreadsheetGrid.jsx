@@ -16,8 +16,13 @@ function validateRow(row, existingSkuSet, fileSkuMap, rowId) {
     else if (isNaN(price)) errors.price = 'Must be a number';
     else if (price < 0) errors.price = 'Cannot be negative';
 
-    const capRaw = String(row.salePrice ?? '').trim();
-    if (capRaw !== '') { const cap = parseFloat(capRaw); if (isNaN(cap)) errors.salePrice = 'Must be a number'; }
+    // MRP is optional and shown crossed out next to the selling price, so it must be higher.
+    const mrpRaw = String(row.compareAtPrice ?? '').trim();
+    if (mrpRaw !== '') {
+        const mrp = parseFloat(mrpRaw);
+        if (isNaN(mrp)) errors.compareAtPrice = 'Must be a number';
+        else if (!errors.price && mrp <= price) warnings.compareAtPrice = 'Not higher than the selling price, so it won\'t be shown';
+    }
 
     const sku = String(row.sku || '').trim();
     if (sku) {
@@ -44,8 +49,15 @@ function validateRow(row, existingSkuSet, fileSkuMap, rowId) {
 
     const inStockRaw = String(row.inStock ?? '').trim().toLowerCase();
     if (inStockRaw && !['yes', 'no', 'true', 'false', '1', '0', ''].includes(inStockRaw)) {
-        warnings.inStock = 'Use yes/no';
+        warnings.inStock = 'Use yes/no (saved as yes)';
     }
+    const trackRaw = String(row.trackQuantity ?? '').trim().toLowerCase();
+    if (trackRaw && !['yes', 'no', 'true', 'false', '1', '0'].includes(trackRaw)) {
+        warnings.trackQuantity = 'Use yes/no (saved as no)';
+    }
+
+    const qtyRaw = String(row.stockQuantity ?? '').trim();
+    if (qtyRaw !== '' && !/^\d+$/.test(qtyRaw)) errors.stockQuantity = 'Whole number, 0 or more';
 
     const hasErrors = Object.keys(errors).length > 0;
     return { errors, warnings, status: hasErrors ? 'error' : Object.keys(warnings).length > 0 ? 'warning' : 'valid' };
@@ -54,8 +66,8 @@ function validateRow(row, existingSkuSet, fileSkuMap, rowId) {
 // ─── Column definitions ────────────────────────────────────────────────────────
 const COLUMNS = [
     { key: 'name',            label: 'Name *',       width: 180 },
-    { key: 'price',           label: 'Price *',      width: 88 },
-    { key: 'salePrice',       label: 'Sale Price',   width: 100 },
+    { key: 'price',           label: 'Selling Price *',   width: 104 },
+    { key: 'compareAtPrice',  label: 'MRP (crossed out)', width: 126 },
     { key: 'category',        label: 'Category',     width: 130 },
     { key: 'subCategories',   label: 'Subcategories', width: 140 },
     { key: 'sku',             label: 'SKU',          width: 120 },
@@ -150,8 +162,16 @@ export default function ImportSpreadsheetGrid({ initialRows, existingSkus = [], 
         });
     };
 
+    // Show cells the way the owner types them: lists as comma-separated text, true/false as yes/no
+    const asCellText = (r) => {
+        const out = { ...r };
+        ['subCategories', 'imageUrls'].forEach(k => { if (Array.isArray(out[k])) out[k] = out[k].join(', '); });
+        ['inStock', 'trackQuantity'].forEach(k => { if (typeof out[k] === 'boolean') out[k] = out[k] ? 'yes' : 'no'; });
+        return out;
+    };
+
     const [rows, setRows] = useState(() =>
-        runValidation(initialRows.map((r, i) => ({ ...r, _id: `row-${i}`, _deleted: false })))
+        runValidation(initialRows.map((r, i) => ({ ...asCellText(r), _id: `row-${i}`, _deleted: false })))
     );
     const [editCell, setEditCell] = useState(null);
     const [undoStack, setUndoStack] = useState([]);

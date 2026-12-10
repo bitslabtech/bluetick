@@ -2352,8 +2352,8 @@ router.get('/:storeId/products/import-template', auth, async (req, res) => {
         const columns = [
             { key: 'name',              label: 'name',              hint: 'REQUIRED – Product name' },
             { key: 'description',       label: 'description',       hint: 'Optional – Full product description (commas & line breaks are fine)' },
-            { key: 'price',             label: 'price',             hint: 'REQUIRED – MRP / Regular price. If salePrice is set this shows as strikethrough.' },
-            { key: 'salePrice',         label: 'salePrice',         hint: 'Optional – Actual selling/discounted price. Leave blank if no discount.' },
+            { key: 'price',             label: 'price',             hint: 'REQUIRED – MRP / regular price. Shown crossed out when salePrice is set. (Review screen: "MRP (crossed out)", or "Selling Price" if salePrice is blank.)' },
+            { key: 'salePrice',         label: 'salePrice',         hint: 'Optional – Price the customer pays, lower than price. Leave blank if no discount. (Review screen: "Selling Price".)' },
             { key: 'category',          label: 'category',          hint: 'Optional – Category name (e.g. Electronics, Clothing)' },
             { key: 'subCategories',     label: 'subCategories',     hint: 'Optional – Comma-separated subcategories (e.g. T-Shirts, Casuals)' },
             { key: 'sku',               label: 'sku',               hint: 'Optional – Unique stock-keeping unit code' },
@@ -2365,14 +2365,17 @@ router.get('/:storeId/products/import-template', auth, async (req, res) => {
             { key: 'imageUrls',         label: 'imageUrls',         hint: 'Image URL(s) – separate multiple URLs with a comma' },
             { key: 'metaTitle',         label: 'metaTitle',         hint: 'Optional – SEO page title' },
             { key: 'metaDescription',   label: 'metaDescription',   hint: 'Optional – SEO meta description' },
+            { key: 'wholesalePrice',    label: 'wholesalePrice',    hint: 'Optional – B2B wholesale price per unit' },
+            { key: 'minWholesaleQty',   label: 'minWholesaleQty',   hint: 'Optional – Minimum quantity for the wholesale price (1 or more)' },
+            { key: 'slug',              label: 'slug',              hint: 'Optional – Web address of the product page. Made from the name if blank.' },
         ];
 
         // ── Rows ────────────────────────────────────────────────────────────
         const headerRow   = columns.map(c => c.label);
         const hintRow     = columns.map(c => c.hint);
-        const sample1     = ['Blue T-Shirt', 'Comfortable cotton t-shirt, available in size M. Contains vitamin E, magnesium, potassium.', 699, 499, catHint, 'T-Shirts, Summer Wear', 'TSHIRT-BLU-M', 'yes', 100, 'yes', 10, 18, 'https://example.com/image1.jpg', 'Blue T-Shirt | Buy Online', 'Premium blue t-shirt for everyday wear'];
-        const sample2     = ['Black Jeans',  'Slim fit stretch denim jeans, size 32. Comfortable & durable.', 1799, 1299, catHint, 'Jeans', 'JEANS-BLK-32', 'yes', 50, 'yes', 5, 18, 'https://example.com/jeans1.jpg', 'Black Slim Jeans', 'Stylish black jeans'];
-        const sample3     = ['Gold Ring',    '18k gold ring with diamond.', 4999, '', 'Jewelry', 'Rings', 'RING-GOLD-18K', 'yes', 20, 'no', 3, 3, '', 'Gold Diamond Ring', 'Premium 18k gold ring'];
+        const sample1     = ['Blue T-Shirt', 'Comfortable cotton t-shirt, available in size M. Contains vitamin E, magnesium, potassium.', 699, 499, catHint, 'T-Shirts, Summer Wear', 'TSHIRT-BLU-M', 'yes', 100, 'yes', 10, 18, 'https://example.com/image1.jpg', 'Blue T-Shirt | Buy Online', 'Premium blue t-shirt for everyday wear', 420, 10, 'blue-t-shirt'];
+        const sample2     = ['Black Jeans',  'Slim fit stretch denim jeans, size 32. Comfortable & durable.', 1799, 1299, catHint, 'Jeans', 'JEANS-BLK-32', 'yes', 50, 'yes', 5, 18, 'https://example.com/jeans1.jpg', 'Black Slim Jeans', 'Stylish black jeans', '', '', ''];
+        const sample3     = ['Gold Ring',    '18k gold ring with diamond.', 4999, '', 'Jewelry', 'Rings', 'RING-GOLD-18K', 'yes', 20, 'no', 3, 3, '', 'Gold Diamond Ring', 'Premium 18k gold ring', '', '', ''];
 
         const wsData = [headerRow, hintRow, sample1, sample2, sample3];
 
@@ -2396,6 +2399,9 @@ router.get('/:storeId/products/import-template', auth, async (req, res) => {
             { wch: 45 }, // imageUrls
             { wch: 25 }, // metaTitle
             { wch: 35 }, // metaDescription
+            { wch: 14 }, // wholesalePrice
+            { wch: 16 }, // minWholesaleQty
+            { wch: 20 }, // slug
         ];
 
         XLSX.utils.book_append_sheet(wb, ws, 'Products');
@@ -2413,7 +2419,7 @@ router.get('/:storeId/products/import-template', auth, async (req, res) => {
 
 
 // Product import columns and checks, shared by parse and confirm
-const { normalizeImportRow, importPrices, importWholesale, productSlug } = require('../utils/productImportColumns');
+const { normalizeImportRow, importPrices, confirmPrices, confirmFields, importWholesale, productSlug } = require('../utils/productImportColumns');
 
 // POST /:storeId/products/import/parse — Parse & validate (NO DB write)
 router.post('/:storeId/products/import/parse', auth, async (req, res) => {
@@ -2660,8 +2666,9 @@ router.post('/:storeId/products/import/confirm', auth, async (req, res) => {
         
         for (const row of rows) {
             const name = String(row.name || '').trim();
-            const price = parseFloat(row.price);
-            if (!name || isNaN(price)) { skipped.push({ row: row._rowNum, reason: 'Missing name or price' }); continue; }
+            // Both prices as the owner left them in the review grid (either may have been edited)
+            const prices = confirmPrices(row);
+            if (!name || !prices) { skipped.push({ row: row._rowNum, reason: 'Missing name or price' }); continue; }
 
             const sku = row.sku ? String(row.sku).trim() : null;
             if (sku) {
@@ -2695,17 +2702,12 @@ router.post('/:storeId/products/import/confirm', auth, async (req, res) => {
                 storeId: store.id,
                 name,
                 description: row.description || null,
-                price,
-                compareAtPrice: row.compareAtPrice || null,
+                price: prices.price,
+                compareAtPrice: prices.compareAtPrice,
                 category,
-                subCategories: Array.isArray(row.subCategories) ? row.subCategories : [],
                 sku: sku || null,
-                inStock: row.inStock !== false,
-                stockQuantity: parseInt(row.stockQuantity) || 0,
-                trackQuantity: row.trackQuantity === true,
-                lowStockThreshold: parseInt(row.lowStockThreshold) || 5,
-                taxRate: row.taxRate != null ? parseFloat(row.taxRate) : null,
-                imageUrls: Array.isArray(row.imageUrls) ? row.imageUrls : [],
+                // Subcategories, image URLs, stock, Track Qty and tax, edited in the grid or not
+                ...confirmFields(row),
                 metaTitle: row.metaTitle || null,
                 metaDescription: row.metaDescription || null,
                 wholesalePrice: wholesale.errors.wholesalePrice ? null : wholesale.wholesalePrice,

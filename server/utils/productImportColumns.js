@@ -41,6 +41,59 @@ function importPrices(price, salePrice) {
     return { price: regular, compareAtPrice: null };
 }
 
+/**
+ * Prices as saved when the import is confirmed. The review grid shows them as "Selling Price"
+ * (price, what the customer pays) and "MRP (crossed out)" (compareAtPrice), and the owner may
+ * edit either. Returns null when the selling price is missing, unreadable or negative. An MRP
+ * that is blank, unreadable or not above the selling price is dropped: a crossed-out price at or
+ * below what the customer pays would make no sense.
+ */
+function confirmPrices(row) {
+    const price = parseFloat(String(row.price ?? '').trim());
+    if (isNaN(price) || price < 0) return null;
+    const mrpRaw = String(row.compareAtPrice ?? '').trim();
+    const mrp = mrpRaw === '' ? NaN : parseFloat(mrpRaw);
+    return { price, compareAtPrice: !isNaN(mrp) && mrp > price ? mrp : null };
+}
+
+/** A list cell: an array from the file check, or comma-separated text after a grid edit. */
+const toList = (v) => (Array.isArray(v) ? v : String(v ?? '').split(','))
+    .map(x => String(x).trim()).filter(Boolean);
+
+/** A yes/no cell: true/false from the file check, or text ("yes", "no", "true"...) after a grid edit. */
+function yesNo(v, fallback) {
+    if (typeof v === 'boolean') return v;
+    const s = String(v ?? '').trim().toLowerCase();
+    if (['yes', 'true', '1'].includes(s)) return true;
+    if (['no', 'false', '0'].includes(s)) return false;
+    return fallback;
+}
+
+const isUrl = (u) => { try { new URL(u); return true; } catch { return false; } };
+
+/**
+ * The other review-grid fields as saved when the import is confirmed. A cell the owner edited
+ * comes back as text, so each one is read the same whether it was edited or not (edited
+ * subcategories, image URLs, In Stock and Track Qty used to be thrown away). Unreadable numbers
+ * fall back to the defaults the file check uses.
+ */
+function confirmFields(row) {
+    const int = (v) => parseInt(String(v ?? '').trim(), 10);
+    const qty = int(row.stockQuantity);
+    const low = int(row.lowStockThreshold);
+    const taxRaw = String(row.taxRate ?? '').trim();
+    const tax = taxRaw === '' ? NaN : parseFloat(taxRaw);
+    return {
+        subCategories: toList(row.subCategories),
+        imageUrls: toList(row.imageUrls).filter(isUrl),
+        inStock: yesNo(row.inStock, true),
+        trackQuantity: yesNo(row.trackQuantity, false),
+        stockQuantity: qty >= 0 ? qty : 0,
+        lowStockThreshold: low >= 0 ? low : 5,
+        taxRate: tax >= 0 && tax <= 100 ? tax : null,
+    };
+}
+
 const blank = (v) => v === undefined || v === null || String(v).trim() === '';
 
 /**
@@ -75,4 +128,4 @@ function productSlug(text) {
     return slug;
 }
 
-module.exports = { KEY_MAP, normalizeImportRow, importPrices, importWholesale, productSlug };
+module.exports = { KEY_MAP, normalizeImportRow, importPrices, confirmPrices, confirmFields, importWholesale, productSlug };

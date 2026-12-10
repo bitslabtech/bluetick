@@ -72,3 +72,71 @@ test('a row with no readable price is an error and is never saved at 0', async (
     expect(confirmed.body).toMatchObject({ imported: 0, skipped: 1 });
     expect(saved).toEqual([]);
 });
+
+test('prices edited in the review grid are saved: Selling Price and MRP (crossed out)', async () => {
+    const parsed = await request(app).post(`/api/wastore/${STORE}/products/import/parse`)
+        .send({ rows: [
+            { 'name': 'Grid A', 'price': '699', 'salePrice': '499' },
+            { 'name': 'Grid B', 'price': '200' },
+            { 'name': 'Grid C', 'price': '300', 'salePrice': '250' },
+            { 'name': 'Grid D', 'price': '150' },
+        ] });
+    const rows = parsed.body.rows;
+    // What the grid shows: price = selling price, compareAtPrice = MRP
+    expect(rows.map(r => [r.price, r.compareAtPrice])).toEqual([[499, 699], [200, null], [250, 300], [150, null]]);
+
+    // The owner edits cells (the grid sends edited cells as text)
+    rows[0].price = '449';            // new selling price, MRP kept
+    rows[1].compareAtPrice = '249';   // adds an MRP
+    rows[2].compareAtPrice = '';      // removes the MRP
+    rows[3].compareAtPrice = '120';   // MRP below the selling price: dropped
+
+    const confirmed = await request(app).post(`/api/wastore/${STORE}/products/import/confirm`).send({ rows });
+    expect(confirmed.body.imported).toBe(4);
+    expect(saved.map(p => [p.name, p.price, p.compareAtPrice])).toEqual([
+        ['Grid A', 449, 699],
+        ['Grid B', 200, 249],
+        ['Grid C', 250, null],
+        ['Grid D', 150, null],
+    ]);
+});
+
+test('a negative selling price is never saved', async () => {
+    const confirmed = await request(app).post(`/api/wastore/${STORE}/products/import/confirm`)
+        .send({ rows: [{ name: 'Neg', price: '-5', _rowNum: 2 }] });
+    expect(confirmed.body).toMatchObject({ imported: 0, skipped: 1 });
+    expect(saved).toEqual([]);
+});
+
+test('other cells edited in the review grid are saved too (they come back as text)', async () => {
+    const parsed = await request(app).post(`/api/wastore/${STORE}/products/import/parse`)
+        .send({ rows: [{ name: 'Edited', price: '100', subCategories: 'Old', imageUrls: 'https://example.com/a.jpg', inStock: 'yes', trackQuantity: 'no', taxRate: '18' }] });
+    const row = parsed.body.rows[0];
+    // What the owner typed in the grid
+    Object.assign(row, {
+        subCategories: 'Cotton, Casual', imageUrls: 'https://example.com/b.jpg, not a url',
+        inStock: 'no', trackQuantity: 'yes', stockQuantity: '7', taxRate: '',
+    });
+    await request(app).post(`/api/wastore/${STORE}/products/import/confirm`).send({ rows: [row] });
+    expect(saved[0]).toMatchObject({
+        subCategories: ['Cotton', 'Casual'], imageUrls: ['https://example.com/b.jpg'],
+        inStock: false, trackQuantity: true, stockQuantity: 7, taxRate: null,
+    });
+});
+
+test('the template has every column the import reads, and its instruction row is marked', async () => {
+    const XLSX = require('xlsx');
+    const res = await request(app).get(`/api/wastore/${STORE}/products/import-template`)
+        .buffer(true).parse((r, cb) => { const d = []; r.on('data', c => d.push(c)); r.on('end', () => cb(null, Buffer.concat(d))); });
+    expect(res.status).toBe(200);
+    const sheet = XLSX.read(res.body, { type: 'buffer' }).Sheets.Products;
+    const [header, hint, sample] = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+    expect(header).toEqual(expect.arrayContaining(['name', 'price', 'salePrice', 'wholesalePrice', 'minWholesaleQty', 'slug']));
+    expect(header).toHaveLength(sample.length);
+    expect(hint[0]).toMatch(/^REQUIRED\s*[:\-–—]/); // the client skips this row
+    // The template's sample rows pass the file check with their prices as intended
+    const rows = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: false }).slice(1);
+    const parsed = await request(app).post(`/api/wastore/${STORE}/products/import/parse`).send({ rows });
+    expect(parsed.body.rows.map(r => r._status)).toEqual(['valid', 'valid', 'valid']);
+    expect(parsed.body.rows[0]).toMatchObject({ price: 499, compareAtPrice: 699, wholesalePrice: 420, minWholesaleQty: 10 });
+});

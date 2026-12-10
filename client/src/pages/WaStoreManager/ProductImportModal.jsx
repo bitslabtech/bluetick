@@ -9,6 +9,10 @@ import {
 import ImportSpreadsheetGrid from './ImportSpreadsheetGrid';
 
 // ─── Parse CSV string into rows ─────────────────────────────────────────────
+// The template's instruction row: its name cell reads "REQUIRED – Product name". Older templates
+// used "REQUIRED:", so a colon, dash or en dash after the word all count.
+const isTemplateHintRow = (r) => /^(REQUIRED|OPTIONAL)\s*[:\-\u2013\u2014]/i.test(String(r.name || '').trim());
+
 function parseCSV(text) {
     // Strip UTF-8 BOM that Excel adds when saving CSV files (\uFEFF at start)
     const cleanText = text.replace(/^\uFEFF/, '');
@@ -42,11 +46,8 @@ function parseCSV(text) {
         });
         return obj;
     }).filter(r => Object.values(r).some(v => v !== ''));
-    // Skip the hint/instruction row that our template generates (name col starts with REQUIRED: or Optional:)
-    return rows.filter(r => {
-        const nameVal = String(r.name || '').trim().toUpperCase();
-        return nameVal !== '' && !nameVal.startsWith('REQUIRED:') && !nameVal.startsWith('OPTIONAL:');
-    });
+    // Skip rows with no name and the hint/instruction row that our template generates
+    return rows.filter(r => String(r.name || '').trim() !== '' && !isTemplateHintRow(r));
 }
 
 // ─── Parse XLSX using xlsx npm package ────────────────────────────────────
@@ -72,10 +73,7 @@ async function parseXLSX(file) {
                     return clean;
                 });
                 // Skip hint/instruction rows the template generates
-                const filtered = parsed.filter(r => {
-                    const nameVal = String(r.name || '').trim().toUpperCase();
-                    return nameVal !== '' && !nameVal.startsWith('REQUIRED:') && !nameVal.startsWith('OPTIONAL:');
-                });
+                const filtered = parsed.filter(r => String(r.name || '').trim() !== '' && !isTemplateHintRow(r));
                 resolve(filtered);
             } catch (err) { reject(err); }
         };
@@ -337,16 +335,19 @@ export default function ProductImportModal({ storeId, storeCategories = [], onCl
                                 <div className="p-4 grid grid-cols-2 gap-x-6 gap-y-1.5">
                                     {[
                                         { col: 'name', req: true, note: 'Product name (max 200 chars)' },
-                                        { col: 'price', req: true, note: 'Regular price e.g. 699' },
-                                        { col: 'salePrice', req: false, note: 'Discounted price (shows regular as strikethrough)' },
+                                        { col: 'price', req: true, note: 'MRP / regular price e.g. 699' },
+                                        { col: 'salePrice', req: false, note: 'Discounted price the customer pays; the MRP then shows crossed out' },
                                         { col: 'category', req: false, note: 'Case-insensitive match to existing' },
                                         { col: 'subCategories', req: false, note: 'Comma-separated subcategories (e.g. Cotton, Casual)' },
                                         { col: 'sku', req: false, note: 'Must be unique per store' },
                                         { col: 'inStock', req: false, note: 'yes / no  (default: yes)' },
                                         { col: 'stockQuantity', req: false, note: 'Integer (default: 0)' },
+                                        { col: 'trackQuantity', req: false, note: 'yes / no  (default: no)' },
                                         { col: 'imageUrls', req: false, note: 'Comma-separated image URLs' },
                                         { col: 'taxRate', req: false, note: 'Percentage 0–100 e.g. 18' },
                                         { col: 'metaTitle', req: false, note: 'SEO title (max 160 chars)' },
+                                        { col: 'wholesalePrice', req: false, note: 'B2B price per unit' },
+                                        { col: 'minWholesaleQty', req: false, note: 'Minimum quantity for wholesale (1 or more)' },
                                     ].map(r => (
                                         <div key={r.col} className="flex items-start gap-1.5">
                                             <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 mt-0.5 ${r.req ? 'bg-red-100 dark:bg-red-950/40 text-red-600 dark:text-red-400' : 'bg-slate-100 dark:bg-white/10 text-slate-500'}`}>{r.req ? 'req' : 'opt'}</span>
