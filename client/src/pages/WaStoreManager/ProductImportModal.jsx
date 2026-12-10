@@ -89,7 +89,7 @@ function CategorySidebar({ categories }) {
     if (newCats.length === 0 && matched.length === 0) return null;
 
     return (
-        <div className="w-56 shrink-0 border border-slate-200 dark:border-white/10 rounded-xl overflow-hidden bg-white dark:bg-zinc-900 shadow-sm">
+        <div className="w-56 shrink-0 self-start border border-slate-200 dark:border-white/10 rounded-xl overflow-hidden bg-white dark:bg-zinc-900 shadow-sm">
             <div className="px-3 py-2.5 bg-slate-50 dark:bg-zinc-800 border-b border-slate-200 dark:border-white/10">
                 <p className="text-[11px] font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                     <Tag className="w-3.5 h-3.5 text-indigo-500" /> Category Intel
@@ -408,7 +408,9 @@ export default function ProductImportModal({ storeId, storeCategories = [], onCl
 
                     {/* ── STEP 3: Review & Fix (spreadsheet + sidebar) ── */}
                     {step === 3 && parseResult && (
-                        <div className="space-y-3">
+                        // Fills the window body so the grid gets whatever height is left (scrolls
+                        // inside itself); the body only scrolls on very short screens (under 320px)
+                        <div className="h-full min-h-[320px] flex flex-col gap-3">
                             <div className="flex items-start justify-between gap-4">
                                 <div>
                                     <h4 className="text-sm font-bold text-slate-900 dark:text-white">Review &amp; Fix your data</h4>
@@ -420,9 +422,9 @@ export default function ProductImportModal({ storeId, storeCategories = [], onCl
                                 </div>
                             </div>
 
-                            <div className="flex gap-3 items-start">
+                            <div className="flex-1 min-h-0 flex gap-3 items-stretch">
                                 {/* Grid takes remaining space */}
-                                <div className="flex-1 min-w-0">
+                                <div className="flex-1 min-w-0 min-h-0 flex flex-col">
                                     <ImportSpreadsheetGrid
                                         initialRows={parseResult.rows}
                                         existingSkus={[]}

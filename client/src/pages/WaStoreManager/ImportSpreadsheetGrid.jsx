@@ -227,7 +227,7 @@ export default function ImportSpreadsheetGrid({ initialRows, existingSkus = [], 
     };
 
     return (
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-2 min-h-0">
             {/* Summary bar */}
             <div className="flex items-center gap-2 flex-wrap">
                 <div className="flex items-center gap-1.5 px-2.5 py-1 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-lg">
@@ -256,11 +256,11 @@ export default function ImportSpreadsheetGrid({ initialRows, existingSkus = [], 
             </div>
 
             {/* Spreadsheet table */}
-            <div className="border border-slate-200 dark:border-white/10 rounded-xl overflow-hidden shadow-sm">
-                {/* Fills the import window's height (94vh) less its header, footer, title and this grid's
-                    toolbar (225px, measured on staging), so a long file shows as many rows as fit instead of a
-                    fixed 400px box; never under 240px on very short screens */}
-                <div className="overflow-x-auto overflow-y-auto max-h-[max(240px,calc(94vh-225px))]" style={{ scrollbarWidth: 'thin' }}>
+            <div className="border border-slate-200 dark:border-white/10 rounded-xl overflow-hidden shadow-sm flex flex-col min-h-0">
+                {/* No fixed height: the import window's layout gives the grid whatever space is left, so
+                    a long file shows as many rows as fit at any window size and scrolls in here; a short
+                    file keeps its own height */}
+                <div className="overflow-x-auto overflow-y-auto min-h-0" style={{ scrollbarWidth: 'thin' }}>
                     <table className="border-collapse w-max" style={{ minWidth: '100%' }}>
                         <thead className="sticky top-0 z-20 bg-slate-100 dark:bg-zinc-800">
                             <tr>
