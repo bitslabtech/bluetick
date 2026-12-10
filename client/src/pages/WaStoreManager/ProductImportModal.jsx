@@ -315,7 +315,7 @@ export default function ProductImportModal({ storeId, storeCategories = [], onCl
 
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                                 {[
-                                    { step: '1', title: 'Download Template', desc: 'Get our pre-formatted CSV with sample rows and your existing categories.' },
+                                    { step: '1', title: 'Download Template', desc: 'Get our Excel template with sample rows. You can also upload a CSV.' },
                                     { step: '2', title: 'Fill Your Products', desc: 'Add products row by row. Image URLs go in imageUrls, comma-separated.' },
                                     { step: '3', title: 'Upload & Fix', desc: 'Upload it back, review any errors directly in the grid, then import.' },
                                 ].map(s => (
@@ -364,7 +364,7 @@ export default function ProductImportModal({ storeId, storeCategories = [], onCl
                                 onClick={downloadTemplate}
                                 className="w-full flex items-center justify-center gap-2 px-5 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-semibold text-sm transition-colors shadow-sm"
                             >
-                                <Download className="w-4 h-4" /> Download Template CSV
+                                <Download className="w-4 h-4" /> Download Template (Excel)
                             </button>
                         </div>
                     )}

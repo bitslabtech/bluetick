@@ -257,7 +257,10 @@ export default function ImportSpreadsheetGrid({ initialRows, existingSkus = [], 
 
             {/* Spreadsheet table */}
             <div className="border border-slate-200 dark:border-white/10 rounded-xl overflow-hidden shadow-sm">
-                <div className="overflow-x-auto overflow-y-auto max-h-[400px]" style={{ scrollbarWidth: 'thin' }}>
+                {/* Fills the import window's height (94vh) less its header, footer, title and this grid's
+                    toolbar (225px, measured on staging), so a long file shows as many rows as fit instead of a
+                    fixed 400px box; never under 240px on very short screens */}
+                <div className="overflow-x-auto overflow-y-auto max-h-[max(240px,calc(94vh-225px))]" style={{ scrollbarWidth: 'thin' }}>
                     <table className="border-collapse w-max" style={{ minWidth: '100%' }}>
                         <thead className="sticky top-0 z-20 bg-slate-100 dark:bg-zinc-800">
                             <tr>
