@@ -354,7 +354,7 @@ const AdminUsers = () => {
                                                             <button onClick={() => handleViewUser(m)} title="View" className="flex items-center gap-1.5 text-xs font-bold px-2.5 py-1.5 rounded-lg border bg-blue-50 text-blue-600 hover:bg-blue-100 border-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:hover:bg-blue-900/50 dark:border-blue-800 transition-colors">
                                                                 <Eye className="w-4 h-4" /> <span className="hidden sm:inline">View</span>
                                                             </button>
-                                                            {m.status !== 'deleted' && (
+                                                            {m.status !== 'deleted' && !isPendingDeletion(u) && (
                                                                 <button onClick={() => handleImpersonate(m)} title="Impersonate" className="flex items-center gap-1.5 text-xs font-bold px-2.5 py-1.5 rounded-lg border bg-amber-50 text-amber-700 hover:bg-amber-100 border-amber-200 dark:bg-amber-900/20 dark:text-amber-400 dark:hover:bg-amber-900/40 dark:border-amber-800/50 transition-colors">
                                                                     <LogIn className="w-4 h-4" /> <span className="hidden sm:inline">Impersonate</span>
                                                                 </button>
@@ -446,7 +446,7 @@ const AdminUsers = () => {
                                                     <button onClick={() => handleViewUser(u)} title="View" className="flex items-center gap-1.5 text-xs font-bold px-2.5 py-1.5 rounded-lg shadow-sm border bg-blue-50 text-blue-600 hover:bg-blue-100 border-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:hover:bg-blue-900/50 dark:border-blue-800 transition-colors">
                                                         <Eye className="w-4 h-4" /> <span className="hidden sm:inline">View</span>
                                                     </button>
-                                                    {!u.isAdmin && u.status !== 'deleted' && (
+                                                    {!u.isAdmin && u.status !== 'deleted' && !isPendingDeletion(u) && (
                                                         <button onClick={() => handleImpersonate(u)} title="Impersonate" className="flex items-center gap-1.5 text-xs font-bold px-2.5 py-1.5 rounded-lg shadow-sm border bg-amber-50 text-amber-700 hover:bg-amber-100 border-amber-200 dark:bg-amber-900/20 dark:text-amber-400 dark:hover:bg-amber-900/40 dark:border-amber-800/50 transition-colors">
                                                             <LogIn className="w-4 h-4" /> <span className="hidden sm:inline">Impersonate</span>
                                                         </button>
