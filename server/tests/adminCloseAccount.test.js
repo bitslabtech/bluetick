@@ -27,6 +27,7 @@ jest.mock('../services/AccountDeletion', () => {
         scheduleAdminDeletion: jest.fn(async (u) => { u.status = 'suspended'; u.deletionScheduledFor = new Date(Date.now() + 90 * 86400000); return u.deletionScheduledFor; }),
         restoreAdminDeletion: jest.fn(async (u) => { u.status = 'active'; u.deletionScheduledFor = null; }),
         deleteNow: jest.fn(async (u) => { u.status = 'deleted'; return 2; }),
+        releaseDeletedIdentity: jest.fn(async () => 0),
     };
 });
 
@@ -80,22 +81,72 @@ test('a closed account is restored as it was, keeping its own password', async (
     expect(target.password).toBe('own-hash');
 });
 
-test('an already wiped account still gets reactivated with a temporary password; an anonymised one cannot', async () => {
-    target.status = 'deleted';
-    let res = await request(app).patch('/api/admin/users/u1/reactivate');
-    expect(res.status).toBe(200);
-    expect(target.password).toBe('temp-hash');
+test('a deleted account (wiped or anonymised) cannot be reactivated', async () => {
+    for (const email of ['shop@x.in', 'deleted-u1@deleted.invalid']) {
+        Object.assign(target, { status: 'deleted', email });
+        const res = await request(app).patch('/api/admin/users/u1/reactivate');
+        expect(res.status).toBe(400);
+        expect(res.body.error).toMatch(/deleted.*can't be restored/);
+        expect(target.status).toBe('deleted');
+        expect(target.password).toBe('own-hash');
+    }
+});
 
-    target.status = 'deleted';
-    target.email = 'deleted-u1@deleted.invalid';
-    res = await request(app).patch('/api/admin/users/u1/reactivate');
-    expect(res.status).toBe(400);
+test('an account suspended some other way still gets a temporary password', async () => {
+    target.status = 'suspended';
+    const res = await request(app).patch('/api/admin/users/u1/reactivate');
+    expect(res.status).toBe(200);
+    expect(target).toMatchObject({ status: 'active', password: 'temp-hash' });
 });
 
 test('deleting an already deleted account is refused', async () => {
     target.status = 'deleted';
     const res = await request(app).delete('/api/admin/users/u1');
     expect(res.status).toBe(400);
+});
+
+test('closing an account that is already closed keeps its deletion date', async () => {
+    const when = new Date('2027-03-10T03:12:05Z');
+    Object.assign(target, { status: 'suspended', deletionScheduledFor: when });
+    const res = await request(app).delete('/api/admin/users/u1');
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/already closed.*2027-03-10/);
+    expect(AccountDeletion.scheduleAdminDeletion).not.toHaveBeenCalled();
+    expect(target.deletionScheduledFor).toBe(when);
+    // "Delete now" still works on it
+    const now = await request(app).delete('/api/admin/users/u1?now=1');
+    expect(now.status).toBe(200);
+});
+
+describe('Add User: new users start on a plan trial', () => {
+    const Plan = require('../models/Plan');
+    beforeEach(() => {
+        Plan.findOne = jest.fn(async ({ where }) => ({ PRO: { name: 'PRO', trialDays: 14 }, Paid: { name: 'Paid', trialDays: 0 } })[where.name] || null);
+        User.create = jest.fn(async (d) => ({ id: 'n1', ...d }));
+    });
+    const add = (plan) => request(app).post('/api/admin/users').send({ name: 'New', email: 'new@x.in', password: 'Secret123!', ...(plan !== undefined && { plan }) });
+
+    test('no plan, or "Free", is refused', async () => {
+        for (const plan of [undefined, '', 'Free']) {
+            const res = await add(plan);
+            expect(res.status).toBe(400);
+            expect(res.body.error).toMatch(/plan with a free trial/);
+        }
+        expect(User.create).not.toHaveBeenCalled();
+    });
+
+    test("a deleted account's email is released before the duplicate check", async () => {
+        await add('PRO');
+        expect(AccountDeletion.releaseDeletedIdentity).toHaveBeenCalledWith({ email: 'new@x.in' });
+    });
+
+    test('a plan without a trial is refused; a trial plan starts the trial', async () => {
+        expect((await add('Paid')).status).toBe(400);
+        const res = await add('PRO');
+        expect(res.status).toBe(200);
+        expect(res.body).toMatchObject({ plan: 'PRO', planStatus: 'Trial' });
+        expect(User.create).toHaveBeenCalledWith(expect.objectContaining({ plan: 'PRO', planStatus: 'Trial', hasUsedTrial: true }));
+    });
 });
 
 describe('auth middleware', () => {

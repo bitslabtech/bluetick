@@ -141,6 +141,14 @@ describe('DELETE /api/plans/:id guards', () => {
         expect(plan.update).toHaveBeenCalledWith({ isActive: false, isPublic: false });
     });
 
+    test('deleted accounts still on the plan do not count as subscribers', async () => {
+        const plan = fakePlan();
+        Plan.findByPk.mockResolvedValue(plan);
+        await request(app).delete(`/api/plans/${ID}`);
+        const { Op } = require('sequelize');
+        expect(User.count.mock.calls[0][0].where.status).toEqual({ [Op.ne]: 'deleted' });
+    });
+
     test('refuses deleting the internal system plan (403)', async () => {
         const plan = fakePlan({ name: 'System CRM' });
         Plan.findByPk.mockResolvedValue(plan);

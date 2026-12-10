@@ -31,9 +31,12 @@ jest.mock('../config/database', () => ({ sequelize: { query: async (sql) => { mo
 jest.mock('../models/User', () => ({
     findAll: async ({ where }) => mockUsers.filter((u) => {
         const { Op } = require('sequelize');
+        if (where.status === 'deleted' && where[Op.or]) { // releaseDeletedIdentity
+            return u.status === 'deleted' && where[Op.or].some((c) => (c.email && c.email === u.email) || (c.phone && u.phone && c.phone.includes(u.phone)));
+        }
         if (where.status === 'deleted') {
             const old = u.status === 'deleted' && u.deletedAt && u.deletedAt <= where.deletedAt[Op.lte];
-            return where.email ? old && !u.email.endsWith('@deleted.invalid') : old;
+            return where.email ? old && !/^deleted-.*@deleted\.invalid$/.test(u.email) : old;
         }
         if (where.parentUserId !== undefined && where.parentUserId !== null) return u.parentUserId === where.parentUserId && u.status !== 'deleted';
         return !u.isAdmin && u.status !== 'deleted' && u.deletionScheduledFor && u.deletionScheduledFor <= where.deletionScheduledFor[Op.lte];
@@ -168,4 +171,26 @@ test('8 years after deletion the kept records lose the person\'s details; amount
 
     // Idempotent: an anonymised account is not processed again
     expect(await AccountDeletion.anonymiseExpiredAccounts()).toBe(0);
+});
+
+test('a deleted account lets go of its email and phone for a new sign-up; live accounts are untouched', async () => {
+    const old = user({ id: 'd1', status: 'deleted', deletedAt: new Date(), email: 'shop@x.in', phone: '919876543210', name: 'Shop' });
+    const live = user({ id: 'l1', email: 'other@x.in', phone: '919000000000' });
+    mockUsers.push(old, live);
+    expect(await AccountDeletion.releaseDeletedIdentity({ email: 'Shop@x.in', phones: ['+919876543210', '919876543210'] })).toBe(1);
+    expect(old).toMatchObject({ email: 'released-d1@deleted.invalid', phone: null, name: 'Shop' });
+    expect(old.save).toHaveBeenCalled();
+    expect(mockQueries.some((q) => q.includes('ActivityLogs'))).toBe(true); // email blanked from log text now
+    expect(live.save).not.toHaveBeenCalled();
+    expect(await AccountDeletion.releaseDeletedIdentity({})).toBe(0);
+});
+
+test('a released account is still anonymised after 8 years; an anonymised one is not redone', async () => {
+    const long = new Date(); long.setFullYear(long.getFullYear() - 9);
+    const released = user({ id: 'r1', status: 'deleted', deletedAt: long, email: 'released-r1@deleted.invalid', name: 'Shop' });
+    const done = user({ id: 'a1', status: 'deleted', deletedAt: long, email: 'deleted-a1@deleted.invalid', name: 'Deleted user' });
+    mockUsers.push(released, done);
+    expect(await AccountDeletion.anonymiseExpiredAccounts()).toBe(1);
+    expect(released).toMatchObject({ name: 'Deleted user', email: 'deleted-r1@deleted.invalid' });
+    expect(done.save).not.toHaveBeenCalled();
 });

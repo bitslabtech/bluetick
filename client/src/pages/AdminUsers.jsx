@@ -94,7 +94,7 @@ const AdminUsers = () => {
             title: pending ? 'Restore Account' : 'Reactivate Account',
             message: pending
                 ? `Restore ${targetUser.name}'s account?\n\nNothing has been deleted yet. They can sign in again with their own password.`
-                : `Reactivate ${targetUser.name}'s account?\n\nTheir login access will be restored. Note: operational data (contacts, store, etc.) deleted during closure is gone, but all transaction and usage history is intact.`,
+                : `Reactivate ${targetUser.name}'s account?\n\nTheir login access will be restored with a temporary password. Send them a password reset link so they can sign in.`,
             confirmText: pending ? 'Restore' : 'Reactivate',
             cancelText: 'Cancel',
             onConfirm: async () => {
@@ -517,7 +517,8 @@ const AdminUsers = () => {
                                                 <ShieldCheck className="w-4 h-4" /> Grant Trial
                                             </button>
                                         )}
-                                        {(u.status === 'deleted' || isPendingDeletion(u)) && (
+                                        {/* A deleted account can't be brought back (its data is gone); only closed or suspended ones */}
+                                        {u.status === 'suspended' && (
                                             <button onClick={() => { handleReactivate(u); setActiveMenu(null); }} className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/20 font-medium text-left">
                                                 <ShieldCheck className="w-4 h-4" /> {isPendingDeletion(u) ? 'Restore Account' : 'Reactivate Account'}
                                             </button>

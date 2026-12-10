@@ -24,7 +24,8 @@ async function planUsage(plan) {
     const byName = plan.name;
     const ofPlan = [{ planId: plan.id }, { planName: byName }];
     const [users, onlineOrders, bankRequests] = await Promise.all([
-        User.count({ where: { [Op.or]: [{ planId: plan.id }, { plan: byName }] } }),
+        // Deleted accounts keep their plan name on record but are not subscribers
+        User.count({ where: { [Op.or]: [{ planId: plan.id }, { plan: byName }], status: { [Op.ne]: 'deleted' } } }),
         Transaction.count({ where: { [Op.or]: ofPlan, status: 'PENDING' } }),
         // Bank transfers waiting for (or in the middle of) approval: approval needs the plan to exist.
         Transaction.count({ where: { [Op.or]: ofPlan, status: ['PENDING_APPROVAL', 'LOCKED'] } })

@@ -356,6 +356,11 @@ router.delete('/users/:id', async (req, res) => {
         }
 
         const now = req.query.now === '1' || req.query.now === 'true' || req.body?.now === true;
+        // Closing an account that is already closed must not restart its 90 days
+        if (!now && AccountDeletion.isPendingAdminDeletion(user)) {
+            const on = new Date(user.deletionScheduledFor).toISOString().slice(0, 10);
+            return res.status(400).json({ error: `This account is already closed. Its data will be deleted on ${on} unless restored.`, deletionScheduledFor: user.deletionScheduledFor });
+        }
         if (now) {
             // Log the action FIRST while real data is still available
             await logActivity(req, 'Delete User Now', `Admin permanently deleted user ${user.email} (ID: ${user.id}) without a grace period`);
@@ -374,8 +379,9 @@ router.delete('/users/:id', async (req, res) => {
 
 // REACTIVATE User
 // - Closed and waiting out the grace period: restored as it was (data and password intact).
-// - Already wiped: restores login access only. Operational data (contacts, store, etc.) is gone,
-//   historical reporting data (Transactions, AiTokenLogs, MessageLogs, ActivityLogs) remains.
+// - Deleted (grace period over, or "Delete now"): refused. Its data is gone, so a deleted account
+//   stays deleted; the person can sign up again with the same email or phone.
+// - Suspended some other way (older accounts): login restored with a temporary password.
 router.patch('/users/:id/reactivate', async (req, res) => {
     try {
         const AccountDeletion = require('../services/AccountDeletion');
@@ -397,8 +403,8 @@ router.patch('/users/:id/reactivate', async (req, res) => {
                 user: { id: user.id, name: user.name, email: user.email, status: user.status }
             });
         }
-        if (String(user.email || '').endsWith(AccountDeletion.ANON_DOMAIN)) {
-            return res.status(400).json({ error: "This account's details were removed after the record-keeping period. It cannot be reactivated." });
+        if (user.status === 'deleted') {
+            return res.status(400).json({ error: "This account was deleted and its data is gone, so it can't be restored. The person can sign up again with the same email." });
         }
 
         const crypto = require('crypto');
@@ -442,6 +448,13 @@ router.post('/users', async (req, res) => {
         if (!name || !email || !password) {
             return res.status(400).json({ error: 'Please provide name, email and password' });
         }
+        // New users start on a plan's free trial; there is no "Free" plan to put them on
+        if (!plan || plan === 'Free') {
+            return res.status(400).json({ error: 'Pick a plan with a free trial for the new user.' });
+        }
+
+        // A deleted account's email can be used again: the old record lets go of it
+        await require('../services/AccountDeletion').releaseDeletedIdentity({ email });
 
         // Check if user exists
         let user = await User.findOne({ where: { email } });
@@ -453,26 +466,19 @@ router.post('/users', async (req, res) => {
         const salt = await bcrypt.genSalt(10);
         const hashedPassword = await bcrypt.hash(password, salt);
 
-        // Create User — always a regular user (no isAdmin). Plan is trial-only.
-        // Validate trial plan if one was specified
-        let assignedPlan = 'Free';
-        let planExpiry = null;
-        let planStatus = 'Active';
-
-        if (plan && plan !== 'Free') {
-            const Plan = require('../models/Plan');
-            const planDetails = await Plan.findOne({ where: { name: plan } });
-            if (!planDetails) {
-                return res.status(400).json({ error: `Plan '${plan}' not found.` });
-            }
-            if (!planDetails.trialDays || planDetails.trialDays <= 0) {
-                return res.status(400).json({ error: `Only trial plans can be assigned at user creation. '${plan}' has no trial period configured.` });
-            }
-            assignedPlan = planDetails.name;
-            planStatus = 'Trial';
-            planExpiry = new Date();
-            planExpiry.setDate(planExpiry.getDate() + planDetails.trialDays);
+        // Create User — always a regular user (no isAdmin), on the chosen plan's free trial
+        const Plan = require('../models/Plan');
+        const planDetails = await Plan.findOne({ where: { name: plan } });
+        if (!planDetails) {
+            return res.status(400).json({ error: `Plan '${plan}' not found.` });
         }
+        if (!planDetails.trialDays || planDetails.trialDays <= 0) {
+            return res.status(400).json({ error: `Only trial plans can be assigned at user creation. '${plan}' has no trial period configured.` });
+        }
+        const assignedPlan = planDetails.name;
+        const planStatus = 'Trial';
+        const planExpiry = new Date();
+        planExpiry.setDate(planExpiry.getDate() + planDetails.trialDays);
 
         user = await User.create({
             name,
@@ -482,7 +488,7 @@ router.post('/users', async (req, res) => {
             plan: assignedPlan,
             planStatus,
             planExpiry,
-            hasUsedTrial: assignedPlan !== 'Free' // Mark trial used if a trial plan was assigned
+            hasUsedTrial: true // the trial is used now
         });
 
         // Log Activity
@@ -529,6 +535,7 @@ router.put('/users/:id', async (req, res) => {
 
         // Check Unique Email (if changing)
         if (email && email !== user.email) {
+            await require('../services/AccountDeletion').releaseDeletedIdentity({ email });
             const exists = await User.findOne({ where: { email } });
             if (exists) {
                 return res.status(400).json({ error: 'Email already in use' });

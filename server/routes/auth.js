@@ -116,13 +116,15 @@ router.post('/send-otp', authLimiter, async (req, res) => {
 
         // ── Pre-send Check: Prevent sending OTP if account already exists ──
         // Saves WhatsApp template message charges and informs user immediately.
+        // A deleted account doesn't count: its number can be used to sign up again
         const existingUser = await User.findOne({
             where: {
                 [Op.or]: [
                     { phone: phone },
                     { phone: normalized },
                     { phone: `+${normalized}` }
-                ]
+                ],
+                status: { [Op.ne]: 'deleted' }
             }
         });
         if (existingUser) {
@@ -464,13 +466,16 @@ router.post('/register', authLimiter, verifyTurnstile, async (req, res) => {
             return res.status(400).json({ error: `Password must be at least ${minLen} characters long.` });
         }
 
+        // A deleted account's email and phone can be used again: the old record lets go of them
+        const normalizedPhone = otpStore.normalizePhone(phone);
+        await require('../services/AccountDeletion').releaseDeletedIdentity({ email, phones: [phone, normalizedPhone, `+${normalizedPhone}`] });
+
         // Check if user exists
         let user = await User.findOne({ where: { email } });
         if (user) {
             return res.status(400).json({ error: 'An account with this email address already exists.' });
         }
 
-        const normalizedPhone = otpStore.normalizePhone(phone);
         let phoneUser = await User.findOne({
             where: {
                 [Op.or]: [

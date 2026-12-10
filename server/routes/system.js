@@ -458,6 +458,8 @@ router.post('/actions/:action', superAdmin, async (req, res) => {
                 const Plan = require('../models/Plan');
                 const bcrypt = require('bcryptjs');
 
+                // A deleted account's email can be used again: the old record lets go of it
+                await require('../services/AccountDeletion').releaseDeletedIdentity({ email, phones: [phone] });
                 let existing = await User.findOne({ where: { email } });
                 if (existing) return res.status(400).json({ error: 'User with this email already exists.' });
 

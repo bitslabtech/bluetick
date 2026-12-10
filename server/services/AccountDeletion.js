@@ -295,14 +295,15 @@ async function purgeExpiredLogs(now = new Date()) {
  * lose the person's details: name, email, phone and billing details on the user, its payments and
  * invoices; invoice PDFs and payment screenshots are deleted; support tickets are deleted; the
  * email is blanked out of activity log text. Amounts, dates and numbers stay for the books.
- * Idempotent: an anonymised account's email ends with ANON_DOMAIN.
+ * Idempotent: an anonymised account's email is `deleted-<id>` at ANON_DOMAIN. An account whose
+ * email was released for a new sign-up (`released-<id>`) is still anonymised when its time comes.
  */
 const ANON_DOMAIN = '@deleted.invalid';
 async function anonymiseExpiredAccounts(now = new Date()) {
     const cutoff = new Date(now);
     cutoff.setFullYear(cutoff.getFullYear() - INVOICE_RETENTION_YEARS);
     const users = await User.findAll({
-        where: { status: 'deleted', deletedAt: { [Op.lte]: cutoff }, email: { [Op.notLike]: `%${ANON_DOMAIN}` } },
+        where: { status: 'deleted', deletedAt: { [Op.lte]: cutoff }, email: { [Op.notLike]: `deleted-%${ANON_DOMAIN}` } },
     });
     for (const user of users) {
         const uid = user.id;
@@ -351,9 +352,39 @@ async function anonymiseExpiredAccounts(now = new Date()) {
     return users.length;
 }
 
+/**
+ * A deleted person may sign up again with the same email or phone. Deleted accounts holding them
+ * let go: the email becomes `released-<id>` at ANON_DOMAIN and the phone is cleared, so the new
+ * account can take them. The old record's payments and invoices keep their own copy of the
+ * buyer's details until anonymiseExpiredAccounts removes it; the email is blanked out of activity
+ * log text now, because that job finds it through the account's email, which is about to change.
+ * Only accounts with status 'deleted' are touched. Returns how many were released.
+ */
+async function releaseDeletedIdentity({ email, phones = [] } = {}) {
+    const or = [];
+    if (email) or.push({ email: String(email).trim().toLowerCase() }, { email: String(email).trim() });
+    const ph = [...new Set(phones.filter(Boolean).map(String))];
+    if (ph.length) or.push({ phone: ph });
+    if (!or.length) return 0;
+    const users = await User.findAll({ where: { status: 'deleted', [Op.or]: or } });
+    for (const user of users) {
+        const oldEmail = user.email;
+        if (oldEmail && !oldEmail.endsWith(ANON_DOMAIN)) {
+            try {
+                await sequelize.query(`UPDATE "ActivityLogs" SET "details" = REPLACE("details", :email, '[deleted user]') WHERE "details" LIKE :like`,
+                    { replacements: { email: oldEmail, like: `%${oldEmail}%` } });
+            } catch (e) { console.warn('[ACCOUNT RELEASE] Activity logs:', e.message); }
+            user.email = `released-${user.id}${ANON_DOMAIN}`;
+        }
+        user.phone = null;
+        await user.save();
+    }
+    return users.length;
+}
+
 module.exports = {
     GRACE_DAYS, LOG_RETENTION_DAYS, INVOICE_RETENTION_YEARS, ANON_DOMAIN,
     purgeExpiredLogs, purgeUser, purgeTeam, requestDeletion, cancelDeletion, runDueDeletions,
     isPendingAdminDeletion, scheduleAdminDeletion, restoreAdminDeletion, deleteNow, anonymiseExpiredAccounts,
-    collectUserFiles,
+    collectUserFiles, releaseDeletedIdentity,
 };
