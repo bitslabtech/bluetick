@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
+import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
     Terminal, Webhook, Box, Plus, Key, Copy, 
@@ -63,7 +64,9 @@ const IntegrationsTab = () => {
 
         } catch (error) {
             if (error.response?.status === 403) {
-                setPlanError(error.response.data.error || 'Upgrade required.');
+                // The server says what to do (buy the plan after a trial, upgrade, or renew)
+                const d = error.response.data || {};
+                setPlanError({ message: d.error || 'Your plan does not include the API.', action: d.action, planName: d.planName });
             } else {
                 showToast({ type: 'error', message: 'Failed to load integration data.' });
             }
@@ -252,11 +255,13 @@ const IntegrationsTab = () => {
                     </div>
                     <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-2">Developer Access Locked</h3>
                     <p className="text-slate-600 dark:text-slate-400 max-w-md mb-6">
-                        {planError} Upgrade your plan to unlock full API capabilities and automated Webhook real-time routing.
+                        {planError.message}
                     </p>
-                    <button className="px-4 md:px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl shadow-lg shadow-indigo-500/30 font-semibold transition-all">
-                        View Upgrade Plans
-                    </button>
+                    <Link to="/billing" className="px-4 md:px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl shadow-lg shadow-indigo-500/30 font-semibold transition-all">
+                        {planError.action === 'buy' && planError.planName ? `Buy ${planError.planName}`
+                            : planError.action === 'renew' && planError.planName ? `Renew ${planError.planName}`
+                            : 'View plans'}
+                    </Link>
                 </div>
             )}
 

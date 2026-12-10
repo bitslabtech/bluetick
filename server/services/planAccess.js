@@ -16,34 +16,49 @@
 /**
  * Developer API access (the x-api-key gateway and the in-app key/webhook management that
  * governs it). Allowed only on a live, paid, active plan whose plan row includes API access.
- * Returns { ok: true } or { ok: false, status, code, error, expiredAt? } ready to send.
+ * Returns { ok: true } or { ok: false, status, code, error, action, planName, expiredAt? } ready
+ * to send. `error` says what to do in plain words; `action` ('buy', 'upgrade' or 'renew') and
+ * `planName` let the Integrations screen label its button.
  */
 function apiAccess(acct) {
+    const planName = acct?.plan?.name || null;
     if (!acct || !acct.plan || !acct.plan.allowApiAccess) {
         return {
             ok: false,
             status: 403,
             code: 'PLAN_NO_API_ACCESS',
-            error: 'Your current subscription plan does not include Developer API access. Please upgrade.',
+            action: 'upgrade',
+            planName,
+            error: planName
+                ? `Your ${planName} plan doesn't include the API. Upgrade to a plan with API access to use the API and webhooks.`
+                : 'Your account has no plan with API access. Choose a plan with API access to use the API and webhooks.',
         };
     }
     // Trial / Pending / anything not Active is refused (covers manual suspensions too).
-    if (acct.planStatus && acct.planStatus !== 'Active') {
+    if (acct.planStatus === 'Trial') {
         return {
             ok: false,
             status: 403,
             code: 'PLAN_INACTIVE',
-            error: `Your subscription is currently ${acct.planStatus}. Please contact support or renew your plan.`,
+            action: 'buy',
+            planName,
+            error: `API access isn't part of the free trial. Buy the ${planName} plan to use the API and webhooks.`,
         };
     }
-    if (acct.isExpired) {
-        return {
+    if ((acct.planStatus && acct.planStatus !== 'Active') || acct.isExpired) {
+        const expired = acct.isExpired || acct.planStatus === 'Expired';
+        const out = {
             ok: false,
             status: 403,
-            code: 'PLAN_EXPIRED',
-            error: 'Your subscription has expired. Please renew your plan to continue using the API.',
-            expiredAt: acct.planExpiry,
+            code: acct.planStatus && acct.planStatus !== 'Active' ? 'PLAN_INACTIVE' : 'PLAN_EXPIRED',
+            action: 'renew',
+            planName,
+            error: expired
+                ? `Your ${planName} plan has expired. Renew it to use the API and webhooks.`
+                : `Your ${planName} plan isn't active. Renew it to use the API and webhooks.`,
         };
+        if (acct.isExpired) out.expiredAt = acct.planExpiry;
+        return out;
     }
     return { ok: true };
 }

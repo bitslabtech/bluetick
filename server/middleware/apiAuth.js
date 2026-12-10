@@ -37,7 +37,7 @@ module.exports = async function (req, res, next) {
         // expired — trials refused), so the API and the in-app key screen never disagree (#32).
         const access = apiAccess(acct);
         if (!access.ok) {
-            const body = { error: access.error, code: access.code };
+            const body = { error: access.error, code: access.code, action: access.action, planName: access.planName };
             if (access.expiredAt) body.expiredAt = access.expiredAt;
             return res.status(access.status).json(body);
         }

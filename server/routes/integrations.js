@@ -20,7 +20,7 @@ const checkPlanAccess = async (req, res, next) => {
         const acct = await getAccountPlan(req.user.realId || req.user.id);
         const access = apiAccess(acct);
         if (!access.ok) {
-            const body = { error: access.error, code: access.code };
+            const body = { error: access.error, code: access.code, action: access.action, planName: access.planName };
             if (access.expiredAt) body.expiredAt = access.expiredAt;
             return res.status(access.status).json(body);
         }

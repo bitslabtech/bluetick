@@ -35,6 +35,27 @@ describe('apiAccess (developer API / key management)', () => {
     });
 });
 
+describe('apiAccess messages say what to do', () => {
+    const pro = { name: 'PRO', allowApiAccess: true };
+    test('trial: buy the plan', () => {
+        const r = apiAccess({ plan: pro, planStatus: 'Trial', isExpired: false });
+        expect(r).toMatchObject({ action: 'buy', planName: 'PRO', error: "API access isn't part of the free trial. Buy the PRO plan to use the API and webhooks." });
+    });
+    test('plan without the API: upgrade', () => {
+        const r = apiAccess({ plan: { name: 'Starter', allowApiAccess: false }, planStatus: 'Active', isExpired: false });
+        expect(r).toMatchObject({ action: 'upgrade', error: "Your Starter plan doesn't include the API. Upgrade to a plan with API access to use the API and webhooks." });
+        expect(apiAccess({ plan: null }).error).toMatch(/no plan with API access/);
+    });
+    test('expired or not active: renew', () => {
+        expect(apiAccess({ plan: pro, planStatus: 'Active', isExpired: true })).toMatchObject({ action: 'renew', error: 'Your PRO plan has expired. Renew it to use the API and webhooks.' });
+        expect(apiAccess({ plan: pro, planStatus: 'Expired', isExpired: false }).error).toMatch(/has expired/);
+        expect(apiAccess({ plan: pro, planStatus: 'Pending', isExpired: false }).error).toBe("Your PRO plan isn't active. Renew it to use the API and webhooks.");
+    });
+    test('no message mentions contacting support or a raw status', () => {
+        for (const st of ['Trial', 'Pending', 'Expired']) expect(apiAccess({ plan: pro, planStatus: st }).error).not.toMatch(/contact support|currently/);
+    });
+});
+
 describe('appRequiresCheckout (in-app wall)', () => {
     test('platform admin never walled', () => {
         expect(appRequiresCheckout({ isUnpaid: true, planStatus: 'Expired' }, { isAdmin: true })).toBe(false);
