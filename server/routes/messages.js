@@ -156,7 +156,8 @@ router.get('/stats', async (req, res) => {
             liveCounts.set(m.id, { at: Date.now(), st });
             out[m.id] = {
                 status: m.status, recipientCount: m.recipientCount,
-                sentCount: st.sent, deliveredCount: st.delivered, readCount: st.read, failedCount: st.failed
+                sentCount: st.sent, deliveredCount: st.delivered, readCount: st.read, failedCount: st.failed,
+                retryPendingCount: st.retrying, pendingCount: st.pending, blockedCount: st.blocked
             };
         }
         res.json(out);
@@ -339,6 +340,8 @@ router.get('/', async (req, res) => {
             jsonMsg.readCount = st.read;
             jsonMsg.failedCount = st.failed;
             jsonMsg.retryPendingCount = st.retrying;
+            jsonMsg.pendingCount = st.pending;
+            jsonMsg.blockedCount = st.blocked;
 
             if (jsonMsg.logs) delete jsonMsg.logs;
 
