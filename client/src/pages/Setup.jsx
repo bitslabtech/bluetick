@@ -66,6 +66,9 @@ export default function Setup() {
   const [result, setResult] = useState(null);
 
   // Form state
+  // The server only accepts setup requests carrying its SETUP_TOKEN. Kept in memory only.
+  const [setupToken, setSetupToken] = useState('');
+  const tokenHeader = () => ({ headers: { 'x-setup-token': setupToken.trim() } });
   const [db, setDb] = useState({ host: 'localhost', port: '5432', name: 'whatsapp_saas', user: '', pass: '' });
   const [dbTested, setDbTested] = useState(false);
   const [dbTesting, setDbTesting] = useState(false);
@@ -102,7 +105,7 @@ export default function Setup() {
   const testDb = async () => {
     setDbTesting(true); setDbError(''); setDbTested(false);
     try {
-      await axios.post(`${API}/test-database`, { host: db.host, port: db.port, database: db.name, username: db.user, password: db.pass });
+      await axios.post(`${API}/test-database`, { host: db.host, port: db.port, database: db.name, username: db.user, password: db.pass }, tokenHeader());
       setDbTested(true);
     } catch (e) {
       setDbError(e.response?.data?.error || 'Connection failed');
@@ -120,7 +123,7 @@ export default function Setup() {
         gemini_api_key: extras.geminiKey,
         smtp_host: extras.smtpHost, smtp_port: extras.smtpPort, smtp_user: extras.smtpUser,
         smtp_pass: extras.smtpPass, smtp_from: extras.smtpFrom, smtp_from_name: extras.smtpFromName,
-      });
+      }, tokenHeader());
       setResult(r.data);
       setCompleted(true);
     } catch (e) {
@@ -260,6 +263,9 @@ export default function Setup() {
             {/* ── STEP 2: Database ────────────────────────────────── */}
             {step === 2 && (
               <div>
+                <Field label="Setup Token" hint="The SETUP_TOKEN value set in the server's environment. If there isn't one, add it and restart the server.">
+                  <Input type="password" value={setupToken} onChange={e => { setSetupToken(e.target.value); setDbTested(false); }} placeholder="Paste SETUP_TOKEN" mono />
+                </Field>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="col-span-2"><Field label="Host" hint="Usually 'localhost' if PostgreSQL is on the same server">
                     <Input value={db.host} onChange={e => { setDb(p => ({ ...p, host: e.target.value })); setDbTested(false); }} placeholder="localhost" mono />
@@ -273,7 +279,7 @@ export default function Setup() {
                 {dbTested && <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-xl p-3 text-emerald-300 text-sm mb-4">✅ Connection successful! You can proceed.</div>}
                 <Btn
                   onClick={testDb}
-                  disabled={dbTesting || !db.host || !db.name || !db.user || !db.pass}
+                  disabled={dbTesting || !setupToken.trim() || !db.host || !db.name || !db.user || !db.pass}
                   variant={dbTested ? 'success' : 'primary'}
                   className="cursor-pointer">
                   {dbTesting ? '⏳ Testing...' : dbTested ? '✅ Re-test Connection' : '🔌 Test Connection'}
