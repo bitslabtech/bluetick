@@ -8,6 +8,7 @@ import { usePayment } from '../hooks/usePayment';
 import { useAuth } from '../context/AuthContext';
 import { hasUsablePlan } from '../utils/planAccess';
 import { formatDate } from '../utils/dateFormat';
+import PurchaseStatusOverlay from '../components/PurchaseStatusOverlay';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -21,6 +22,10 @@ const Checkout = () => {
     const [recalculating, setRecalculating] = useState(false); // interval/plan switch (no full-page hide)
     const { initiatePayment, isProcessing } = usePayment();
     const [processing, setProcessing] = useState(false);
+    // After the gateway closes: null → 'verifying' (loader) → 'success' (popup with buttons)
+    const [purchaseStage, setPurchaseStage] = useState(null);
+    const [purchaseResult, setPurchaseResult] = useState(null);
+    const userRefreshedRef = useRef(false);
 
     // Coupons
     const [couponCode, setCouponCode] = useState('');
@@ -32,7 +37,7 @@ const Checkout = () => {
     const location = useLocation();
 
     // A user whose current plan still works is only *looking* at an upgrade/downgrade — let them leave.
-    const { user: authUser } = useAuth();
+    const { user: authUser, fetchUser } = useAuth();
     // Compare the viewed plan to the user's current one by id (rename-safe), falling
     // back to name; display everywhere still uses the plan name.
     const isSameAsCurrentPlan = (plan?.id && authUser?.planId)
@@ -88,6 +93,17 @@ const Checkout = () => {
         }
         try {
             const parsedPlan = JSON.parse(pendingPlanStr);
+            // A leftover pendingPlan for the plan the user already has paid for (e.g. the page was
+            // refreshed right after paying): nothing to buy, so don't trap them here. A choice made
+            // on /billing arrives as router state above, so renewing early still works.
+            const samePlan = (parsedPlan?.id && authUser?.planId)
+                ? parsedPlan.id === authUser.planId
+                : parsedPlan?.name === authUser?.plan;
+            if (samePlan && authUser?.planStatus === 'Active' && hasUsablePlan(authUser)) {
+                localStorage.removeItem('pendingPlan');
+                navigate('/dashboard', { replace: true });
+                return;
+            }
             setPlan(parsedPlan);
             setLoading(false);
         } catch {
@@ -214,15 +230,27 @@ const Checkout = () => {
             createOrderUrl: `${API}/api/billing/create-order`,
             verifyUrl: `${API}/api/billing/verify-payment`,
             payload,
-            onSuccess: (data) => {
-                showToast({
-                    type: 'success',
-                    title: '🎉 Payment Successful!',
-                    message: `You're now on the ${plan.name} plan. Enjoy your new features!`
-                });
+            silentSuccess: true,
+            onVerifying: () => setPurchaseStage('verifying'),
+            onSuccess: async (data) => {
                 localStorage.removeItem('pendingPlan');
-                setTimeout(() => navigate('/dashboard'), 2000);
-            }
+                // Load the upgraded account before the user leaves checkout. With the old (expired)
+                // user still in memory, the route guard would see a past expiry, re-save pendingPlan
+                // and send the user straight back to /checkout.
+                try {
+                    await fetchUser();
+                } catch { /* the Dashboard button falls back to a full reload */ }
+                localStorage.removeItem('pendingPlan');
+                const freshUser = JSON.parse(localStorage.getItem('user') || 'null');
+                userRefreshedRef.current = hasUsablePlan(freshUser);
+                setPurchaseResult({
+                    planName: data?.planName || plan.name,
+                    planExpiry: data?.planExpiry || (userRefreshedRef.current ? freshUser?.planExpiry : null),
+                    invoice: data?.invoice || null
+                });
+                setPurchaseStage('success');
+            },
+            onFailure: () => setPurchaseStage(null)
         });
     };
 
@@ -402,6 +430,18 @@ const Checkout = () => {
 
     return (
         <>
+            <PurchaseStatusOverlay
+                stage={purchaseStage}
+                planName={purchaseResult?.planName}
+                planExpiry={purchaseResult?.planExpiry}
+                invoice={purchaseResult?.invoice}
+                onDashboard={() => {
+                    localStorage.removeItem('pendingPlan');
+                    // Couldn't confirm the new plan in memory: a full load fetches it fresh.
+                    if (userRefreshedRef.current) navigate('/dashboard', { replace: true });
+                    else window.location.href = '/dashboard';
+                }}
+            />
             <div className="min-h-screen bg-gradient-to-br from-slate-50 to-indigo-50 dark:from-slate-900 dark:to-indigo-950 py-12 px-4">
 
                 {/* GST Details Warning Modal */}

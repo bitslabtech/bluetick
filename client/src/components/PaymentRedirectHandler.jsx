@@ -2,11 +2,17 @@ import { useEffect, useState } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { toast } from 'react-hot-toast';
+import { useAuth } from '../context/AuthContext';
+import PurchaseStatusOverlay from './PurchaseStatusOverlay';
+import { hasUsablePlan } from '../utils/planAccess';
 
 export const PaymentRedirectHandler = () => {
     const [searchParams, setSearchParams] = useSearchParams();
     const navigate = useNavigate();
+    const { fetchUser } = useAuth();
     const [isVerifying, setIsVerifying] = useState(false);
+    // Plan purchases get the same loader + success popup as Razorpay on /checkout.
+    const [planPurchase, setPlanPurchase] = useState(null); // { stage, planName, invoice, userRefreshed }
 
     useEffect(() => {
         const verifyRedirectPayment = async () => {
@@ -58,11 +64,33 @@ export const PaymentRedirectHandler = () => {
                         ...originalPayload // includes planName, itemId, couponCode, nfcOrderId etc.
                     };
 
+                    const isPlanPurchase = !!(originalPayload?.planName || originalPayload?.planId) && !originalPayload?.itemId;
+                    if (isPlanPurchase) setPlanPurchase({ stage: 'verifying' });
+
                     const { data } = await axios.post(verifyUrl, finalPayload);
-                    toast.success(data.message || 'Payment successful!');
+                    if (!isPlanPurchase) toast.success(data.message || 'Payment successful!');
                     
                     // Clear the context
                     localStorage.removeItem('pendingPaymentVerification');
+
+                    // Load the upgraded account: with the old (expired) user in memory the route
+                    // guard keeps sending the user back to /checkout after a plan purchase.
+                    if (isPlanPurchase) {
+                        localStorage.removeItem('pendingPlan');
+                        await fetchUser();
+                        localStorage.removeItem('pendingPlan');
+                        const freshUser = JSON.parse(localStorage.getItem('user') || 'null');
+                        const userRefreshed = hasUsablePlan(freshUser);
+                        setPlanPurchase({
+                            stage: 'success',
+                            planName: data?.planName || originalPayload.planName,
+                            planExpiry: data?.planExpiry || (userRefreshed ? freshUser?.planExpiry : null),
+                            invoice: data?.invoice || null,
+                            userRefreshed,
+                        });
+                    } else {
+                        await fetchUser();
+                    }
                     
                     // Clean URL
                     const newParams = new URLSearchParams(searchParams);
@@ -76,6 +104,7 @@ export const PaymentRedirectHandler = () => {
                 } catch (err) {
                     console.error('Payment Verification Error:', err);
                     toast.error(err.response?.data?.error || 'Payment verification failed.');
+                    setPlanPurchase(null);
                 } finally {
                     setIsVerifying(false);
                 }
@@ -84,6 +113,27 @@ export const PaymentRedirectHandler = () => {
 
         verifyRedirectPayment();
     }, [searchParams, setSearchParams, isVerifying]);
+
+    if (planPurchase) {
+        return (
+            <PurchaseStatusOverlay
+                stage={planPurchase.stage}
+                planName={planPurchase.planName}
+                planExpiry={planPurchase.planExpiry}
+                invoice={planPurchase.invoice}
+                onDashboard={() => {
+                    localStorage.removeItem('pendingPlan');
+                    // Couldn't confirm the new plan in memory: a full load fetches it fresh.
+                    if (planPurchase.userRefreshed) {
+                        setPlanPurchase(null);
+                        navigate('/dashboard', { replace: true });
+                    } else {
+                        window.location.href = '/dashboard';
+                    }
+                }}
+            />
+        );
+    }
 
     // This is a headless component, it just returns null or an overlay if verifying
     if (isVerifying) {

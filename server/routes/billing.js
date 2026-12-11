@@ -1531,6 +1531,9 @@ router.post('/verify-payment', requireCapability('billing:manage'), async (req, 
             }
 
             // ≈≈ INVOICE GENERATION (Plan purchase) ≈≈
+            // Kept so the checkout's success popup can link the invoice and say truthfully
+            // whether it reached the user's WhatsApp.
+            let planInvoice = null;
             try {
                 const InvoiceService = require('../services/InvoiceService');
                 const planTxn = await Transaction.findOne({
@@ -1538,7 +1541,7 @@ router.post('/verify-payment', requireCapability('billing:manage'), async (req, 
                     order: [['createdAt', 'DESC']]
                 });
                 if (planTxn) {
-                    await InvoiceService.generateAndDeliverInvoice(planTxn.id);
+                    planInvoice = await InvoiceService.generateAndDeliverInvoice(planTxn.id);
                 }
             } catch (invoiceErr) {
                 console.error('[INVOICE] Plan invoice generation error:', invoiceErr.message);
@@ -1560,7 +1563,17 @@ router.post('/verify-payment', requireCapability('billing:manage'), async (req, 
                 });
             } catch (err) { console.error('Admin alert failed:', err); }
 
-            return res.json({ success: true, message: `Successfully upgraded to ${planName}` });
+            return res.json({
+                success: true,
+                message: `Successfully upgraded to ${planName}`,
+                planName: targetPlan.name,
+                planExpiry: upgradeResult?.newExpiry || null,
+                invoice: planInvoice?.id ? {
+                    id: planInvoice.id,
+                    invoiceNumber: planInvoice.invoiceNumber || null,
+                    whatsappStatus: planInvoice.whatsappStatus || null
+                } : null
+            });
         }
     } catch (err) {
         console.error('Verify Payment Error:', err);
