@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect, useRef, useCallback } from "react";
 import axios from "axios";
 import { useAuth } from "./AuthContext";
+import { isErrorAlert } from '../utils/adminAlerts';
 
 const NotificationContext = createContext(null);
 
@@ -52,7 +53,7 @@ export const NotificationProvider = ({ children }) => {
             if (admin) {
                 const all = res.data.notifications || [];
                 const activity = all.filter(n => ACTIVITY_TYPES.includes(n.type));
-                const errors   = all.filter(n => n.type === "SYSTEM_ERROR");
+                const errors   = all.filter(isErrorAlert); // crashes + App Health incidents
                 setNotifications(activity);
                 setErrorNotifs(errors);
                 newCount      = activity.filter(n => !n.isRead).length;

@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import { useNotifications } from "../context/NotificationContext";
 import { formatRelative } from '../utils/dateFormat';
+import { isHealthAlert } from '../utils/adminAlerts';
 
 const ErrorBell = () => {
     const navigate = useNavigate();
@@ -109,7 +110,7 @@ const ErrorBell = () => {
                                     {preview.map((err) => (
                                         <div
                                             key={err.id}
-                                            onClick={() => { setIsOpen(false); navigate("/superadmin/alerts"); }}
+                                            onClick={() => { setIsOpen(false); navigate(isHealthAlert(err) ? "/superadmin/health" : "/superadmin/alerts"); }}
                                             className={`p-4 cursor-pointer transition-colors border-l-4 ${!err.isRead
                                                 ? "bg-red-50 dark:bg-red-900/20 border-red-500 hover:bg-red-100 dark:hover:bg-red-900/30"
                                                 : "border-transparent hover:bg-slate-50 dark:hover:bg-white/5"
