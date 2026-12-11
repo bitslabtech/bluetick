@@ -215,6 +215,13 @@ const User = sequelize.define('User', {
         type: DataTypes.STRING,
         allowNull: true
     },
+    // Latest Meta account_alerts warning that needs action (limit increase deferred, OBA rejected...).
+    // Shown in Settings > WhatsApp until resolved or dismissed. See services/waAccountAlerts.js.
+    metaAccountAlert: {
+        type: DataTypes.JSON,
+        allowNull: true,
+        defaultValue: null
+    },
     // Cached 24-hour conversation count fetched live from Meta conversation_analytics API
     metaConversations24h: {
         type: DataTypes.INTEGER,

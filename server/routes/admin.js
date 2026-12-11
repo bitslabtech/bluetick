@@ -1372,6 +1372,7 @@ router.post('/fix-whatsapp-data', async (req, res) => {
                 user.metaTier               = null;
                 user.metaVerifiedName       = null;
                 user.metaNameStatus         = null;
+                user.metaAccountAlert       = null;
                 if (badWaba) user.wabaId    = null;
                 await user.save();
                 report.usersFixed.push({ userId: user.id, email: user.email, before });

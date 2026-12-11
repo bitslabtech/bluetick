@@ -8,6 +8,7 @@ const requireCapability = require('../middleware/requireCapability');
 const User = require('../models/User');
 const { hasMetaConsent, recordMetaConsent, MISSING_MESSAGE } = require('../utils/metaConsent');
 const { registerPhone } = require('../utils/waRegistration');
+const { clearResolvedAlert } = require('../services/waAccountAlerts');
 
 // POST /api/whatsapp/exchange-token
 // Exchanges the Facebook OAuth code for a System User Access Token and retrieves the WABA ID
@@ -169,6 +170,7 @@ router.post('/exchange-token', auth, requireCapability('integrations:manage'), a
         user.metaTier = null;
         user.metaVerifiedName = null;
         user.metaNameStatus = null;
+        user.metaAccountAlert = null;
 
         // 4. Fetch Phone Number details using the most reliable available source
         console.log('[WA DEBUG] Step 4: Fetching Phone Number details...');
@@ -478,6 +480,7 @@ router.get('/status', auth, async (req, res) => {
             const phoneData = await fetchPhoneDetails(phoneId, accessToken);
             console.log(`[WA STATUS] ${phoneId}: name_status=${phoneData.name_status || 'not returned'}, limit=${phoneData.whatsapp_business_manager_messaging_limit || 'not returned'}, legacy tier=${phoneData.messaging_limit_tier || 'not returned'}`);
             applyPhoneDetails(user, phoneData);
+            clearResolvedAlert(user);
             await user.save();
         }
 
@@ -498,7 +501,8 @@ router.get('/status', auth, async (req, res) => {
                 metaQualityRating: user.metaQualityRating,
                 metaTier: user.metaTier,
                 metaVerifiedName: user.metaVerifiedName,
-                metaNameStatus: user.metaNameStatus
+                metaNameStatus: user.metaNameStatus,
+                metaAccountAlert: user.metaAccountAlert || null
             }
         });
     } catch (error) {
@@ -526,6 +530,7 @@ router.delete('/disconnect', auth, requireCapability('integrations:manage'), asy
         user.metaTier = null;
         user.metaVerifiedName = null;
         user.metaNameStatus = null;
+        user.metaAccountAlert = null;
         user.metaBusinessId = null;
         await user.save();
 
@@ -668,6 +673,21 @@ router.post('/register-phone', auth, requireCapability('integrations:manage'), a
     } catch (err) {
         console.error('[WA REGISTER] ❌', err.message);
         return res.status(500).json({ error: 'Could not register the phone number.' });
+    }
+});
+
+// POST /api/whatsapp/account-alert/dismiss
+// Hides the Meta account alert box in Settings > WhatsApp. A new alert from Meta shows it again.
+router.post('/account-alert/dismiss', auth, requireCapability('integrations:manage'), async (req, res) => {
+    try {
+        const user = await User.findByPk(req.user.id);
+        if (!user) return res.status(404).json({ error: 'User not found' });
+        user.metaAccountAlert = null;
+        await user.save();
+        res.json({ success: true });
+    } catch (err) {
+        console.error('[WA ALERT] Dismiss failed:', err.message);
+        res.status(500).json({ error: 'Could not dismiss the alert.' });
     }
 });
 

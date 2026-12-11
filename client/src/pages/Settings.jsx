@@ -216,6 +216,7 @@ const Settings = () => {
                     displayPhoneNumber: userData.metaDisplayPhoneNumber || '',
                     verifiedName: userData.metaVerifiedName || '',
                     nameStatus: userData.metaNameStatus || '',
+                    accountAlert: userData.metaAccountAlert || null,
                     // true / false from Meta, null when it could not be read
                     hasPaymentMethod: res.data?.billing?.hasPaymentMethod ?? null
                 });
@@ -1033,6 +1034,15 @@ const Settings = () => {
             showModal({ type: 'error', title: 'Re-register Failed', message: err.response?.data?.error || err.message, confirmText: 'Close' });
         } finally {
             setRegisteringPhone(false);
+        }
+    };
+
+    const handleDismissAccountAlert = async () => {
+        try {
+            await axios.post(`${import.meta.env.VITE_API_URL}/api/whatsapp/account-alert/dismiss`);
+            setMetaStatus(prev => prev ? { ...prev, accountAlert: null } : prev);
+        } catch (err) {
+            showToast({ type: 'error', title: 'Could not dismiss', message: err.response?.data?.error || err.message });
         }
     };
 
@@ -1995,6 +2005,29 @@ const Settings = () => {
                                                     </div>
                                                 </div>
                                             )}
+                                            {!metaStatusLoading && metaStatus?.accountAlert && (() => {
+                                                const alert = metaStatus.accountAlert;
+                                                const critical = alert.severity === 'CRITICAL';
+                                                return (
+                                                    <div className={`mt-6 flex items-start gap-3 rounded-2xl p-4 border ${critical
+                                                        ? 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800/40'
+                                                        : 'bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800/40'}`}>
+                                                        <AlertTriangle className={`w-5 h-5 shrink-0 mt-0.5 ${critical ? 'text-red-500' : 'text-amber-500'}`} />
+                                                        <div className={`flex-1 text-sm ${critical ? 'text-red-700 dark:text-red-300' : 'text-amber-800 dark:text-amber-200'}`}>
+                                                            <p className="font-semibold mb-1">{alert.title}</p>
+                                                            {alert.description && <p className="mb-1">{alert.description}</p>}
+                                                            {alert.action && <p>{alert.action}</p>}
+                                                            <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+                                                                <a href="https://business.facebook.com/wa/manage/home/" target="_blank" rel="noopener noreferrer" className="underline font-medium">Open WhatsApp Manager</a>
+                                                                {alert.type === 'INCREASED_CAPABILITIES_ELIGIBILITY_NEED_MORE_INFO' && (
+                                                                    <a href="https://business.facebook.com/settings/security" target="_blank" rel="noopener noreferrer" className="underline font-medium">Open Security Center</a>
+                                                                )}
+                                                                <button type="button" onClick={handleDismissAccountAlert} className="underline font-medium">Dismiss</button>
+                                                            </p>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })()}
                                             {!metaStatusLoading && metaStatus?.verifiedName && (
                                                 <div className="mt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-white/10 rounded-2xl p-4">
                                                     <div className="text-sm text-slate-600 dark:text-slate-400">

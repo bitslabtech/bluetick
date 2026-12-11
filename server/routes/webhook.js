@@ -16,6 +16,7 @@ const User = require('../models/User');
 const Template = require('../models/Template');
 const SystemNotification = require('../models/SystemNotification');
 const { handleNameUpdate } = require('../services/waDisplayName');
+const { handleAccountAlert } = require('../services/waAccountAlerts');
 const UserAddon = require('../models/UserAddon');
 const Addon = require('../models/Addon');
 const Contact = require('../models/Contact'); // NEW
@@ -342,6 +343,17 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                     } catch (err) {
                         // Not rethrown: a retry would call Meta's register again, which is capped at 10 per 72h.
                         console.error('[WEBHOOK ERROR] Failed to handle display name update:', err.message);
+                    }
+                    continue;
+                }
+
+                // ─── Meta account alerts (limit increase deferred / refused, green tick, profile photo). ───
+                // Needs the "account_alerts" webhook field subscribed.
+                if (change.field === 'account_alerts') {
+                    try {
+                        await handleAccountAlert(userId, change.value);
+                    } catch (err) {
+                        console.error('[WEBHOOK ERROR] Failed to handle account alert:', err.message);
                     }
                     continue;
                 }

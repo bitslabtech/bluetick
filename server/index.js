@@ -1129,6 +1129,7 @@ const startServer = async () => {
         try { await sequelize.query(`ALTER TABLE "StoreItems" ADD COLUMN IF NOT EXISTS "validityMonths" INTEGER DEFAULT 12;`); } catch (e) { /* ignore */ }
         try { await sequelize.query(`ALTER TABLE "Users" ADD COLUMN IF NOT EXISTS "extraTopupTeamMembers" INTEGER DEFAULT 0;`); } catch (e) { /* ignore */ }
         try { await sequelize.query(`ALTER TABLE "Users" ADD COLUMN IF NOT EXISTS "teamMemberTopupExpiry" TIMESTAMP WITH TIME ZONE DEFAULT NULL;`); } catch (e) { /* ignore */ }
+        try { await sequelize.query(`ALTER TABLE "Users" ADD COLUMN IF NOT EXISTS "metaAccountAlert" JSON DEFAULT NULL;`); } catch (e) { /* ignore */ }
 
         // WhatsApp usage rows now record their WhatsApp account and number: the old unique index without
         // those columns would block a second account's rows, so drop it (sync adds the new one).

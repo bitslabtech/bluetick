@@ -436,6 +436,8 @@ Left as full lists on purpose (screens search/export them, and their size follow
 ## 32. WhatsApp display names apply automatically — one switch in Meta needed
 - In the Meta App Dashboard → WhatsApp → Configuration → Webhook fields, subscribe
   **`phone_number_name_update`**. Without it the automatic re-register never runs.
+- Also subscribe **`account_alerts`**: Meta's messaging limit / green tick / profile photo
+  alerts then show in the bell and as a box in Settings → WhatsApp.
 - Approvals that happened before this: the customer opens Settings → WhatsApp and presses
   **Re-register number**.
 
