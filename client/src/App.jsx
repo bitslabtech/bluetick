@@ -66,6 +66,7 @@ const AdminReferralSettings = React.lazy(() => import('./pages/AdminReferralSett
 const Support = React.lazy(() => import('./pages/Support'));
 const UserNotifications = React.lazy(() => import('./pages/UserNotifications'));
 const AdminAlerts = React.lazy(() => import('./pages/AdminAlerts'));
+const AdminHealth = React.lazy(() => import('./pages/AdminHealth'));
 const CampaignList = React.lazy(() => import('./pages/CampaignList'));
 const CampaignDetails = React.lazy(() => import('./pages/CampaignDetails'));
 const LandingPage = React.lazy(() => import('./pages/LandingPage'));
@@ -666,6 +667,7 @@ function App() {
                                                 <Route path="/superadmin/messages" element={<AdminMessages />} />
 
                                                 <Route path="/superadmin/system-control" element={<AdminSystemControls />} />
+                                                <Route path="/superadmin/health" element={<AdminHealth />} />
                                                 <Route path="/superadmin/referral-settings" element={<AdminReferralSettings />} />
                                                 <Route path="/support" element={<Support />} />
                                                 <Route path="/referrals" element={<Referrals />} />

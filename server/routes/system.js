@@ -384,8 +384,10 @@ router.get('/diagnostics', superAdmin, async (req, res) => {
             },
             health: {
                 database: dbStatus,
-                whatsappApi: 'unknown', // Placeholder for real ping
-                smtp: 'ready' // Placeholder
+                // Latest results from the health monitor (services/health); 'unknown' until first checked
+                whatsappApi: require('../services/health/monitor').getResult('whatsapp')?.status || 'unknown',
+                smtp: require('../services/health/monitor').getResult('smtp')?.status || 'unknown',
+                overall: require('../services/health/monitor').getStatus(),
             },
             logs: logs,
             uptime: process.uptime()

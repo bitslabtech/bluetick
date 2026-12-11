@@ -188,6 +188,14 @@ app.use(cors({
 // Parse cookies — required for HttpOnly token auth
 app.use(cookieParser());
 
+// ── Health ───────────────────────────────────────────────────────────────────
+// Public liveness/readiness sit ABOVE the rate limiter, setup guard and maintenance check, so those
+// can never make Railway/Docker think the app is dead. They answer only ok / degraded / down.
+const healthRoutes = require('./routes/health');
+app.use('/api/health', healthRoutes.publicRouter);
+// API traffic metrics for the superadmin health page (route patterns + timings only, in memory).
+app.use('/api', require('./services/health/apiMetrics').middleware);
+
 // Apply Dynamic Rate Limiter
 app.use('/api', globalLimiter);
 
@@ -401,10 +409,8 @@ app.use('/', require('./routes/privacy'));
 // Resizes CDN images on-demand with Sharp; results cached at Cloudflare edge for 1 year
 app.use('/api/img', require('./routes/imgProxy'));
 
-// Health check endpoint for Railway / Docker healthcheck
-app.get('/api/health', (req, res) => {
-    res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
-});
+// Superadmin health report (public /api/health is registered near the top, before the rate limiter)
+app.use('/api/admin/health', healthRoutes.adminRouter);
 
 // ── Global Express Error Handler ─────────────────────────────────────────────
 // Catches any unhandled errors thrown by route handlers and fires a WA admin alert.
@@ -1197,6 +1203,9 @@ const startServer = async () => {
         // Initialize Scheduler
         const { initScheduler } = require('./utils/scheduler');
         initScheduler();
+
+        // Health monitor: runs the checks behind /api/health/ready and the superadmin health page
+        require('./services/health/monitor').start();
 
         server.listen(PORT, () => {
             console.log(`Server & WebSockets running on port ${PORT}`);

@@ -24,6 +24,8 @@ const EVENT_VARIABLE_MAP = {
     payout_request:         ['name', 'amount'],
     ai_tokens_depleted:     ['name'],
     addon_installed:        ['name', 'addonName'],
+    health_down:            ['check', 'status', 'detail'],
+    health_recovered:       ['check', 'duration'],
 };
 
 
@@ -215,8 +217,11 @@ const sendSystemMessage = async (to, type, payload, opts = {}) => {
  * @param {string} messageText - The fallback text message
  * @param {object} [variables] - Key→value map of variables for template substitution
  *                               e.g. { name: 'John', email: 'john@x.com', plan: 'Pro' }
+ * @param {object} [opts]
+ * @param {boolean} [opts.defaultEnabled] - send even when the event has no saved setting yet
+ *                               (events added after the admin last saved their notification settings)
  */
-const sendAdminAlert = async (eventName, messageText, variables = {}) => {
+const sendAdminAlert = async (eventName, messageText, variables = {}, opts = {}) => {
     try {
         const config = await SystemConfig.getCachedConfig();
         const settings = config?.settings || {};
@@ -225,8 +230,9 @@ const sendAdminAlert = async (eventName, messageText, variables = {}) => {
         const eventsConfig = settings.adminNotificationEvents || {};
         const eventConfig = eventsConfig[eventName];
 
-        // If event key doesn't exist or is explicitly disabled, bail out
-        if (!eventConfig || eventConfig.enabled === false) return false;
+        // If event key doesn't exist (and isn't on by default) or is explicitly disabled, bail out
+        if (!eventConfig && !opts.defaultEnabled) return false;
+        if (eventConfig && eventConfig.enabled === false) return false;
 
         // Get the list of admin phone numbers
         const numbers = settings.adminNotificationNumbers || [];
@@ -239,7 +245,7 @@ const sendAdminAlert = async (eventName, messageText, variables = {}) => {
             const toPhone = String(phone).replace(/\D/g, '');
             if (!toPhone) continue;
 
-            if (templateModeEnabled && eventConfig.templateName) {
+            if (templateModeEnabled && eventConfig?.templateName) {
                 // ── Template Mode ────────────────────────────────────────────────────
                 const templateName = eventConfig.templateName;
                 const varKeys = EVENT_VARIABLE_MAP[eventName] || [];

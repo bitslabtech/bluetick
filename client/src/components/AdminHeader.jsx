@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import UserDropdown from './UserDropdown';
 import NotificationBell from './NotificationBell';
 import ErrorBell from './ErrorBell';
+import HealthDot from './HealthDot';
 
 const AdminHeader = ({ title, subtitle, children, showSearch = true, searchTerm = '', onSearchChange }) => {
     const { user } = useAuth();
@@ -31,6 +32,9 @@ const AdminHeader = ({ title, subtitle, children, showSearch = true, searchTerm 
             <div className="flex items-center gap-4">
                 {/* Custom actions passed from parent */}
                 {children}
+
+                {/* App health dot — admin only, links to /superadmin/health */}
+                <HealthDot />
 
                 {/* Error Bell — admin only, system errors */}
                 <ErrorBell />

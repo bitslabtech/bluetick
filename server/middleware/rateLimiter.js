@@ -20,6 +20,7 @@ if (process.env.REDIS_URL) {
     redisClient.on('connect', () => {
         console.log('[RATE LIMITER] Connected to Redis.');
     });
+    require('../services/health/redisRegistry').registerRedis('rateLimiter', redisClient);
 } else {
     console.warn('[RATE LIMITER] REDIS_URL not set. Falling back to in-memory store.');
 }

@@ -101,6 +101,7 @@ const adminNavItems = [
         label: 'System Controls',
         subItems: [
             { label: 'General', path: '/superadmin/system-control' },
+            { label: 'App Health', path: '/superadmin/health' },
             { label: 'Referral', path: '/superadmin/referral-settings' },
             { label: 'Tech Partner', path: '/superadmin/tech-partners' }
         ]

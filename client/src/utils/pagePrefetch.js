@@ -37,6 +37,7 @@ const PAGES = {
     '/superadmin/addons': () => import('../pages/AdminAddons'),
     '/superadmin/nfc': () => import('../pages/AdminNfcManager'),
     '/superadmin/system-control': () => import('../pages/AdminSystemControls'),
+    '/superadmin/health': () => import('../pages/AdminHealth'),
     '/superadmin/referral-settings': () => import('../pages/AdminReferralSettings'),
     '/superadmin/tech-partners': () => import('../pages/AdminTechPartners'),
     '/superadmin/landing-page': () => import('../pages/AdminLandingPage'),

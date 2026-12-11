@@ -32,6 +32,7 @@ if (process.env.REDIS_URL) {
     });
     redis.on('error', (err) => console.error('[LOGIN LOCKOUT] Redis error (using fallback):', err.message));
     redis.on('connect', () => console.log('[LOGIN LOCKOUT] Connected to Redis.'));
+    require('../services/health/redisRegistry').registerRedis('loginLockout', redis);
 }
 
 const toPosInt = (v, def) => {
