@@ -18,6 +18,7 @@ import {
     Zap, ToggleLeft, ToggleRight, Edit2, Save, Hash, Type, Code2, MousePointerClick, Sparkles, XCircle, Loader2, FolderCog
 } from 'lucide-react';
 import ManageLabelsModal from '../components/ManageLabelsModal';
+import ImportSortingBins from '../components/ImportSortingBins';
 
 const groupColors = [
     { name: 'Blue', value: '#3B82F6' },
@@ -183,13 +184,8 @@ const Contacts = () => {
     const [activeFilter, setActiveFilter] = useState('all');
     const [showGroupsModal, setShowGroupsModal] = useState(false);
 
-    const importListRef = useRef(null);
-
-    useEffect(() => {
-        if (importListRef.current) {
-            importListRef.current.scrollTop = importListRef.current.scrollHeight;
-        }
-    }, [importValidationPreview?.length]);
+    // { contacts, fileName } while the sorting-bins animation plays; the report shows after it
+    const [importProcessing, setImportProcessing] = useState(null);
 
 
     const [availableGroups, setAvailableGroups] = useState([]);
@@ -260,21 +256,8 @@ const Contacts = () => {
 
                 // Ensure the modal is open and clear previous previews
                 setShowContactModal(true);
-                setImportValidationPreview([]);
-
-                const totalContacts = mappedContacts.length;
-                let batchSize = totalContacts > 200 ? Math.ceil(totalContacts / 40) : (totalContacts > 50 ? 5 : 1);
-                let currentIdx = 0;
-
-                const timer = setInterval(() => {
-                    if (currentIdx < totalContacts) {
-                        const nextBatch = mappedContacts.slice(currentIdx, currentIdx + batchSize);
-                        setImportValidationPreview(prev => [...(prev || []), ...nextBatch]);
-                        currentIdx += batchSize;
-                    } else {
-                        clearInterval(timer);
-                    }
-                }, 30);
+                setImportValidationPreview(null);
+                setImportProcessing({ contacts: mappedContacts, fileName: 'Google Contacts' });
             }
             if (event.data?.type === 'GOOGLE_CONTACTS_ERROR') {
                 showToast({ type: 'error', title: 'Google Sync Error', message: event.data.error || 'Failed to fetch Google contacts.' });
@@ -1724,6 +1707,7 @@ const Contacts = () => {
                                     setBulkImportGroups([]);
                                     setBulkImportLabelIds([]);
                                     setCountryCodePrefix('');
+                                    setImportProcessing(null);
                                     setImportValidationPreview(null);
                                     setActiveFilter('all');
                                 }}
@@ -1734,7 +1718,7 @@ const Contacts = () => {
                         </div>
 
                         {/* Tabs */}
-                        {!importValidationPreview && (
+                        {!importValidationPreview && !importProcessing && (
                             <div className="flex border-b border-white/10 shrink-0">
                                 {[
                                     { id: 'file', label: 'Upload CSV/VCF', shortLabel: 'Upload', icon: UploadCloud },
@@ -1760,7 +1744,18 @@ const Contacts = () => {
                         {/* Tab Content */}
                         <div className="overflow-y-auto flex-1 custom-scrollbar">
 
-                            {(contactModalTab === 'file' || importValidationPreview) && (
+                            {importProcessing && (
+                                <ImportSortingBins
+                                    contacts={importProcessing.contacts}
+                                    fileName={importProcessing.fileName}
+                                    onFinished={() => {
+                                        setImportValidationPreview(importProcessing.contacts.map((c, i) => ({ ...c, _rowId: i })));
+                                        setImportProcessing(null);
+                                    }}
+                                />
+                            )}
+
+                            {!importProcessing && (contactModalTab === 'file' || importValidationPreview) && (
                                 <div className="p-4 md:p-6 space-y-4">
                                     {importValidationPreview ? (
                                         <div className="space-y-4 animate-in fade-in zoom-in-95 duration-300">
@@ -1813,10 +1808,9 @@ const Contacts = () => {
                                             </div>
 
                                             <div
-                                                ref={importListRef}
                                                 className="h-[340px] overflow-y-auto custom-scrollbar border border-slate-200 dark:border-white/10 rounded-2xl bg-slate-50/50 dark:bg-black/10 p-3 space-y-2"
                                             >
-                                                <AnimatePresence mode="popLayout">
+                                                <AnimatePresence initial={false}>
                                                     {importValidationPreview
                                                         .filter(c => {
                                                             if (activeFilter === 'valid') return c.isValid;
@@ -1827,16 +1821,11 @@ const Contacts = () => {
                                                         })
                                                         .map((contact, idx) => (
                                                             <motion.div
-                                                                key={`${contact.phone || 'no-phone'}-${idx}`}
-                                                                layout
-                                                                initial={{ opacity: 0, x: -100 }}
-                                                                animate={{ opacity: 1, x: 0 }}
-                                                                exit={{ opacity: 0, x: 100 }}
-                                                                transition={{
-                                                                    type: "spring",
-                                                                    stiffness: 350,
-                                                                    damping: 28
-                                                                }}
+                                                                key={contact._rowId ?? `${contact.phone || 'no-phone'}-${idx}`}
+                                                                initial={{ opacity: 0, y: 10, scale: 0.98 }}
+                                                                animate={{ opacity: 1, y: 0, scale: 1 }}
+                                                                exit={{ opacity: 0, transition: { duration: 0.12 } }}
+                                                                transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
                                                                 className={`group relative flex items-center justify-between p-3 rounded-xl text-sm transition-all border hover:shadow-md ${contact.isValid
                                                                     ? 'bg-white dark:bg-surface-dark border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/20'
                                                                     : 'bg-red-50/40 dark:bg-red-950/10 border-red-100 dark:border-red-900/20 hover:border-red-200 dark:hover:border-red-900/40'}`}
@@ -2161,25 +2150,8 @@ const Contacts = () => {
                                                                     return;
                                                                 }
 
-                                                                setImportValidationPreview([]);
-                                                                const totalContacts = mappedContacts.length;
-                                                                let batchSize = 1;
-                                                                if (totalContacts > 200) {
-                                                                    batchSize = Math.ceil(totalContacts / 40);
-                                                                } else if (totalContacts > 50) {
-                                                                    batchSize = 5;
-                                                                }
-
-                                                                let currentIdx = 0;
-                                                                const timer = setInterval(() => {
-                                                                    if (currentIdx < totalContacts) {
-                                                                        const nextBatch = mappedContacts.slice(currentIdx, currentIdx + batchSize);
-                                                                        setImportValidationPreview(prev => [...(prev || []), ...nextBatch]);
-                                                                        currentIdx += batchSize;
-                                                                    } else {
-                                                                        clearInterval(timer);
-                                                                    }
-                                                                }, 30);
+                                                                setImportValidationPreview(null);
+                                                                setImportProcessing({ contacts: mappedContacts, fileName: file.name });
                                                             };
 
                                                             if (ext === 'vcf') {
@@ -2276,7 +2248,7 @@ const Contacts = () => {
                             )}
 
                             {/* ── Tab 2: Google Contacts ── */}
-                            {!importValidationPreview && contactModalTab === 'google' && (
+                            {!importProcessing && !importValidationPreview && contactModalTab === 'google' && (
                                 <div className="p-4 md:p-6 space-y-4 md:space-y-6 animate-in fade-in zoom-in-95 duration-300">
                                     {/* Step 1 */}
                                     <div className="bg-slate-50/50 dark:bg-white/5 border border-slate-100 dark:border-white/10 rounded-2xl p-4 md:p-5">
@@ -2381,7 +2353,7 @@ const Contacts = () => {
                             )}
 
                             {/* ── Tab 3: Add Manually ── */}
-                            {!importValidationPreview && contactModalTab === 'manual' && (
+                            {!importProcessing && !importValidationPreview && contactModalTab === 'manual' && (
                                 <div className="p-4 md:p-6">
                                     <form onSubmit={handleAddContact} className="space-y-4">
                                         <div>
