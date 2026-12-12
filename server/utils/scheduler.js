@@ -9,6 +9,10 @@ const WaStore = require('../models/WaStore');
 const User = require('../models/User');
 const processCampaign = require('./campaignProcessor');
 const { processRetries } = require('./retryProcessor');
+// Every recurring job runs through heartbeat.every() so the health page can see when it last ran.
+// A job that catches its own errors re-throws them so the failure is recorded too.
+const { every } = require('../services/health/heartbeat');
+const rethrow = (tag) => (err) => { console.error(tag, err.message); throw err; };
 
 /**
  * Prune expired tags from contacts.
@@ -18,37 +22,38 @@ const { processRetries } = require('./retryProcessor');
 async function pruneExpiredTags() {
     try {
         const Contact = require('../models/Contact');
-        // Find all contacts that have a non-null tagExpiry field
-        const contacts = await Contact.findAll({
-            where: {
-                tagExpiry: { [Op.not]: null }
-            },
-            attributes: ['id', 'tags', 'tagExpiry']
-        });
-
+        const { forEachBatch } = require('./forEachBatch');
         const now = new Date();
         let pruned = 0;
+        let touched = 0;
 
-        for (const contact of contacts) {
-            const expiry = contact.tagExpiry || {};
-            const expiredTags = Object.keys(expiry).filter(tag => new Date(expiry[tag]) <= now);
-            if (expiredTags.length === 0) continue;
+        // Batched (#48): contacts with a tag expiry are read a few hundred at a time.
+        await forEachBatch(Contact, {
+            where: { tagExpiry: { [Op.not]: null } },
+            attributes: ['id', 'tags', 'tagExpiry']
+        }, async (contacts) => {
+            for (const contact of contacts) {
+                const expiry = contact.tagExpiry || {};
+                const expiredTags = Object.keys(expiry).filter(tag => new Date(expiry[tag]) <= now);
+                if (expiredTags.length === 0) continue;
 
-            // Remove expired tags from the tags array
-            const updatedTags = (contact.tags || []).filter(t => !expiredTags.includes(t));
-            // Remove expired entries from the tagExpiry map
-            const updatedExpiry = { ...expiry };
-            for (const t of expiredTags) delete updatedExpiry[t];
+                // Remove expired tags from the tags array
+                const updatedTags = (contact.tags || []).filter(t => !expiredTags.includes(t));
+                // Remove expired entries from the tagExpiry map
+                const updatedExpiry = { ...expiry };
+                for (const t of expiredTags) delete updatedExpiry[t];
 
-            await contact.update({
-                tags: updatedTags,
-                tagExpiry: Object.keys(updatedExpiry).length > 0 ? updatedExpiry : null
-            });
-            pruned += expiredTags.length;
-        }
+                await contact.update({
+                    tags: updatedTags,
+                    tagExpiry: Object.keys(updatedExpiry).length > 0 ? updatedExpiry : null
+                });
+                pruned += expiredTags.length;
+                touched += 1;
+            }
+        });
 
         if (pruned > 0) {
-            console.log(`[AutoTagger] Pruned ${pruned} expired tag(s) from ${contacts.length} contact(s).`);
+            console.log(`[AutoTagger] Pruned ${pruned} expired tag(s) from ${touched} contact(s).`);
         }
     } catch (err) {
         console.error('[AutoTagger] pruneExpiredTags error:', err.message);
@@ -59,24 +64,47 @@ async function pruneExpiredTags() {
 function initScheduler() {
     console.log('Campaign Scheduler initialized. Checking every 60 seconds...');
 
-    // ── ACCOUNT DELETION (hourly): purge workspaces whose 30-day grace period has ended ──
-    setInterval(() => {
+    // ── ACCOUNT DELETION (hourly): purge accounts whose 90-day grace period has ended ──
+    every('accountDeletion', 'Account deletion', 60 * 60 * 1000, () =>
         require('../services/AccountDeletion').runDueDeletions()
-            .catch((err) => console.error('[ACCOUNT DELETE] Job error:', err.message));
-    }, 60 * 60 * 1000);
+            .catch(rethrow('[ACCOUNT DELETE] Job error:')));
 
     // ── VOICE CALLING (hourly): switch calling off at Meta when the add-on lapses or the
     //    messaging limit drops, and back on when the workspace qualifies again ──
-    setInterval(() => {
+    every('callReconcile', 'Voice calling reconcile', 60 * 60 * 1000, () =>
         require('../services/CallService').reconcileAllCalling()
-            .catch((err) => console.error('[CALL] Reconcile job error:', err.message));
-    }, 60 * 60 * 1000);
+            .catch(rethrow('[CALL] Reconcile job error:')));
 
     // ── DELIVERY LOG RETENTION (daily): drop logs of accounts deleted 180+ days ago ──
-    setInterval(() => {
+    every('deliveryLogPurge', 'Deleted-account log purge', 24 * 60 * 60 * 1000, () =>
         require('../services/AccountDeletion').purgeExpiredLogs()
-            .catch((err) => console.error('[ACCOUNT DELETE] Log purge job error:', err.message));
-    }, 24 * 60 * 60 * 1000);
+            .catch(rethrow('[ACCOUNT DELETE] Log purge job error:')));
+
+    // ── ACCOUNTING RECORDS (daily): 8 years after deletion, kept payments/invoices lose the person's details ──
+    every('accountAnonymise', 'Accounting records anonymise', 24 * 60 * 60 * 1000, () =>
+        require('../services/AccountDeletion').anonymiseExpiredAccounts()
+            .catch(rethrow('[ACCOUNT ANON] Job error:')));
+
+    // ── LOG RETENTION (#28, daily): trim operational/usage logs older than the retention window
+    //    (default 180 days) for all accounts. Runs ~1 min after boot, then every 24h. Never throws.
+    {
+        const { pruneOldLogs } = require('../services/logRetention');
+        setTimeout(() => {
+            pruneOldLogs().catch((err) => console.error('[LOG-RETENTION] Startup prune error:', err.message));
+        }, 60 * 1000);
+        every('logRetention', 'Log retention', 24 * 60 * 60 * 1000, () =>
+            pruneOldLogs().catch(rethrow('[LOG-RETENTION] Prune error:')));
+    }
+
+    // ── WEBHOOK INBOX (#10): reprocess webhook events left PENDING (crash recovery) + retries.
+    //    Run once now to recover anything the previous process dropped mid-handling, then every 60s.
+    //    Reprocessing is idempotent (inbound handling dedups by messageId), and old rows self-prune.
+    {
+        const { processPendingEvents } = require('../services/webhookInbox');
+        processPendingEvents().catch((err) => console.error('[WEBHOOK-INBOX] Startup sweep error:', err.message));
+        every('webhookSweep', 'Webhook inbox sweep', 60 * 1000, () =>
+            processPendingEvents().catch(rethrow('[WEBHOOK-INBOX] Sweep error:')));
+    }
 
     // ── STALE CAMPAIGN RECOVERY (Run once on startup) ──
     // If the server crashed mid-campaign, the campaign is stuck in SENDING state.
@@ -100,7 +128,7 @@ function initScheduler() {
         }
     })();
 
-    setInterval(async () => {
+    every('scheduledCampaigns', 'Scheduled campaigns & add-on expiry', 60 * 1000, async () => {
         try {
             // Find messages that are SCHEDULED and due for sending (scheduledFor <= now)
             const dueMessages = await Message.findAll({
@@ -109,17 +137,35 @@ function initScheduler() {
                     scheduledFor: {
                         [Op.lte]: new Date()
                     }
-                }
+                },
+                attributes: ['id', 'scheduledFor']
             });
 
             if (dueMessages.length > 0) {
                 console.log(`Found ${dueMessages.length} due campaigns.`);
 
-                // Process each due campaign
-                dueMessages.forEach(msg => {
-                    console.log(`Processing scheduled campaign: ${msg.id} (Due: ${msg.scheduledFor})`);
-                    processCampaign(msg.id).catch(err => console.error(`Scheduler Error [${msg.id}]:`, err));
-                });
+                // Process each due campaign.
+                // #9: Claim each one ATOMICALLY (SCHEDULED -> SENDING) before dispatching.
+                // The conditional UPDATE only succeeds for whichever tick/process gets there
+                // first, so an overlapping tick or a restart can never pick up the same
+                // campaign twice and send it twice. If the claim affects 0 rows, someone
+                // else already took it — skip.
+                for (const msg of dueMessages) {
+                    try {
+                        const [claimed] = await Message.update(
+                            { status: 'SENDING' },
+                            { where: { id: msg.id, status: 'SCHEDULED' } }
+                        );
+                        if (claimed === 1) {
+                            console.log(`Claimed scheduled campaign: ${msg.id} (Due: ${msg.scheduledFor})`);
+                            processCampaign(msg.id).catch(err => console.error(`Scheduler Error [${msg.id}]:`, err));
+                        } else {
+                            console.log(`Scheduled campaign ${msg.id} already claimed by another worker — skipping.`);
+                        }
+                    } catch (claimErr) {
+                        console.error(`Scheduler claim error [${msg.id}]:`, claimErr);
+                    }
+                }
             }
 
             // Add-ons: remind 3 days before the end, expire ended periods (with a notice to the owner)
@@ -132,27 +178,29 @@ function initScheduler() {
             }
         } catch (err) {
             console.error('Scheduler main loop error:', err);
+            throw err;
         }
-    }, 60000); // Check every 60 seconds
+    }); // Check every 60 seconds
 
     // ==========================================
     // Add-on payment recovery (every 10 mins): orders that were paid at the gateway but never reached
     // verify (tab closed, network drop, other device) are checked with the gateway and switched on.
     // ==========================================
-    setInterval(async () => {
+    every('addonRecovery', 'Add-on payment recovery', 10 * 60 * 1000, async () => {
         try {
             const { reconcilePendingAddonOrders } = require('../services/addonOrders');
             const { checked, completed } = await reconcilePendingAddonOrders();
             if (completed) console.log(`[ADDON-RECOVERY] ${completed} of ${checked} pending order(s) completed.`);
         } catch (err) {
             console.error('[ADDON-RECOVERY] Error:', err.message);
+            throw err;
         }
-    }, 10 * 60 * 1000);
+    });
 
     // ==========================================
     // Check Expiries and Quotas (Runs every 10 mins)
     // ==========================================
-    setInterval(async () => {
+    every('expiryQuota', 'Expiry & quota checks', 10 * 60 * 1000, async () => {
         try {
             console.log('Running Expiry & Quota checks...');
             const User = require('../models/User');
@@ -233,12 +281,13 @@ function initScheduler() {
                 const userPhone = user.phone.replace(/\D/g, '');
                 if (!userPhone) continue;
                 
-                const planDetails = await Plan.findOne({ where: { name: user.plan } });
+                const { resolvePlanForUser } = require('../services/accountPlan');
+                const planDetails = await resolvePlanForUser(user);
                 let alertsUpdated = false;
                 let userLastQuotaAlerts = user.lastQuotaAlerts || {};
 
                 // ─── 1. SUBSCRIPTION EXPIRY ALERTS ───
-                if (expiryTpl?.enabled && user.planExpiry && user.plan !== 'Free') {
+                if (expiryTpl?.enabled && user.planExpiry && user.planId) {
                     const expiryDate = new Date(user.planExpiry);
                     const daysLeft = Math.ceil((expiryDate - now) / (1000 * 60 * 60 * 24));
                     
@@ -382,7 +431,7 @@ function initScheduler() {
                     await checkThresholds(groupCount, planDetails.groupLimit, 'Groups');
 
                     // Team Members Quota — use combined limit (plan + valid topup seats)
-                    const teamCount = await User.count({ where: { parentUserId: user.id } });
+                    const teamCount = await User.count({ where: { parentUserId: user.id, status: { [Op.ne]: 'deleted' } } });
                     const teamTopupValid = user.teamMemberTopupExpiry && new Date(user.teamMemberTopupExpiry) > new Date();
                     const teamTopupSeats = teamTopupValid ? (user.extraTopupTeamMembers || 0) : 0;
                     const effectiveTeamLimit = planDetails.teamMemberLimit + teamTopupSeats;
@@ -632,14 +681,15 @@ function initScheduler() {
 
         } catch (err) {
             console.error('Scheduler Expiry & Quota check error:', err);
+            throw err;
         }
-    }, 10 * 60 * 1000); // Check every 10 mins
+    }); // Check every 10 mins
 
     // ==========================================
     // 🚨 TRIAL EXPIRY ADMIN NOTIFICATIONS (Runs every 12 hours)
     // Fires a WA admin alert for users whose trial expires in 1 or 3 days
     // ==========================================
-    setInterval(async () => {
+    every('trialAlerts', 'Trial expiry alerts', 12 * 60 * 60 * 1000, async () => {
         try {
             const { sendAdminAlert } = require('./systemMessenger');
             const User = require('../models/User');
@@ -660,7 +710,7 @@ function initScheduler() {
                     where: {
                         planStatus: 'Trial',
                         planExpiry: { [Op.between]: [windowStart, windowEnd] },
-                        plan: { [Op.ne]: 'Free' }
+                        planId: { [Op.ne]: null }
                     },
                     attributes: ['id', 'name', 'email', 'planExpiry']
                 });
@@ -679,8 +729,9 @@ function initScheduler() {
             }
         } catch (err) {
             console.error('[TRIAL EXPIRY] Scheduler error:', err.message);
+            throw err;
         }
-    }, 12 * 60 * 60 * 1000); // Check every 12 hours
+    }); // Check every 12 hours
 
     // ==========================================
     // 🔄 131049 RETRY PROCESSOR (Runs every 30 minutes)
@@ -688,20 +739,21 @@ function initScheduler() {
     // timestamp has elapsed and re-fires them to Meta API.
     // Progressive schedule: 8h → 16h → 24h (3 retries max, 48h total window)
     // ==========================================
-    setInterval(async () => {
+    every('retry131049', '131049 retry processor', 30 * 60 * 1000, async () => {
         try {
             await processRetries();
         } catch (err) {
             console.error('[SCHEDULER] Retry processor error:', err.message);
+            throw err;
         }
-    }, 30 * 60 * 1000); // Every 30 minutes
+    }); // Every 30 minutes
 
     // ==========================================
     // 📊 WHATSAPP USAGE SNAPSHOT (Runs every 6 hours)
     // Copies the last 3 days of Meta pricing_analytics for every workspace that
     // sent messages this week, so billing history is stored before Meta's 1-year window expires.
     // ==========================================
-    setInterval(async () => {
+    every('usageSnapshot', 'WhatsApp usage snapshot', 6 * 60 * 60 * 1000, async () => {
         try {
             const OutboundMessage = require('../models/OutboundMessage');
             const { syncRange, ymd } = require('./waUsage');
@@ -717,8 +769,9 @@ function initScheduler() {
             }
         } catch (err) {
             console.error('[SCHEDULER] Usage snapshot error:', err.message);
+            throw err;
         }
-    }, 6 * 60 * 60 * 1000);
+    });
 
     // ==========================================
     // OUTBOUND LEDGER: one-time backfill + daily reconciliation
@@ -732,7 +785,8 @@ function initScheduler() {
     })();
     const reconcile = require('../services/outbound/reconcile');
     setTimeout(() => reconcile.run().catch(err => console.error('[OUTBOUND] Reconcile error:', err.message)), 10 * 60 * 1000);
-    setInterval(() => reconcile.run().catch(err => console.error('[OUTBOUND] Reconcile error:', err.message)), 24 * 60 * 60 * 1000);
+    every('outboundReconcile', 'Outbound ledger reconcile', 24 * 60 * 60 * 1000, () =>
+        reconcile.run().catch(rethrow('[OUTBOUND] Reconcile error:')));
 }
 
 module.exports = { initScheduler };

@@ -1,6 +1,6 @@
 const { DataTypes } = require('sequelize');
 const { sequelize } = require('../config/database');
-const { encryptedAttribute } = require('../utils/secretBox');
+const { encryptedAttribute, encryptedJsonAttribute } = require('../utils/secretBox');
 
 const Settings = sequelize.define('Settings', {
     id: {
@@ -84,12 +84,16 @@ const Settings = sequelize.define('Settings', {
     // Payment Gateways
     paymentGateways: {
         type: DataTypes.JSON,
-        defaultValue: {}
+        defaultValue: {},
+        // #29: gateway secret keys are encrypted at rest when TOKEN_ENCRYPTION_KEY is set (secretBox.js).
+        ...encryptedJsonAttribute('paymentGateways', ['razorpay.keySecret', 'stripe.secretKey', 'phonepe.saltKey', 'cashfree.secretKey']),
     },
     // Email SMTP
     smtpConfig: {
         type: DataTypes.JSON,
-        defaultValue: {}
+        defaultValue: {},
+        // #29: the SMTP password is encrypted at rest when TOKEN_ENCRYPTION_KEY is set (secretBox.js).
+        ...encryptedJsonAttribute('smtpConfig', ['pass']),
     },
     // Security
     securityConfig: {

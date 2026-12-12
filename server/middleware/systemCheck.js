@@ -29,15 +29,24 @@ const systemCheck = async (req, res, next) => {
                 return next();
             }
 
-            // Check for Admin Token Bypass
-            // Since this runs before auth middleware, req.user is usually undefined.
-            // We must peek at the token manually.
-            const token = req.header('x-auth-token') || req.header('Authorization')?.replace('Bearer ', '');
+            // Check for Admin Bypass.
+            // This runs before the auth middleware, so req.user is undefined — peek at the
+            // token manually. Web admins authenticate via the bt_token HttpOnly COOKIE (the
+            // old code only read headers, so it locked web admins out). Mobile/API admins
+            // use the header. Read both, then confirm admin status against the DATABASE —
+            // never trust the token's self-asserted isAdmin claim.
+            const token = req.cookies?.bt_token
+                || req.header('x-auth-token')
+                || req.header('Authorization')?.replace('Bearer ', '');
             if (token) {
                 try {
-                    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-                    if (decoded.user && (decoded.user.isAdmin || decoded.user.origRole === 'Admin')) {
-                        return next(); // Admin Bypass -> Full Access
+                    const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+                    if (decoded.user && decoded.user.id) {
+                        const User = require('../models/User');
+                        const dbUser = await User.findByPk(decoded.user.id, { attributes: ['id', 'isAdmin'] });
+                        if (dbUser && dbUser.isAdmin) {
+                            return next(); // Verified admin -> full access during maintenance
+                        }
                     }
                 } catch (e) {
                     // Invalid token, ignore and proceed to block

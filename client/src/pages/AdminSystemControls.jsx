@@ -19,6 +19,7 @@ import { useUI } from '../context/UIContext';
 import ThemeToggle from '../components/ThemeToggle';
 import AdminHeader from '../components/AdminHeader';
 import { formatDate } from '../utils/dateFormat';
+import { Link } from 'react-router-dom';
 
 const AdminSystemControls = () => {
     const { user } = useAuth();
@@ -397,6 +398,12 @@ const AdminSystemControls = () => {
                             <RefreshCw className="w-5 h-5 text-slate-600 dark:text-white" />
                         </button>
                     </div>
+                </div>
+
+                <div className="flex justify-end -mb-3">
+                    <Link to="/superadmin/health" className="text-sm font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">
+                        View full app health →
+                    </Link>
                 </div>
 
                 {/* TOP ROW: Vital Signs */}

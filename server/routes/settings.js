@@ -1,10 +1,12 @@
 const express = require('express');
 const { GRAPH_URL, GRAPH_VERSION } = require('../config/metaGraph');
+const { getPlatformOwner } = require('../utils/platformAccount');
 const axios = require('axios');
 const router = express.Router();
 const Settings = require('../models/Settings');
 const outbound = require('../services/outbound');
 const auth = require('../middleware/auth');
+const requireCapability = require('../middleware/requireCapability');
 const logActivity = require('../utils/logger');
 const User = require('../models/User');
 const multer = require('multer');
@@ -68,8 +70,8 @@ router.get('/public', async (req, res) => {
         const SystemConfig = require('../models/SystemConfig');
         const systemConfig = await SystemConfig.getConfig();
 
-        // Find the first admin user
-        const adminUser = await User.findOne({ where: { isAdmin: true } });
+        // The platform owner (single deterministic source — #40)
+        const adminUser = await getPlatformOwner();
         if (!adminUser) {
             const result = {
                 appName: 'OneDash',
@@ -216,7 +218,7 @@ router.get('/', async (req, res) => {
     }
 });
 
-router.post('/', async (req, res) => {
+router.post('/', requireCapability('settings:manage'), async (req, res) => {
     try {
         const {
             metaPhoneNumberId, metaAccessToken, metaBusinessAccountId,
@@ -499,7 +501,7 @@ router.post('/', async (req, res) => {
 });
 
 // PUT /api/settings — Partial update handler (e.g. for CTWA auto-reply config from GrowthHub)
-router.put('/', async (req, res) => {
+router.put('/', requireCapability('settings:manage'), async (req, res) => {
     try {
         let settings = await Settings.findOne({ where: { userId: req.user.id } });
         if (!settings) {
@@ -529,7 +531,7 @@ router.put('/', async (req, res) => {
 
 // POST /upload-whatsapp-profile-img — Upload WhatsApp business profile photo to Meta
 const { compressImage, isCompressibleImage } = require('../utils/imageCompressor');
-router.post('/upload-whatsapp-profile-img', upload.single('image'), async (req, res) => {
+router.post('/upload-whatsapp-profile-img', requireCapability('settings:manage'), upload.single('image'), async (req, res) => {
     try {
         if (!req.file) return res.status(400).json({ error: 'No image provided' });
 
@@ -682,7 +684,7 @@ router.get('/sync-whatsapp-profile', auth, async (req, res) => {
 
 // POST /subscribe-waba — Manually subscribe app to WABA webhook events
 // This is the CRITICAL step Meta requires to receive real message delivery/read events.
-router.post('/subscribe-waba', async (req, res) => {
+router.post('/subscribe-waba', requireCapability('integrations:manage'), async (req, res) => {
     try {
         const settings = await Settings.findOne({ where: { userId: req.user.id } });
         if (!settings?.metaBusinessAccountId || !settings?.metaAccessToken) {
@@ -736,7 +738,7 @@ router.put('/account-timezone', auth, async (req, res) => {
     }
 });
 
-router.post('/test', auth, async (req, res) => {
+router.post('/test', auth, requireCapability('settings:manage'), async (req, res) => {
     try {
         let { metaPhoneNumberId, metaAccessToken } = req.body;
 
@@ -975,7 +977,7 @@ router.post('/test', auth, async (req, res) => {
 });
 
 // Test SMTP Connection
-router.post('/test-smtp', async (req, res) => {
+router.post('/test-smtp', requireCapability('settings:manage'), async (req, res) => {
     try {
         let { host, port, user, pass, secure, fromEmail } = req.body;
 
@@ -1026,7 +1028,7 @@ router.post('/test-smtp', async (req, res) => {
 
 const storageProvider = require('../utils/storageProvider');
 
-router.post('/upload-logo', storageProvider('logos', { fileFilter: storageProvider.generalImageFilter, convertToWebp: true }).single('logo'), async (req, res) => {
+router.post('/upload-logo', requireCapability('settings:manage'), storageProvider('logos', { fileFilter: storageProvider.generalImageFilter, convertToWebp: true }).single('logo'), async (req, res) => {
     try {
         if (!req.file) {
             return res.status(400).json({ error: 'No file uploaded' });
@@ -1050,7 +1052,7 @@ router.post('/upload-logo', storageProvider('logos', { fileFilter: storageProvid
     }
 });
 
-router.post('/upload-favicon', storageProvider('favicons', { fileFilter: storageProvider.generalImageFilter, convertToWebp: true }).single('favicon'), async (req, res) => {
+router.post('/upload-favicon', requireCapability('settings:manage'), storageProvider('favicons', { fileFilter: storageProvider.generalImageFilter, convertToWebp: true }).single('favicon'), async (req, res) => {
     try {
         if (!req.file) {
             return res.status(400).json({ error: 'No file uploaded' });
@@ -1077,7 +1079,7 @@ router.post('/upload-favicon', storageProvider('favicons', { fileFilter: storage
     }
 });
 
-router.post('/upload-register-banner', storageProvider('banners', { fileFilter: storageProvider.generalImageFilter, convertToWebp: true }).single('banner'), async (req, res) => {
+router.post('/upload-register-banner', requireCapability('settings:manage'), storageProvider('banners', { fileFilter: storageProvider.generalImageFilter, convertToWebp: true }).single('banner'), async (req, res) => {
     try {
         if (!req.file) {
             return res.status(400).json({ error: 'No file uploaded' });

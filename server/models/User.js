@@ -1,7 +1,7 @@
 const { DataTypes } = require('sequelize');
 const { sequelize } = require('../config/database');
-const { encryptedAttribute } = require('../utils/secretBox');
-const { encrypt, decrypt } = require('../utils/encryption');
+const { encryptedAttribute, encryptedJsonAttribute, encryptSecret, decryptSecret, hasEncryptionKey } = require('../utils/secretBox');
+const { encrypt: legacyEncrypt } = require('../utils/encryption');
 
 const User = sequelize.define('User', {
     id: {
@@ -70,6 +70,18 @@ const User = sequelize.define('User', {
     teamPermissions: {
         type: DataTypes.JSON,
         defaultValue: []
+    },
+    // Team member enable/disable: an owner can suspend a member's access without
+    // removing them from the workspace. Only meaningful on member rows (parentUserId set).
+    teamMemberDisabled: {
+        type: DataTypes.BOOLEAN,
+        defaultValue: false,
+        comment: 'If true, this team member is suspended by their owner: blocked at login and mid-session'
+    },
+    teamMemberDisabledAt: {
+        type: DataTypes.DATE,
+        allowNull: true,
+        comment: 'When the owner last disabled this team member (null when active)'
     },
     inviteToken: {
         type: DataTypes.STRING,
@@ -203,6 +215,13 @@ const User = sequelize.define('User', {
         type: DataTypes.STRING,
         allowNull: true
     },
+    // Latest Meta account_alerts warning that needs action (limit increase deferred, OBA rejected...).
+    // Shown in Settings > WhatsApp until resolved or dismissed. See services/waAccountAlerts.js.
+    metaAccountAlert: {
+        type: DataTypes.JSON,
+        allowNull: true,
+        defaultValue: null
+    },
     // Cached 24-hour conversation count fetched live from Meta conversation_analytics API
     metaConversations24h: {
         type: DataTypes.INTEGER,
@@ -221,12 +240,15 @@ const User = sequelize.define('User', {
         type: DataTypes.TEXT,
         allowNull: true,
         comment: 'Long-lived User Access Token with ads_read permission',
+        // #29: unified onto AES-256-GCM (secretBox). Reads transparently handle GCM, the retired
+        // AES-CBC blobs, and plain text. On write we prefer GCM; only when TOKEN_ENCRYPTION_KEY is
+        // not yet set do we fall back to the legacy CBC scheme, so an existing deployment keeps
+        // today's protection instead of silently downgrading the token to plain text.
         get() {
-            const rawValue = this.getDataValue('metaAdsToken');
-            return decrypt(rawValue);
+            return decryptSecret(this.getDataValue('metaAdsToken'));
         },
         set(val) {
-            this.setDataValue('metaAdsToken', encrypt(val));
+            this.setDataValue('metaAdsToken', hasEncryptionKey() ? encryptSecret(val) : legacyEncrypt(val));
         }
     },
     metaPageId: {
@@ -284,7 +306,9 @@ const User = sequelize.define('User', {
         type: DataTypes.JSONB,
         defaultValue: null,
         allowNull: true,
-        comment: 'Stores CAPI config: { pixelId, accessToken, testEventCode }'
+        comment: 'Stores CAPI config: { pixelId, accessToken, testEventCode }',
+        // #29: accessToken is encrypted at rest when TOKEN_ENCRYPTION_KEY is set (secretBox.js).
+        ...encryptedJsonAttribute('capiConfig', ['accessToken']),
     },
     // Feature Notifications
     lastSeenRoadmapAt: {
@@ -313,6 +337,11 @@ const User = sequelize.define('User', {
         type: DataTypes.DATE,
         allowNull: true,
         comment: 'Owner asked to delete the workspace; it is purged at this time (30-day grace) unless cancelled'
+    },
+    sessionsRevokedAt: {
+        type: DataTypes.DATE,
+        allowNull: true,
+        comment: 'Any auth token issued before this instant is rejected. Set on password change / "log out everywhere" so existing sessions end at once (#7).'
     },
 
     // ── Billing / GST Profile ──────────────────────────────────────────────────

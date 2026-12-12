@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import axios from 'axios';
+import { useLatest } from '../../utils/useLatest';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
@@ -618,7 +619,9 @@ export default function WaStoreOrders() {
         }
     }, [openStatusMenuId]);
 
+    const ordersRequest = useLatest();
     const fetchOrders = useCallback(async () => {
+        const isLatest = ordersRequest.next();
         setLoading(true);
         try {
             const params = new URLSearchParams({ limit: 200 });
@@ -628,15 +631,17 @@ export default function WaStoreOrders() {
                 axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/${storeId}/orders?${params}`),
                 axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/by-slug/${storeId}`)
             ]);
+            if (!isLatest()) return;
             const data = ordersRes.data;
             setOrders(Array.isArray(data) ? data : (data.orders || []));
             setStore(storeRes.data);
         } catch {
+            if (!isLatest()) return;
             toast.error('Failed to load orders');
         } finally {
-            setLoading(false);
+            if (isLatest()) setLoading(false);
         }
-    }, [storeId, statusFilter]);
+    }, [storeId, statusFilter, ordersRequest]);
 
     useEffect(() => { 
         fetchOrders(); 

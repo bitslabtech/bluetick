@@ -50,7 +50,8 @@ router.get('/stats', async (req, res) => {
 
         // Fetch User and Plan for dynamic limits
         const user = await User.findByPk(userId);
-        const userPlan = await Plan.findOne({ where: { name: user.plan || 'Free' } });
+        const { resolvePlanForUser } = require('../services/accountPlan');
+        const userPlan = await resolvePlanForUser(user);
         
         // Calculate Total Limits (Base Plan + Top-ups)
         const baseMessageLimit = userPlan ? userPlan.messageLimit : 30;
@@ -243,7 +244,8 @@ router.get('/ai-token-history', async (req, res) => {
         const { range = '30d' } = req.query;
 
         const user = await User.findByPk(userId);
-        const userPlan = await Plan.findOne({ where: { name: user.plan || 'Free' } });
+        const { resolvePlanForUser } = require('../services/accountPlan');
+        const userPlan = await resolvePlanForUser(user);
 
         const totalAllowance = userPlan ? (userPlan.aiTokensAllowance || 0) : 0;
         const currentBalance = user.aiTokenBalance || 0;

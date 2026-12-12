@@ -5,7 +5,7 @@ import axios from 'axios';
 import {
     Sparkles, Zap, Check, X, MessageSquare, Users, Layout,
     Clock, TrendingUp, Shield, ChevronRight, RefreshCw, Menu, Info,
-    MousePointerClick, Megaphone, CreditCard, ShoppingCart, Bot, Store
+    MousePointerClick, Megaphone, CreditCard, ShoppingCart, Bot, Store, AlertTriangle
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import ThemeToggle from '../components/ThemeToggle';
@@ -121,9 +121,15 @@ const PlanCard = ({ plan, currentPlan, billingInterval, usage, metaRates, onUpgr
     const currentPlanName = currentPlan?.name || 'Free';
     const isExpired = currentPlan?.expiry ? new Date(currentPlan.expiry) < new Date() : false;
     const isOnTrial = currentPlan?.status === 'Trial';
-    
+
+    // Match the current plan by id (rename-safe), falling back to name; the card
+    // still shows the plan name everywhere.
+    const isSamePlan = (plan?.id && currentPlan?.id)
+        ? plan.id === currentPlan.id
+        : plan.name === currentPlanName;
+
     // Trial users or expired subscriptions should NOT see their plan as "Active"
-    const isCurrent = !isOnTrial && !isExpired && plan.name === currentPlanName;
+    const isCurrent = !isOnTrial && !isExpired && isSamePlan;
     
     // A plan is a downgrade if its base price is strictly less than the user's current plan base price
     const isDowngrade = parseFloat(plan.price || 0) < parseFloat(currentPlan?.price || 0);
@@ -203,7 +209,7 @@ const PlanCard = ({ plan, currentPlan, billingInterval, usage, metaRates, onUpgr
                 >
                     Downgrade to {plan.name}
                 </button>
-            ) : plan.name === currentPlanName ? (
+            ) : isSamePlan ? (
                 <button
                     onClick={() => onUpgrade(plan, intervalCode)}
                     className="w-full py-4 rounded-xl font-bold text-center transition-all text-sm bg-indigo-500 hover:bg-indigo-600 text-white shadow-lg shadow-indigo-500/20"
@@ -269,6 +275,16 @@ const PlanCard = ({ plan, currentPlan, billingInterval, usage, metaRates, onUpgr
             )}
 
             <h3 className="text-xl font-bold mb-2 pt-2">{plan.name}</h3>
+            {plan.notOffered && (
+                <div className="mb-3">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-600/50">
+                        No longer offered
+                    </span>
+                    <p className="text-[11px] mt-1.5 font-medium text-amber-700 dark:text-amber-400">
+                        New customers can't choose this plan. You can keep renewing it.
+                    </p>
+                </div>
+            )}
             <p className="text-xs mb-6 font-medium text-slate-500 dark:text-slate-400">{plan.description || 'Perfect for growing businesses.'}</p>
 
             <div className="flex flex-col gap-1 mb-2 pb-6 border-b border-indigo-500/20 dark:border-white/10 min-h-[110px] justify-end">
@@ -557,7 +573,13 @@ const Billing = () => {
                     axios.get(`${API_BASE}/api/plans/meta-rates`).catch(() => ({ data: null }))
                 ]);
                 setBillingInfo(billingRes.data);
-                setPlans(plansRes.data);
+                // A hidden plan the user is on (no longer offered to new customers) gets its own
+                // card first, so they can keep renewing it.
+                const renewable = billingRes.data?.renewablePlan;
+                const publicPlans = Array.isArray(plansRes.data) ? plansRes.data : [];
+                setPlans(renewable && !publicPlans.some(p => p.id === renewable.id)
+                    ? [{ ...renewable, notOffered: true }, ...publicPlans]
+                    : publicPlans);
                 if (metaRatesRes && metaRatesRes.data) {
                     setMetaRates(metaRatesRes.data);
                 }
@@ -672,6 +694,31 @@ const Billing = () => {
                     </div>
                 ) : (
                     <div className="p-4 sm:p-6 md:p-10 max-w-[1400px] max-w-full mx-auto space-y-10">
+
+                        {/* ── Withdrawn plan warning ── */}
+                        {billingInfo?.plan?.archived && (() => {
+                            const { name, expiry, status } = billingInfo.plan;
+                            const ended = status === 'Expired' || (!!expiry && new Date(expiry) < new Date());
+                            return (
+                                <div role="alert" className="flex items-start gap-4 p-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-600/40 rounded-2xl shadow-sm">
+                                    <div className="w-10 h-10 bg-amber-100 dark:bg-amber-800/40 rounded-full flex items-center justify-center shrink-0">
+                                        <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400" />
+                                    </div>
+                                    <div className="flex-1 min-w-0">
+                                        <p className="font-bold text-amber-800 dark:text-amber-200 text-sm">
+                                            The {name} plan is no longer sold
+                                        </p>
+                                        <p className="text-xs text-amber-700 dark:text-amber-400 mt-0.5">
+                                            {ended
+                                                ? 'It has ended and cannot be renewed. Choose a plan below to continue.'
+                                                : expiry
+                                                    ? <>You can keep using it until <strong>{fmtDate(expiry)}</strong>. It cannot be renewed, so choose another plan when it ends.</>
+                                                    : 'You can keep using it, but it cannot be bought again.'}
+                                        </p>
+                                    </div>
+                                </div>
+                            );
+                        })()}
 
                         {/* ── Pending Manual Payment Banner ── */}
                         {pendingManualRequest && (

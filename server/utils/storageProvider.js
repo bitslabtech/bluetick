@@ -31,7 +31,8 @@ const MAGIC_BYTES = {
     'image/png':   [{ offset: 0, bytes: [0x89, 0x50, 0x4E, 0x47] }],
     'image/webp':  [{ offset: 0, bytes: [0x52, 0x49, 0x46, 0x46] }], // RIFF....WEBP
     'image/gif':   [{ offset: 0, bytes: [0x47, 0x49, 0x46, 0x38] }], // GIF8
-    'image/svg+xml': null, // SVG is XML text, skip magic bytes check but validate content
+    // SVG is intentionally NOT allowed — it is executable XML (script / event handlers)
+    // and is a stored-XSS vector when served inline. See secureMediaFilter below.
     // Videos
     'video/mp4':   [
         { offset: 4, bytes: [0x66, 0x74, 0x79, 0x70] }, // ftyp box
@@ -69,15 +70,6 @@ const validateMagicBytes = (buffer, mimeType) => {
     if (mimeType === 'image/webp' && matched) {
         const webpMarker = buffer.slice(8, 12).toString('ascii');
         if (webpMarker !== 'WEBP') return 'File content does not match WebP format.';
-    }
-
-    // SVG extra check â€” must not contain script tags
-    if (mimeType === 'image/svg+xml') {
-        const text = buffer.slice(0, Math.min(buffer.length, 4096)).toString('utf8').toLowerCase();
-        if (text.includes('<script') || text.includes('javascript:') || text.includes('onload=') || text.includes('onerror=')) {
-            return 'SVG file contains potentially dangerous content.';
-        }
-        return null;
     }
 
     return matched ? null : `File content does not match declared type (${mimeType}). Upload rejected for security.`;
@@ -129,6 +121,34 @@ const getMaxDimensions = (folder) => FOLDER_MAX_DIMENSIONS[folder] || { maxWidth
 /**
  * File Filters for Multer
  */
+// The real file extension for each image type we accept anywhere. SVG is not here on purpose.
+const IMAGE_EXTENSIONS = {
+    'image/jpeg': ['.jpg', '.jpeg'],
+    'image/png':  ['.png'],
+    'image/webp': ['.webp'],
+    'image/gif':  ['.gif'],
+};
+
+/**
+ * For any file declared as an image: its bytes must really be that image type (so an SVG or
+ * other markup sent as "image/png" is refused), and its name must end in a matching extension
+ * (a ".svg" name is changed to ".png" etc.), so the stored file is never served as SVG.
+ * Returns an error message, or null when the file is fine. Non-image files are left alone.
+ */
+function checkImageUpload(file) {
+    if (!file || typeof file.mimetype !== 'string' || !file.mimetype.startsWith('image/')) return null;
+    const exts = IMAGE_EXTENSIONS[file.mimetype];
+    if (!exts) return 'This image type is not supported. Please upload a JPG, PNG, WebP or GIF image (SVG is not supported).';
+    if (validateMagicBytes(file.buffer, file.mimetype)) {
+        return 'This file is not a real JPG, PNG, WebP or GIF image (SVG is not supported). Upload rejected.';
+    }
+    const name = String(file.originalname || 'image');
+    if (!exts.includes(path.extname(name).toLowerCase())) {
+        file.originalname = name.replace(/\.[^/.]*$/, '') + exts[0];
+    }
+    return null;
+}
+
 const generalImageFilter = (req, file, cb) => {
     const allowed = ['image/jpeg', 'image/png', 'image/webp'];
     if (allowed.includes(file.mimetype)) {
@@ -150,7 +170,6 @@ const secureMediaFilter = (req, file, cb) => {
         'image/png':   ['.png'],
         'image/webp':  ['.webp'],
         'image/gif':   ['.gif'],
-        'image/svg+xml': ['.svg'],
         'video/mp4':   ['.mp4'],
         'video/webm':  ['.webm'],
         'video/3gpp':  ['.3gp', '.3gpp'],
@@ -163,7 +182,7 @@ const secureMediaFilter = (req, file, cb) => {
 
     const allowedExts = ALLOWED[file.mimetype];
     if (!allowedExts) {
-        return cb(new Error(`File type '${file.mimetype}' is not allowed. Permitted: images (JPG/PNG/WebP/GIF/SVG), videos (MP4/WebM), documents (PDF/CSV/TXT/DOCX).`));
+        return cb(new Error(`File type '${file.mimetype}' is not allowed. Permitted: images (JPG/PNG/WebP/GIF), videos (MP4/WebM), documents (PDF/CSV/TXT/DOCX). SVG images are not supported.`));
     }
 
     const ext = path.extname(file.originalname).toLowerCase();
@@ -388,6 +407,14 @@ const storageProvider = (folderName, options = {}) => {
                                 return res.status(400).json({ error: `Security check failed: ${magicError}` });
                             }
                         }
+                        // Every IMAGE upload, whatever the route's filter: the filters only read the
+                        // type the browser declares, so an SVG sent as "image/png" got through (#13).
+                        if (req.file.buffer) {
+                            const imageError = checkImageUpload(req.file);
+                            if (imageError) {
+                                return res.status(400).json({ error: imageError });
+                            }
+                        }
 
                         try {
                             // â”€â”€ Step 2: Quota Check (trackMedia routes only) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -395,7 +422,7 @@ const storageProvider = (folderName, options = {}) => {
                                 try {
                                     const [user, userPlan] = await Promise.all([
                                         User.findByPk(req.user.id, { attributes: ['id', 'plan', 'mediaStorageUsed'] }),
-                                        Plan.findOne({ where: { name: req.user.plan }, attributes: ['storageLimitMb'] })
+                                        require('../services/accountPlan').resolvePlanForUser(req.user)
                                     ]);
 
                                     if (user && userPlan && userPlan.storageLimitMb > 0) {
@@ -877,3 +904,4 @@ module.exports.classifyMediaType = classifyMediaType;
 module.exports.processAndStoreBuffer = processAndStoreBuffer;
 module.exports.classifyMediaType = classifyMediaType;
 module.exports.validateMagicBytes = validateMagicBytes;
+module.exports.checkImageUpload = checkImageUpload;

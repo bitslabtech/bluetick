@@ -1,0 +1,57 @@
+# CI (#54): runs on every push to the deploy branches and on every pull request.
+#  - server-tests: the Jest suite in server/tests (no DB, no network, no secrets needed).
+#  - client-build: compiles the Vite app so a broken import/JSX/syntax error fails before deploy.
+# Lint gates only unknown names (they crash at runtime); the full lint still has old findings (#63).
+name: CI
+
+on:
+  push:
+    branches: [master, staging]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server-tests:
+    name: Server tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint:undef
+      - run: npm run test:ci
+
+  client-build:
+    name: Client build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      # VITE_* values are inlined at build time; CI only checks that the app compiles, so they
+      # can stay unset. The build output is not deployed from here.
+      - run: npm run lint:undef
+      - run: npm run build

@@ -19,14 +19,20 @@ router.get('/', auth, async (req, res) => {
 
         // For SuperAdmins, show all sent messages so they can see history easily
         if (!req.user.isAdmin) {
+            // Resolve the governing plan by id (rename-safe) and owner-aware for
+            // team members (M2), so plan-targeted notices reach the right people.
+            const { getAccountPlan } = require('../services/accountPlan');
+            const acct = await getAccountPlan(user);
+            const planOr = [
+                { recipient: 'All Users' },
+                { recipient: req.user.email }, // Targeted at specific user email
+            ];
+            if (acct.planId) planOr.push({ targetPlanId: acct.planId }); // id match (preferred)
+            if (acct.plan?.name) planOr.push({ target: `Plan: ${acct.plan.name}` }); // legacy name match
             whereCondition = {
                 status: 'Sent',
                 createdAt: { [Op.gte]: user.createdAt }, // Only show notifications after joining
-                [Op.or]: [
-                    { recipient: 'All Users' },
-                    { recipient: req.user.email }, // Targeted at specific user email
-                    { target: `Plan: ${user?.plan || 'Free'}` } // Targeted at specific plan
-                ]
+                [Op.or]: planOr
             };
         }
 
@@ -54,6 +60,7 @@ router.post('/', [auth, admin], async (req, res) => {
 
         let recipient = 'All Users';
         let target = 'All Users';
+        let targetPlanId = null;
 
         // Targeting Logic
         if (targetType === 'Specific User') {
@@ -62,11 +69,15 @@ router.post('/', [auth, admin], async (req, res) => {
             recipient = targetedUser.email; // Store email as recipient identifier
             target = `User: ${targetedUser.name} (${targetedUser.email})`;
         } else if (targetType === 'Plan Subscribers') {
-            const plan = await Plan.findOne({ where: { [Op.or]: [{ id: targetValue }, { name: targetValue }] } });
+            // Look up by id when given an id, else by name. Comparing a name with the uuid id column
+            // makes Postgres fail ("invalid input syntax for type uuid"), which is what broke sending.
+            const isId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(targetValue || ''));
+            const plan = await Plan.findOne({ where: isId ? { id: targetValue } : { name: String(targetValue || '') } });
             if (!plan) return res.status(404).json({ error: 'Plan not found' });
 
             recipient = 'Plan Subscribers';
             target = `Plan: ${plan.name}`;
+            targetPlanId = plan.id; // id match (rename-safe); target name kept for display/legacy
         }
 
         const newNotification = await SystemNotification.create({
@@ -75,6 +86,7 @@ router.post('/', [auth, admin], async (req, res) => {
             type: type || 'Info',
             recipient,
             target,
+            targetPlanId,
             buttonName: buttonName || null,
             buttonUrl: buttonUrl || null,
             status: 'Sent'

@@ -34,7 +34,11 @@ const MessageLog = sequelize.define('MessageLog', {
         allowNull: true
     },
     metaTimestamp: {
-        type: DataTypes.STRING,
+        // BIGINT, not STRING: this holds the Meta/WhatsApp event time as a Unix epoch
+        // in SECONDS (every writer stores Math.floor(Date.now()/1000)); a numeric type
+        // is the correct representation (#31). Sequelize returns BIGINT as a string in
+        // JS, so existing string-based consumers keep working.
+        type: DataTypes.BIGINT,
         allowNull: true
     },
     clickedButton: {
@@ -70,10 +74,9 @@ const MessageLog = sequelize.define('MessageLog', {
 }, {
     timestamps: true,
     indexes: [
-        {
-            unique: true,
-            fields: ['messageId'] // Faster webhook lookups
-        },
+        // NOTE (#31): no explicit index on messageId here — the column's `unique: true`
+        // above already creates a unique index for the webhook lookups. A second unique
+        // index on the same column is a pure duplicate.
         {
             fields: ['campaignId']
         },

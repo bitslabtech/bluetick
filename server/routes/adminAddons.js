@@ -61,7 +61,7 @@ const CODE_FILE_RE = /\.(m?js|cjs|ts|node|sh|bash|py|php|rb|pl|exe|dll|so|bat|cm
 
 const platformCurrency = async () => {
     try {
-        const adminUser = await require('../models/User').findOne({ where: { isAdmin: true }, order: [['createdAt', 'ASC']] });
+        const adminUser = await require('../utils/platformAccount').getPlatformOwner();
         const settings = adminUser ? await require('../models/Settings').findOne({ where: { userId: adminUser.id } }) : null;
         const c = String(settings?.currency || '').toUpperCase();
         return ALLOWED_CURRENCIES.includes(c) ? c : 'INR';

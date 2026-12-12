@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { LayoutDashboard, Users, FileText, Send, Settings, LogOut, MessageSquare, BarChart3, ShieldCheck, CreditCard, ShoppingBag, Bell, Activity, LifeBuoy, LayoutTemplate, Settings2, Package, X, ChevronDown, ChevronRight, Layers, Tag, Sparkles, Calendar, Terminal, Briefcase, TrendingUp, Gift, Contact, Store, Lock, Image } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useAuth } from '../context/AuthContext';
+import { can, CAPABILITIES } from '../utils/capabilities';
 import { useUI } from '../context/UIContext';
 import axios from 'axios';
 import UserDropdown from './UserDropdown';
@@ -25,7 +26,7 @@ const userNavItems = [
             { label: 'Contacts', path: '/contacts', perm: 'menu_contacts' },
             { label: 'Templates', path: '/templates', perm: 'menu_templates' },
             { label: 'WhatsApp Settings', path: '/whatsapp-settings', perm: 'menu_whatsapp_settings' },
-            { label: 'Team', path: '/team', ownerOnly: true },
+            { label: 'Team', path: '/team', ownerOnly: true, cap: CAPABILITIES.TEAM },
             { label: 'Usage & Spend', path: '/whatsapp-usage', perm: 'menu_whatsapp_inbox' },
         ]
     },
@@ -100,6 +101,7 @@ const adminNavItems = [
         label: 'System Controls',
         subItems: [
             { label: 'General', path: '/superadmin/system-control' },
+            { label: 'App Health', path: '/superadmin/health' },
             { label: 'Referral', path: '/superadmin/referral-settings' },
             { label: 'Tech Partner', path: '/superadmin/tech-partners' }
         ]
@@ -124,9 +126,10 @@ function NavItem({ item, location, setIsOpen, unreadCount }) {
         visibleSubItems = item.subItems.map(sub => {
             let locked = false;
             const isSubUser = !!user?.parentUserId;
-            const isAdmin = user?.teamRole === 'admin';
 
-            if (sub.ownerOnly && isSubUser && !isAdmin) return null; // Always hide owner-only from sub-users
+            // Owner-only menus are gated by the server-sent capability (#62), not a hand-rolled
+            // role check, so the nav matches what the server enforces.
+            if (sub.ownerOnly && !can(user, sub.cap || CAPABILITIES.TEAM)) return null;
 
             // Plan level feature restrictions
             if (sub.requiresCtwa && !user?.planDetails?.allowCtwaAnalytics && !user?.isAdmin) locked = true;
@@ -383,7 +386,7 @@ export default function Sidebar({ isOpen, setIsOpen }) {
     // Filter nav items: hide ownerOnly items for sub-users
     let items = baseItems.map(item => {
         let locked = false;
-        if (item.ownerOnly && isSubUser && user?.teamRole !== 'admin') return null;
+        if (item.ownerOnly && !can(user, item.cap || CAPABILITIES.TEAM)) return null;
         
         // Plan Restrictions
         if (item.requiresFlowbot && !user?.planDetails?.flowBotEnabled && !user?.isAdmin) locked = true;
@@ -396,7 +399,7 @@ export default function Sidebar({ isOpen, setIsOpen }) {
             if (item.subItems) {
                 // Keep parent if at least one sub-item is allowed, or if it's ownerOnly (which we handle)
                 const hasAllowedSub = item.subItems.some(sub => {
-                    if (sub.ownerOnly) return false;
+                    if (sub.ownerOnly) return can(user, sub.cap || CAPABILITIES.TEAM);
                     if (sub.perm) return user.teamPermissions?.includes(sub.perm);
                     return true;
                 });
@@ -433,7 +436,7 @@ export default function Sidebar({ isOpen, setIsOpen }) {
         const subs = (item.subItems || []).filter(sub =>
             !(sub.requiresCtwa || sub.requiresMetaAds || sub.requiresWaLinks || sub.requiresFlowbot) &&
             !(isSubUser && user?.teamRole === 'custom' && sub.perm && !user.teamPermissions?.includes(sub.perm)) &&
-            !(sub.ownerOnly && isSubUser && user?.teamRole !== 'admin')
+            !(sub.ownerOnly && !can(user, sub.cap || CAPABILITIES.TEAM))
         ).map(sub => sub.path);
         return item.path ? [item.path, ...subs] : subs;
     });

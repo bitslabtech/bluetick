@@ -40,7 +40,9 @@ const ChatMessage = sequelize.define('ChatMessage', {
         comment: 'Why an outbound message failed (Meta error, or blocked API-to-API send). Shown under the bubble.'
     },
     mediaUrl: {
-        type: DataTypes.STRING,
+        // TEXT, not STRING: signed WhatsApp/CDN media URLs routinely exceed the
+        // default VARCHAR(255) and were being silently truncated (#31).
+        type: DataTypes.TEXT,
         allowNull: true
     },
     timestamp: {
@@ -64,8 +66,10 @@ const ChatMessage = sequelize.define('ChatMessage', {
 }, {
     timestamps: true,
     indexes: [
-        { fields: ['conversationId'] },
-        { fields: ['messageId'] }
+        { fields: ['conversationId'] }
+        // NOTE (#31): no explicit index on messageId here — the column's `unique: true`
+        // above already creates a unique index that serves webhook lookups. A second
+        // plain index would just duplicate it.
     ]
 });
 

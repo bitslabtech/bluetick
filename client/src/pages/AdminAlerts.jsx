@@ -8,6 +8,8 @@ import AdminHeader from '../components/AdminHeader';
 import ThemeToggle from '../components/ThemeToggle';
 import { useUI } from '../context/UIContext';
 import { formatDateTime, formatRelative } from '../utils/dateFormat';
+import { Link } from 'react-router-dom';
+import { isErrorAlert, isHealthAlert } from '../utils/adminAlerts';
 
 const AdminAlerts = () => {
     const { showToast } = useUI();
@@ -52,7 +54,7 @@ const AdminAlerts = () => {
     const handleMarkAllRead = async () => {
         try {
             await axios.put(`${import.meta.env.VITE_API_URL}/api/admin-notifications/read-all`);
-            setNotifications(prev => sortDesc(prev.map(n => n.type === 'SYSTEM_ERROR' ? n : { ...n, isRead: true })));
+            setNotifications(prev => sortDesc(prev.map(n => isErrorAlert(n) ? n : { ...n, isRead: true })));
             showToast('All marked as read', 'success');
         } catch (err) {
             showToast('Failed to update', 'error');
@@ -87,6 +89,7 @@ const AdminAlerts = () => {
             case 'PLAN_CHANGE': return <CreditCard className="w-5 h-5 text-green-500" />;
             case 'SUPPORT_TICKET': return <Ticket className="w-5 h-5 text-amber-500" />;
             case 'SYSTEM_ERROR': return <AlertTriangle className="w-5 h-5 text-red-500" />;
+            case 'SYSTEM_ALERT': return <Activity className="w-5 h-5 text-amber-500" />;
             default: return <Bell className="w-5 h-5 text-slate-500" />;
         }
     };
@@ -97,8 +100,8 @@ const AdminAlerts = () => {
     );
 
     const filtered = searched.filter(n => {
-        if (activeTab === 'errors')   return n.type === 'SYSTEM_ERROR';
-        if (activeTab === 'activity') return n.type !== 'SYSTEM_ERROR';
+        if (activeTab === 'errors')   return isErrorAlert(n);
+        if (activeTab === 'activity') return !isErrorAlert(n);
         return true;
     });
 
@@ -170,7 +173,7 @@ const AdminAlerts = () => {
                     ) : (
                         <div className="divide-y divide-slate-100 dark:divide-white/5">
                             {filtered.map(n => {
-                                const isError = n.type === 'SYSTEM_ERROR';
+                                const isError = isErrorAlert(n);
                                 return (
                                     <div
                                         key={n.id}
@@ -233,8 +236,15 @@ const AdminAlerts = () => {
                                                 )}
                                             </div>
 
+                                            {/* App Health incidents link to the health page */}
+                                            {isHealthAlert(n) && (
+                                                <Link to="/superadmin/health" className="inline-block mt-2 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">
+                                                    Open App Health →
+                                                </Link>
+                                            )}
+
                                             {/* Extra Details for System Errors */}
-                                            {isError && n.data && (
+                                            {isError && !isHealthAlert(n) && n.data && (
                                                 <details className="mt-3 border-t border-slate-100 dark:border-white/5 pt-3 group">
                                                     <summary className="text-xs font-semibold text-slate-500 cursor-pointer hover:text-indigo-500 list-none flex items-center gap-1">
                                                         <ChevronDown className="w-4 h-4 transition-transform group-open:-rotate-180" />

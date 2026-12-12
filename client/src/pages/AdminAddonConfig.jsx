@@ -14,7 +14,6 @@ const getCurrencySymbol = (c) => ({ USD: '$', INR: '₹', EUR: '€', GBP: '£',
 const AdminAddonConfig = () => {
     const { id } = useParams();
     const navigate = useNavigate();
-    const { token } = useAuth();
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [bannerUploading, setBannerUploading] = useState(false);
@@ -45,7 +44,7 @@ const AdminAddonConfig = () => {
 
     const fetchAddon = async () => {
         try {
-            const res = await axios.get('/api/admin/addons', { headers: { Authorization: `Bearer ${token}` } });
+            const res = await axios.get('/api/admin/addons');
             const found = res.data.find(a => a.id == id);
             if (found) {
                 setAddon({ ...found, features: found.features || [] });
@@ -71,9 +70,7 @@ const AdminAddonConfig = () => {
         e.preventDefault();
         setSaving(true);
         try {
-            await axios.put(`/api/admin/addons/${id}`, addon, {
-                headers: { Authorization: `Bearer ${token}` }
-            });
+            await axios.put(`/api/admin/addons/${id}`, addon);
             toast.success('Configuration saved successfully!');
         } catch (error) {
             console.error('Update failed', error);
@@ -91,7 +88,7 @@ const AdminAddonConfig = () => {
         setBannerUploading(true);
         try {
             const res = await axios.post(`/api/admin/addons/${id}/upload-banner`, formData, {
-                headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'multipart/form-data' }
+                headers: { 'Content-Type': 'multipart/form-data' }
             });
             setAddon(prev => ({ ...prev, bannerUrl: res.data.bannerUrl }));
             toast.success('Banner uploaded and processed!');
@@ -110,7 +107,7 @@ const AdminAddonConfig = () => {
         setVideoUploading(true);
         try {
             const res = await axios.post(`/api/admin/addons/${id}/upload-video`, formData, {
-                headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'multipart/form-data' },
+                headers: { 'Content-Type': 'multipart/form-data' },
                 onUploadProgress: (p) => {
                     const pct = Math.round((p.loaded * 100) / p.total);
                     toast.loading(`Uploading video: ${pct}%`, { id: 'video-upload' });

@@ -2,6 +2,7 @@ const express = require('express');
 const { GRAPH_URL } = require('../config/metaGraph');
 const router = express.Router();
 const auth = require('../middleware/auth');
+const requireFeature = require('../middleware/requireFeature');
 const MetaAdCampaign = require('../models/MetaAdCampaign');
 const User = require('../models/User');
 const SystemConfig = require('../models/SystemConfig');
@@ -30,6 +31,11 @@ async function axiosPostWithRetry(url, payload, maxRetries = 3) {
 }
 
 router.use(auth);
+// The whole Meta Ads Maker is a single per-member feature (the owner's `menu_meta_ads`
+// toggle). Publishing/pausing/editing campaigns spends real ad-account money and consumes
+// AI tokens, so a team member reaches ANY of these endpoints only if the owner enabled the
+// Meta Ads menu for them — matching the sidebar, which hides the menu otherwise (#3).
+router.use(requireFeature('menu_meta_ads'));
 
 // GET all campaigns (includes cached insights)
 router.get('/', async (req, res) => {
@@ -350,6 +356,7 @@ router.post('/publish', async (req, res) => {
         let fbStatus = 'Draft';
         let campRes = null;
         let adSetRes = null;
+        let result = null; // also read after this block, when the campaign is saved
 
         if (user.metaAdsToken && user.metaAdAccountId) {
             const payload = {
@@ -358,7 +365,7 @@ router.post('/publish', async (req, res) => {
                 budgetType, lifetimeBudget, fbPageId: req.body.fbPageId
             };
             
-            const result = await publishCampaignToMeta(user, payload);
+            result = await publishCampaignToMeta(user, payload);
             
             fbStatus = result.status;
             campRes = { data: { id: result.campaignId } };

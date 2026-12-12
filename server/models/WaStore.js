@@ -1,5 +1,6 @@
 const { DataTypes } = require('sequelize');
 const { sequelize } = require('../config/database');
+const { encryptedJsonAttribute } = require('../utils/secretBox');
 const User = require('./User'); // Used for foreign key
 
 const WaStore = sequelize.define('WaStore', {
@@ -250,7 +251,10 @@ const WaStore = sequelize.define('WaStore', {
     paymentConfig: {
         type: DataTypes.JSON,
         defaultValue: {},
-        comment: 'Stores API keys/secrets securely'
+        comment: 'Stores API keys/secrets securely',
+        // #29: per-store gateway secrets are encrypted at rest when TOKEN_ENCRYPTION_KEY is set (secretBox.js).
+        // (Masking on read for the owner UI is handled separately in routes/wastore.js, #67.)
+        ...encryptedJsonAttribute('paymentConfig', ['razorpayKeySecret', 'phonepeSaltKey']),
     },
     checkoutConfig: {
         type: DataTypes.JSON,

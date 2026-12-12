@@ -1,4 +1,5 @@
 const express = require('express');
+const { isPlatformHost } = require('../utils/platformHost');
 const router = express.Router();
 const { Op } = require('sequelize');
 const WaStore = require('../models/WaStore');
@@ -15,32 +16,6 @@ const { storeBaseUrl, productUrl, categoryUrl, storeCategories, isStoreSearchabl
 
 // ─── Platform-host detection ──────────────────────────────────────────────────
 // Matches the same logic as server/routes/robots.js and server/index.js.
-const _platformDomain = (process.env.PLATFORM_DOMAIN || '')
-    .toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, '');
-const _extraPlatformDomains = (process.env.EXTRA_PLATFORM_DOMAINS || '')
-    .split(',')
-    .map(d => d.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, ''))
-    .filter(Boolean);
-const PAAS_PATTERNS = [
-    'sslip.io', 'nip.io', 'traefik.me',
-    'ngrok.io', 'ngrok-free.app',
-    'railway.app', 'onrender.com', 'vercel.app', 'netlify.app',
-    'workers.dev'
-];
-
-function isPlatformHost(hostname) {
-    if (!hostname) return true;
-    const h = hostname.toLowerCase().split(':')[0];
-    if (h === 'localhost' || h === '127.0.0.1') return true;
-    if (/^(\d{1,3}\.){3}\d{1,3}$/.test(h)) return true;
-    if (PAAS_PATTERNS.some(p => h.includes(p))) return true;
-    if (_platformDomain && (h === _platformDomain || h.endsWith(`.${_platformDomain}`))) return true;
-    if (_extraPlatformDomains.some(d => h === d || h.endsWith(`.${d}`))) return true;
-    if (h === 'onedash.cloud'  || h.endsWith('.onedash.cloud'))  return true;
-    if (h === 'bluetick.cloud' || h.endsWith('.bluetick.cloud')) return true;
-    return false;
-}
-
 // ─── Helper: escape XML special characters ────────────────────────────────────
 function escapeXml(str) {
     if (!str) return '';

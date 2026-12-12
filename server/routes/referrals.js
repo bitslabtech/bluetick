@@ -104,17 +104,27 @@ router.post('/apply-partner', auth, async (req, res) => {
 
         // Eligibility: must have purchased a yearly plan (if requiresYearlyPlan is true)
         if (tpConfig.requiresYearlyPlan !== false) {
+            const { Op } = require('sequelize');
             const Transaction = require('../models/Transaction');
             const Plan = require('../models/Plan');
 
-            const yearlyPlans = await Plan.findAll({ where: { interval: 'year' } });
+            // Match the PERIOD actually bought (M4), not current plan names: a rename
+            // can't break this, and multi-period plans (interval='month' with a yearly
+            // option) now count. For legacy completed rows that predate billingInterval,
+            // fall back to the old name match so past yearly buyers aren't dropped.
+            const yearlyPlans = await Plan.findAll({ where: { interval: 'year' }, attributes: ['name'] });
             const yearlyPlanNames = yearlyPlans.map(p => p.name);
+            const yearlyOr = [{ billingInterval: 'year' }];
+            if (yearlyPlanNames.length) {
+                yearlyOr.push({ billingInterval: { [Op.is]: null }, planName: yearlyPlanNames });
+            }
 
             const hasYearlyPurchase = await Transaction.count({
                 where: {
                     userId,
                     status: 'COMPLETED',
-                    planName: yearlyPlanNames.length > 0 ? yearlyPlanNames : ['__none__']
+                    kind: 'plan',
+                    [Op.or]: yearlyOr
                 }
             });
 

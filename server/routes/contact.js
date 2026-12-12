@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const { Op } = require('sequelize');
 const ContactMessage = require('../models/ContactMessage');
 const auth = require('../middleware/auth');
 const admin = require('../middleware/admin');
@@ -186,13 +187,28 @@ router.get('/unread-count', [auth, admin], async (req, res) => {
     }
 });
 
-// GET /api/contact - Admin endpoint to list all messages
+// GET /api/contact - Admin endpoint to list messages, newest first, a page at a time (#48)
+// ?q= searches name/email, ?status=read|unread filters, ?before=<createdAt> fetches older ones.
+const MESSAGE_PAGE = 100;
 router.get('/', [auth, admin], async (req, res) => {
     try {
-        const messages = await ContactMessage.findAll({
-            order: [['createdAt', 'DESC']]
+        const { q, status, before } = req.query;
+        const where = {};
+        if (status === 'read' || status === 'unread') where.status = status;
+        if (typeof q === 'string' && q.trim()) {
+            const like = `%${q.trim().slice(0, 100).replace(/[\\%_]/g, '\\$&')}%`;
+            where[Op.or] = [{ name: { [Op.iLike]: like } }, { email: { [Op.iLike]: like } }];
+        }
+        const beforeDate = typeof before === 'string' ? new Date(before) : null;
+        if (beforeDate && !isNaN(beforeDate.getTime())) where.createdAt = { [Op.lt]: beforeDate };
+
+        const rows = await ContactMessage.findAll({
+            where,
+            order: [['createdAt', 'DESC']],
+            limit: MESSAGE_PAGE + 1
         });
-        res.json(messages);
+        res.set('X-Has-More', rows.length > MESSAGE_PAGE ? 'true' : 'false');
+        res.json(rows.slice(0, MESSAGE_PAGE));
     } catch (err) {
         console.error('Fetch Contacts Error:', err);
         res.status(500).json({ error: 'Server error fetching messages' });

@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import axios from "axios";
-import { useAuth } from "../context/AuthContext";
 import { useUI } from "../context/UIContext";
 import {
     X, Upload, Search, RefreshCw, Loader2, Check, Image as ImageIcon,
@@ -182,10 +181,11 @@ export default function MediaPickerModal({
     vcardId = null,
     mediaFolder = null
 }) {
-    const { user } = useAuth();
     const { showToast } = useUI();
-    const token = user?.token || localStorage.getItem("token");
-    const getHeaders = useCallback(() => ({ Authorization: `Bearer ${token}` }), [token]);
+    // Auth rides the HttpOnly session cookie (axios.defaults.withCredentials = true); no
+    // Authorization header needed. Kept as a no-op helper so the call sites that spread it
+    // (multipart upload) stay unchanged. (#59: removed dead localStorage('token').)
+    const getHeaders = useCallback(() => ({}), []);
     const fetchSource = accessMode === "restricted" ? "restricted" : "general_media";
 
     const [files, setFiles] = useState([]);

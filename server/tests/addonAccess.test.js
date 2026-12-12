@@ -2,7 +2,7 @@
 jest.mock('../models/Addon', () => ({ findOne: jest.fn(), findByPk: jest.fn() }));
 jest.mock('../models/UserAddon', () => ({ findOne: jest.fn(), create: jest.fn(), findAll: jest.fn(), update: jest.fn() }));
 jest.mock('../models/User', () => ({ findByPk: jest.fn() }));
-jest.mock('../models/Plan', () => ({ findOne: jest.fn() }));
+jest.mock('../models/Plan', () => ({ findOne: jest.fn(), findByPk: jest.fn(), findAll: jest.fn() }));
 jest.mock('../models/Transaction', () => ({ update: jest.fn(), findAll: jest.fn() }));
 jest.mock('../services/PaymentService', () => ({ isOrderPaid: jest.fn() }));
 jest.mock('../services/InvoiceService', () => ({ generateAndDeliverInvoice: jest.fn() }));
@@ -23,8 +23,10 @@ const row = (over) => ({ status: 'active', currentPeriodEnd: new Date(Date.now()
 
 beforeEach(() => {
     jest.clearAllMocks();
-    User.findByPk.mockResolvedValue({ id: 'u1', plan: 'Starter', planStatus: 'Active', planExpiry: new Date(Date.now() + 10 * DAY) });
-    Plan.findOne.mockResolvedValue({ includedAddons: [] });
+    User.findByPk.mockResolvedValue({ id: 'u1', plan: 'Starter', planId: null, planStatus: 'Active', planExpiry: new Date(Date.now() + 10 * DAY) });
+    Plan.findByPk.mockResolvedValue(null);
+    // getAccountPlan resolves the plan by name via findAll when planId is null.
+    Plan.findAll.mockResolvedValue([{ id: 'pl-starter', name: 'Starter', includedAddons: [], aliases: [] }]);
 });
 
 describe('getAddonAccess', () => {
@@ -37,16 +39,16 @@ describe('getAddonAccess', () => {
     test('an add-on included in a live trial plan is active with no row at all', async () => {
         UserAddon.findOne.mockResolvedValue(null);
         const trialEnd = new Date(Date.now() + 5 * DAY);
-        User.findByPk.mockResolvedValue({ plan: 'Pro', planStatus: 'Trial', planExpiry: trialEnd });
-        Plan.findOne.mockResolvedValue({ includedAddons: ['ai_bot'] });
+        User.findByPk.mockResolvedValue({ plan: 'Pro', planId: null, planStatus: 'Trial', planExpiry: trialEnd });
+        Plan.findAll.mockResolvedValue([{ id: 'pl-pro', name: 'Pro', includedAddons: ['ai_bot'], aliases: [] }]);
         const a = await getAddonAccess('u1', addon);
         expect(a).toMatchObject({ active: true, source: 'plan', endsAt: trialEnd });
     });
 
     test('plan-included access ends with the plan, and an "included" settings row never grants it', async () => {
         UserAddon.findOne.mockResolvedValue(row({ status: 'included', currentPeriodEnd: null }));
-        User.findByPk.mockResolvedValue({ plan: 'Pro', planStatus: 'Active', planExpiry: new Date(Date.now() - DAY) });
-        Plan.findOne.mockResolvedValue({ includedAddons: ['ai_bot'] });
+        User.findByPk.mockResolvedValue({ plan: 'Pro', planId: null, planStatus: 'Active', planExpiry: new Date(Date.now() - DAY) });
+        Plan.findAll.mockResolvedValue([{ id: 'pl-pro', name: 'Pro', includedAddons: ['ai_bot'], aliases: [] }]);
         expect((await getAddonAccess('u1', addon)).active).toBe(false);
     });
 

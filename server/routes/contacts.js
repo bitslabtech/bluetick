@@ -3,6 +3,7 @@ const router = require('express').Router();
 const { Op } = require('sequelize');
 const { sequelize } = require('../config/database');
 const Contact = require('../models/Contact');
+const { countTags } = require('../utils/contactTags');
 const auth = require('../middleware/auth');
 const logActivity = require('../utils/logger');
 const { getUserPlanLimits, checkLimit, getContactCount } = require('../utils/planLimits');
@@ -162,17 +163,8 @@ router.get('/existing-phones', async (req, res) => {
 // GET unique groups (tags)
 router.get('/groups', async (req, res) => {
     try {
-        const contacts = await Contact.findAll({
-            attributes: ['tags'],
-            where: { userId: req.user.id },
-            raw: true
-        });
-
-        // Flatten tags and get unique values
-        const allTags = contacts.flatMap(c => c.tags || []);
-        const uniqueGroups = [...new Set(allTags)].sort();
-
-        res.json(uniqueGroups);
+        const rows = await countTags(Contact, req.user.id);
+        res.json(rows.map(r => r.tag).sort());
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
@@ -197,30 +189,12 @@ router.get('/campaign-summary', async (req, res) => {
             where: { userId: ownerId, status: { [Op.notIn]: ['Not on WhatsApp', 'Opted Out'] } }
         });
 
-        const contacts = await Contact.findAll({
-            attributes: ['tags'],
-            where: { userId: ownerId, status: { [Op.notIn]: ['Not on WhatsApp', 'Opted Out'] } },
-            raw: true
-        });
-
-        const optedOutContacts = await Contact.findAll({
-            attributes: ['tags'],
-            where: { userId: ownerId, status: 'Opted Out' },
-            raw: true
-        });
-
-        // 1. Calculate tag counts from contacts
-        const allTags = contacts.flatMap(c => c.tags || []);
+        // 1. Tag counts, computed in the database
         const tagCounts = {};
-        for (const tag of allTags) {
-            tagCounts[tag] = (tagCounts[tag] || 0) + 1;
-        }
-
         const optedOutTagCounts = {};
-        for (const c of optedOutContacts) {
-            for (const tag of (c.tags || [])) {
-                optedOutTagCounts[tag] = (optedOutTagCounts[tag] || 0) + 1;
-            }
+        for (const row of await countTags(Contact, ownerId)) {
+            if (row.sendable) tagCounts[row.tag] = row.sendable;
+            if (row.optedOut) optedOutTagCounts[row.tag] = row.optedOut;
         }
 
         // 2. Fetch all defined groups for this user
@@ -302,29 +276,23 @@ router.post('/field-coverage', async (req, res) => {
             return res.json({ total, missing: 0 });
         }
 
-        const allContacts = await Contact.findAll({
-            where: { userId, status: { [Op.notIn]: ['Not on WhatsApp', 'Opted Out'] } },
-            attributes: ['name', 'phone', 'email', 'tags'],
-            raw: true
-        });
-
-        // Filter by selected audience
-        let targets = allContacts;
+        // Selected audience, then how many of it lack the field: two counts, no rows loaded
+        const audience = [{ userId, status: { [Op.notIn]: ['Not on WhatsApp', 'Opted Out'] } }];
         if (Array.isArray(recipients) && !recipients.includes('all') && recipients.length > 0) {
-            targets = allContacts.filter(c => c.tags && c.tags.some(t => recipients.includes(t)));
+            audience.push({ tags: { [Op.overlap]: recipients.map(String) } });
         }
 
-        // Count missing per field
-        let missing = 0;
-        if (field === 'email') {
-            missing = targets.filter(c => !c.email || !c.email.trim()).length;
-        } else if (field === 'name' || field === 'first_name') {
-            missing = targets.filter(c => !c.name || !c.name.trim()).length;
-        } else if (field === 'tags') {
-            missing = targets.filter(c => !c.tags || c.tags.length === 0).length;
-        }
+        const column = field === 'email' ? 'email' : field === 'tags' ? 'tags' : 'name';
+        const isBlank = column === 'tags'
+            ? { [Op.or]: [{ [Op.is]: null }, { [Op.eq]: [] }] }
+            : { [Op.or]: [{ [Op.is]: null }, { [Op.regexp]: '^\\s*$' }] };
 
-        res.json({ total: targets.length, missing });
+        const [total, missing] = await Promise.all([
+            Contact.count({ where: { [Op.and]: audience } }),
+            Contact.count({ where: { [Op.and]: [...audience, { [column]: isBlank }] } }),
+        ]);
+
+        res.json({ total, missing });
     } catch (err) {
         console.error('[field-coverage] error:', err);
         res.status(500).json({ error: err.message });
@@ -503,8 +471,8 @@ router.post('/import', async (req, res) => {
         res.json({ message, count: totalCreated, overflow });
 
         // Log Activity
-        if (created.length > 0) {
-            await logActivity(req, 'Contacts Imported', `Imported ${created.length} contacts`);
+        if (totalCreated > 0) {
+            await logActivity(req, 'Contacts Imported', `Imported ${totalCreated} contacts`);
         }
     } catch (err) {
         res.status(500).json({ error: err.message });

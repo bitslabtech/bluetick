@@ -55,8 +55,13 @@ axios.interceptors.response.use(
     const pathname = window.location.pathname;
     const isAuthPath = pathname === '/login' || pathname === '/register' || pathname === '/forgot-password';
 
-    // Handle expired/revoked session — any 401 outside auth pages
-    if (status === 401 && !isAuthPath) {
+    // Handle expired/revoked session.
+    // Only log out on a genuine session failure — the central auth middleware tags
+    // those 401s with code 'SESSION_INVALID'. A one-off 401 from some other endpoint
+    // (a feature-level authorization refusal, a flaky third-party call) no longer
+    // blows away the whole session and bounces the user to /login.
+    const isSessionInvalid = error.response?.data?.code === 'SESSION_INVALID';
+    if (status === 401 && !isAuthPath && isSessionInvalid) {
       // Only act if we actually had a user in localStorage (avoid loops on public pages)
       const hadUser = (() => {
         try {

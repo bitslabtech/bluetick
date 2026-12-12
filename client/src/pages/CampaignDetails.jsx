@@ -30,6 +30,11 @@ import {
     BarChart, ReferenceLine
 } from 'recharts';
 import { formatDateTime, formatShortDate, formatTime, getDateConfig } from '../utils/dateFormat';
+import { campaignBreakdown } from '../utils/campaignCounts';
+
+// Recipients skipped because the plan's message limit was reached are logged as FAILED with this reason,
+// but they were never sent, so they belong under "Not sent", not "Failed"
+const isPlanLimitLog = (log) => /message limit/i.test(log.error || '');
 
 
 export default function CampaignDetails() {
@@ -213,20 +218,12 @@ export default function CampaignDetails() {
 
         // Counts come from the server (all recipients, same definitions as Dashboard/Reports).
         // The log list itself is paginated, so counting it here was wrong above 1,000 recipients.
-        const buildStats = (msg, logs) => {
-            const readCount = msg.readCount ?? 0;
-            return {
-                sent: msg.sentCount ?? 0,
-                // The "Delivered" tab lists delivered-but-not-yet-read logs, so its count is delivered minus read
-                delivered: Math.max(0, (msg.deliveredCount ?? 0) - readCount),
-                read: readCount,
-                clicked: msg.clickedCount ?? 0,
-                failed: msg.failedCount ?? 0,
-                retryPending: msg.retryPendingCount ?? logs.filter(l => l.status === 'RETRY_PENDING').length,
-                deliveredTotal: msg.deliveredCount ?? 0,
-                total: msg.attemptedCount || msg.recipientCount
-            };
-        };
+        // Every recipient is in exactly one tab, so the tabs add up to "All Recipients" (the contacts
+        // targeted when the broadcast was created). Same breakdown as the Broadcast History card.
+        const buildStats = (msg) => ({
+            ...campaignBreakdown(msg),
+            clicked: msg.clickedCount ?? 0
+        });
 
         const sortedLogs = () => [...logsById.values()].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
@@ -241,7 +238,7 @@ export default function CampaignDetails() {
             (msg.chartEvents || []).forEach(([st, sec, key], i) => chart.set(key || `i${i}`, [st, sec]));
             logsById = new Map((msg.logs || []).map(l => [l.id, normalizeLog(l, msg.createdAt)]));
             const logs = sortedLogs();
-            setCampaign({ ...msg, chartEvents: [...chart.values()], processedLogs: logs, stats: buildStats(msg, logs) });
+            setCampaign({ ...msg, chartEvents: [...chart.values()], processedLogs: logs, stats: buildStats(msg) });
         };
 
         const loadChanges = async () => {
@@ -259,7 +256,7 @@ export default function CampaignDetails() {
                 const logs = changedLogs ? sortedLogs() : prev.processedLogs;
                 const { chart: _c, logs: _l, serverTime: _s, ...counts } = d;
                 const merged = { ...prev, ...counts, chartEvents: [...chart.values()], processedLogs: logs };
-                return { ...merged, stats: buildStats(merged, logs) };
+                return { ...merged, stats: buildStats(merged) };
             });
         };
 
@@ -366,17 +363,23 @@ export default function CampaignDetails() {
         // Hierarchical matching: DELIVERED includes READ & CLICKED; READ includes CLICKED
         else if (statusFilter === 'DELIVERED') matchesStatus = log.status === 'DELIVERED';
         else if (statusFilter === 'READ') matchesStatus = ['READ', 'CLICKED'].includes(log.status);
+        else if (statusFilter === 'FAILED') matchesStatus = log.status === 'FAILED' && !isPlanLimitLog(log);
+        else if (statusFilter === 'NOT_SENT') matchesStatus = log.status === 'FAILED' && isPlanLimitLog(log);
         else matchesStatus = log.status === statusFilter;
         return matchesSearch && matchesStatus;
     });
 
     const getTabsConfigs = () => {
+        const st = campaign.stats;
+        // One tab per group; together they add up to All Recipients
         const baseTabs = [
-            { id: 'all', label: 'All Recipients', icon: Users, count: campaign.stats.total || 0, color: 'text-slate-600' },
-            { id: 'DELIVERED', label: 'Delivered, not read', icon: CheckCheck, count: campaign.stats.delivered || 0, color: 'text-green-500' },
-            { id: 'READ', label: 'Read', icon: CheckCheck, count: campaign.stats.read || 0, color: 'text-blue-500' },
-            { id: 'FAILED', label: 'Failed', icon: X, count: campaign.stats.failed || 0, color: 'text-red-500' },
-            ...(campaign.stats.retryPending > 0 ? [{ id: 'RETRY_PENDING', label: 'Retry Pending', icon: RefreshCcw, count: campaign.stats.retryPending, color: 'text-amber-500' }] : [])
+            { id: 'all', label: 'All Recipients', icon: Users, count: st.total, color: 'text-slate-600', hint: 'Contacts this broadcast was sent to' },
+            { id: 'READ', label: 'Read', icon: CheckCheck, count: st.read, color: 'text-blue-500', hint: 'Delivered and opened' },
+            { id: 'DELIVERED', label: 'Delivered, unread', icon: CheckCheck, count: st.unread, color: 'text-green-500', hint: 'Delivered, not opened yet' },
+            ...(st.awaiting > 0 ? [{ id: 'SENT', label: 'Awaiting delivery', icon: Check, count: st.awaiting, color: 'text-slate-500', hint: 'Accepted by WhatsApp, waiting for the phone to receive it' }] : []),
+            { id: 'FAILED', label: 'Failed', icon: X, count: st.failed, color: 'text-red-500', hint: 'Rejected by WhatsApp' },
+            ...(st.retrying > 0 ? [{ id: 'RETRY_PENDING', label: 'Retry scheduled', icon: RefreshCcw, count: st.retrying, color: 'text-amber-500', hint: "WhatsApp's marketing message limit for this person was reached; it will be sent again automatically" }] : []),
+            ...(st.notSent > 0 ? [{ id: 'NOT_SENT', label: st.notSentLabel, icon: Clock, count: st.notSent, color: 'text-slate-500', hint: st.notSentLabel === 'Queued' ? 'Not sent yet' : 'Never sent: plan message limit reached, or contact removed before sending' }] : [])
         ];
 
         // Compute unique clicked buttons
@@ -402,7 +405,7 @@ export default function CampaignDetails() {
         
         // Add a generic Clicked tab if there are any clicks
         if (totalClicks > 0) {
-             baseTabs.splice(3, 0, { id: 'CLICKED', label: 'Clicked', icon: Tags, count: totalClicks, color: 'text-purple-500' });
+             baseTabs.splice(2, 0, { id: 'CLICKED', label: 'Clicked', icon: Tags, count: totalClicks, color: 'text-purple-500' });
         }
 
         return [...baseTabs, ...dynamicTabs];
@@ -449,6 +452,12 @@ export default function CampaignDetails() {
                             <span className={`text-xs px-2.5 py-0.5 rounded-full border font-medium uppercase tracking-wide ${getStatusBadge(campaign.status)}`}>
                                 {campaign.status}
                             </span>
+                            {campaign.stats.retrying > 0 && (
+                                <span className="flex items-center gap-1 text-xs px-2.5 py-0.5 rounded-full border font-medium bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20" title="WhatsApp's marketing message limit for these people was reached; they will be sent again automatically">
+                                    <RefreshCcw className="w-3 h-3" />
+                                    {campaign.stats.retrying} {campaign.stats.retrying === 1 ? 'retry' : 'retries'} scheduled
+                                </span>
+                            )}
                         </div>
                         <div className="flex flex-wrap items-center gap-4 mt-1 text-sm text-slate-500 dark:text-text-secondary">
                             {campaign.scheduledFor && campaign.status === 'SCHEDULED' ? (
@@ -464,7 +473,17 @@ export default function CampaignDetails() {
                             )}
                             <span className="flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-white transition-colors">
                                 <Users className="w-4 h-4" />
-                                {campaign.recipientCount} Recipients
+                                {campaign.stats.total} Recipients
+                            </span>
+                            {/* Same numbers, same words as the Broadcast History card */}
+                            <span className="flex items-center gap-1.5">
+                                <CheckCheck className="w-4 h-4 text-green-500" />{campaign.stats.delivered} Delivered
+                            </span>
+                            <span className="flex items-center gap-1.5">
+                                <CheckCheck className="w-4 h-4 text-blue-500" />{campaign.stats.read} Read
+                            </span>
+                            <span className="flex items-center gap-1.5">
+                                <X className="w-4 h-4 text-red-500" />{campaign.stats.failed} Failed
                             </span>
                         </div>
                     </div>
@@ -644,6 +663,7 @@ export default function CampaignDetails() {
                                 return (
                                     <button
                                         key={tab.id}
+                                        title={tab.hint}
                                         onClick={() => { setStatusFilter(tab.id); setSelectedLogs([]); }}
                                         className={`flex-shrink-0 flex flex-col items-start gap-1 p-3 rounded-xl min-w-[130px] transition-all border ${isActive
                                             ? tab.isDynamic 
@@ -685,6 +705,11 @@ export default function CampaignDetails() {
                                         if (statusFilter.startsWith('btn_') && !explicitlySelectedLogIds) {
                                              explicitlySelectedLogIds = filteredLogs.map(l => l.id);
                                              retStatus = 'CLICKED';
+                                        }
+                                        // "Not sent" rows are FAILED logs with the plan-limit reason: pass them by id
+                                        if (statusFilter === 'NOT_SENT') {
+                                            retStatus = 'FAILED';
+                                            if (!explicitlySelectedLogIds) explicitlySelectedLogIds = filteredLogs.map(l => l.id);
                                         }
 
                                         navigate(`/campaigns?retargetCampaignId=${campaign.id}&retargetStatus=${retStatus}&sourceName=${encodeURIComponent(campaign.campaignName || '')}`, {

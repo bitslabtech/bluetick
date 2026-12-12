@@ -4,7 +4,21 @@ const Label = require('../models/Label');
 const Contact = require('../models/Contact');
 const Conversation = require('../models/Conversation');
 const auth = require('../middleware/auth');
+const { forEachBatch } = require('../utils/forEachBatch');
 const { getUserPlanLimits, checkLimit, getTagCount } = require('../utils/planLimits');
+
+// Apply `change` to every contact and conversation carrying the label, a batch at a time (#48)
+async function rewriteLabels(userId, labelId, change) {
+    for (const Model of [Contact, Conversation]) {
+        await forEachBatch(Model, { where: { userId }, attributes: ['id', 'labels'] }, async (rows) => {
+            for (const row of rows) {
+                if (row.labels && row.labels.some(l => l.id === labelId)) {
+                    await row.update({ labels: change(row.labels) });
+                }
+            }
+        });
+    }
+}
 
 // GET /api/labels - Get all labels for user
 router.get('/', auth, async (req, res) => {
@@ -65,23 +79,9 @@ router.put('/:id', auth, async (req, res) => {
 
         await label.save();
 
-        // Update all associated Contacts
-        const contacts = await Contact.findAll({ where: { userId: ownerId } });
-        for (let c of contacts) {
-            if (c.labels && c.labels.some(l => l.id === label.id)) {
-                c.labels = c.labels.map(l => l.id === label.id ? { id: label.id, name: label.name, color: label.color } : l);
-                await c.update({ labels: c.labels });
-            }
-        }
-
-        // Update all associated Conversations
-        const conversations = await Conversation.findAll({ where: { userId: ownerId } });
-        for (let c of conversations) {
-            if (c.labels && c.labels.some(l => l.id === label.id)) {
-                c.labels = c.labels.map(l => l.id === label.id ? { id: label.id, name: label.name, color: label.color } : l);
-                await c.update({ labels: c.labels });
-            }
-        }
+        // Update the copies held on contacts and conversations
+        const updated = { id: label.id, name: label.name, color: label.color };
+        await rewriteLabels(ownerId, label.id, labels => labels.map(l => l.id === label.id ? updated : l));
 
         res.json(label);
     } catch (err) {
@@ -100,23 +100,8 @@ router.delete('/:id', auth, async (req, res) => {
 
         await label.destroy();
 
-        // Remove from Contacts
-        const contacts = await Contact.findAll({ where: { userId: ownerId } });
-        for (let c of contacts) {
-            if (c.labels && c.labels.some(l => l.id === labelId)) {
-                c.labels = c.labels.filter(l => l.id !== labelId);
-                await c.update({ labels: c.labels });
-            }
-        }
-
-        // Remove from Conversations
-        const conversations = await Conversation.findAll({ where: { userId: ownerId } });
-        for (let c of conversations) {
-            if (c.labels && c.labels.some(l => l.id === labelId)) {
-                c.labels = c.labels.filter(l => l.id !== labelId);
-                await c.update({ labels: c.labels });
-            }
-        }
+        // Remove the copies held on contacts and conversations
+        await rewriteLabels(ownerId, labelId, labels => labels.filter(l => l.id !== labelId));
 
         res.json({ msg: 'Label removed' });
     } catch (err) {

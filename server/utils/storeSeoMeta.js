@@ -71,7 +71,8 @@ async function isStoreSearchable(store) {
     if (parseJson(store.seoConfig, {})?.noindex === true) return false;
     const owner = await User.findByPk(store.userId, { attributes: ['plan', 'planStatus'] });
     if (!owner || (owner.planStatus !== 'Active' && owner.planStatus !== 'Trial')) return false;
-    const plan = await Plan.findOne({ where: { name: owner.plan }, attributes: ['allowWaStore'] });
+    const { resolvePlanForUser } = require('../services/accountPlan');
+    const plan = await resolvePlanForUser(owner);
     return !!plan?.allowWaStore;
 }
 

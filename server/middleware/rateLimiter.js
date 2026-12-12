@@ -20,18 +20,25 @@ if (process.env.REDIS_URL) {
     redisClient.on('connect', () => {
         console.log('[RATE LIMITER] Connected to Redis.');
     });
+    require('../services/health/redisRegistry').registerRedis('rateLimiter', redisClient);
 } else {
     console.warn('[RATE LIMITER] REDIS_URL not set. Falling back to in-memory store.');
 }
 
-const getStore = () => {
-    if (redisClient && redisClient.status === 'ready') {
-        return new RedisStore({
-            sendCommand: (...args) => redisClient.call(...args),
-        });
-    }
-    // Fall back to memory store if Redis is unavailable or disconnected
-    return undefined; 
+// Build the store for a limiter. #37: previously this was called ONCE at import time and
+// only returned a RedisStore when redisClient.status === 'ready'. At import the ioredis
+// client is still 'connecting', so it ALWAYS returned undefined and every limiter fell
+// back to the in-memory store permanently — even with REDIS_URL set, limits were never
+// shared across instances. Fix: create the RedisStore eagerly whenever REDIS_URL is set.
+// ioredis buffers commands issued before the socket is ready (offline queue) and flushes
+// them on connect, so there is no need to gate on 'ready'. Each limiter gets its OWN key
+// prefix so their counters never collide in Redis (global vs auth were both 'rl:' before).
+const buildStore = (prefix) => {
+    if (!redisClient) return undefined; // no REDIS_URL → express-rate-limit's default memory store
+    return new RedisStore({
+        sendCommand: (...args) => redisClient.call(...args),
+        prefix,
+    });
 };
 
 // Unified global rate limiter instance (reused across all requests)
@@ -47,7 +54,7 @@ const globalLimiterInstance = rateLimit({
             return 1000; // Safe default fallback
         }
     },
-    store: getStore(),
+    store: buildStore('rl:global:'),
     // Prevent proxy bypass / blocking proxies instead of clients
     keyGenerator: (req) => {
         return getRealIp(req);
@@ -75,7 +82,7 @@ const globalLimiter = (req, res, next) => {
 const authLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
     max: 20, // Limit each IP to 20 auth requests per window
-    store: getStore(),
+    store: buildStore('rl:auth:'),
     keyGenerator: (req) => {
         return getRealIp(req);
     },

@@ -1,5 +1,6 @@
-import { createContext, useState, useEffect, useContext } from 'react';
+import { createContext, useState, useEffect, useContext, useCallback } from 'react';
 import axios from 'axios';
+import { can as canCapability } from '../utils/capabilities';
 
 const AuthContext = createContext();
 
@@ -289,8 +290,11 @@ export const AuthProvider = ({ children }) => {
         };
     }, [user]);
 
+    // #62 — capability check bound to the current user, from the server-sent capability map.
+    const can = useCallback((capability) => canCapability(user, capability), [user]);
+
     return (
-        <AuthContext.Provider value={{ user, login, register, logout, loading, impersonate, exitImpersonation, isImpersonating, isTransitioning, fetchUser }}>
+        <AuthContext.Provider value={{ user, login, register, logout, loading, impersonate, exitImpersonation, isImpersonating, isTransitioning, fetchUser, can }}>
             {children}
         </AuthContext.Provider>
     );

@@ -26,6 +26,7 @@ if (process.env.REDIS_URL) {
     redis.on('connect', () => {
         console.log('[OTP STORE] Connected to Redis.');
     });
+    require('../services/health/redisRegistry').registerRedis('otpStore', redis);
 } else {
     console.warn('[OTP STORE] REDIS_URL not set. Falling back to in-memory store (not recommended for production).');
 }

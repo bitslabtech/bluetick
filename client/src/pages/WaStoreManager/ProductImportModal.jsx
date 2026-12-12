@@ -1,7 +1,6 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import axios from 'axios';
 import toast from 'react-hot-toast';
-import * as XLSX from 'xlsx';
 import {
     X, Upload, Download, FileSpreadsheet, CheckCircle2,
     AlertCircle, Loader2, ArrowRight, ChevronRight,
@@ -10,6 +9,10 @@ import {
 import ImportSpreadsheetGrid from './ImportSpreadsheetGrid';
 
 // ─── Parse CSV string into rows ─────────────────────────────────────────────
+// The template's instruction row: its name cell reads "REQUIRED – Product name". Older templates
+// used "REQUIRED:", so a colon, dash or en dash after the word all count.
+const isTemplateHintRow = (r) => /^(REQUIRED|OPTIONAL)\s*[:\-\u2013\u2014]/i.test(String(r.name || '').trim());
+
 function parseCSV(text) {
     // Strip UTF-8 BOM that Excel adds when saving CSV files (\uFEFF at start)
     const cleanText = text.replace(/^\uFEFF/, '');
@@ -43,15 +46,13 @@ function parseCSV(text) {
         });
         return obj;
     }).filter(r => Object.values(r).some(v => v !== ''));
-    // Skip the hint/instruction row that our template generates (name col starts with REQUIRED: or Optional:)
-    return rows.filter(r => {
-        const nameVal = String(r.name || '').trim().toUpperCase();
-        return nameVal !== '' && !nameVal.startsWith('REQUIRED:') && !nameVal.startsWith('OPTIONAL:');
-    });
+    // Skip rows with no name and the hint/instruction row that our template generates
+    return rows.filter(r => String(r.name || '').trim() !== '' && !isTemplateHintRow(r));
 }
 
 // ─── Parse XLSX using xlsx npm package ────────────────────────────────────
 async function parseXLSX(file) {
+    const XLSX = await import('xlsx'); // loaded only when a spreadsheet is picked (#64)
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = (e) => {
@@ -72,10 +73,7 @@ async function parseXLSX(file) {
                     return clean;
                 });
                 // Skip hint/instruction rows the template generates
-                const filtered = parsed.filter(r => {
-                    const nameVal = String(r.name || '').trim().toUpperCase();
-                    return nameVal !== '' && !nameVal.startsWith('REQUIRED:') && !nameVal.startsWith('OPTIONAL:');
-                });
+                const filtered = parsed.filter(r => String(r.name || '').trim() !== '' && !isTemplateHintRow(r));
                 resolve(filtered);
             } catch (err) { reject(err); }
         };
@@ -91,7 +89,7 @@ function CategorySidebar({ categories }) {
     if (newCats.length === 0 && matched.length === 0) return null;
 
     return (
-        <div className="w-56 shrink-0 border border-slate-200 dark:border-white/10 rounded-xl overflow-hidden bg-white dark:bg-zinc-900 shadow-sm">
+        <div className="w-56 shrink-0 self-start border border-slate-200 dark:border-white/10 rounded-xl overflow-hidden bg-white dark:bg-zinc-900 shadow-sm">
             <div className="px-3 py-2.5 bg-slate-50 dark:bg-zinc-800 border-b border-slate-200 dark:border-white/10">
                 <p className="text-[11px] font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                     <Tag className="w-3.5 h-3.5 text-indigo-500" /> Category Intel
@@ -317,7 +315,7 @@ export default function ProductImportModal({ storeId, storeCategories = [], onCl
 
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                                 {[
-                                    { step: '1', title: 'Download Template', desc: 'Get our pre-formatted CSV with sample rows and your existing categories.' },
+                                    { step: '1', title: 'Download Template', desc: 'Get our Excel template with sample rows. You can also upload a CSV.' },
                                     { step: '2', title: 'Fill Your Products', desc: 'Add products row by row. Image URLs go in imageUrls, comma-separated.' },
                                     { step: '3', title: 'Upload & Fix', desc: 'Upload it back, review any errors directly in the grid, then import.' },
                                 ].map(s => (
@@ -337,16 +335,19 @@ export default function ProductImportModal({ storeId, storeCategories = [], onCl
                                 <div className="p-4 grid grid-cols-2 gap-x-6 gap-y-1.5">
                                     {[
                                         { col: 'name', req: true, note: 'Product name (max 200 chars)' },
-                                        { col: 'price', req: true, note: 'Regular price e.g. 699' },
-                                        { col: 'salePrice', req: false, note: 'Discounted price (shows regular as strikethrough)' },
+                                        { col: 'price', req: true, note: 'MRP / regular price e.g. 699' },
+                                        { col: 'salePrice', req: false, note: 'Discounted price the customer pays; the MRP then shows crossed out' },
                                         { col: 'category', req: false, note: 'Case-insensitive match to existing' },
                                         { col: 'subCategories', req: false, note: 'Comma-separated subcategories (e.g. Cotton, Casual)' },
                                         { col: 'sku', req: false, note: 'Must be unique per store' },
                                         { col: 'inStock', req: false, note: 'yes / no  (default: yes)' },
                                         { col: 'stockQuantity', req: false, note: 'Integer (default: 0)' },
+                                        { col: 'trackQuantity', req: false, note: 'yes / no  (default: no)' },
                                         { col: 'imageUrls', req: false, note: 'Comma-separated image URLs' },
                                         { col: 'taxRate', req: false, note: 'Percentage 0–100 e.g. 18' },
                                         { col: 'metaTitle', req: false, note: 'SEO title (max 160 chars)' },
+                                        { col: 'wholesalePrice', req: false, note: 'B2B price per unit' },
+                                        { col: 'minWholesaleQty', req: false, note: 'Minimum quantity for wholesale (1 or more)' },
                                     ].map(r => (
                                         <div key={r.col} className="flex items-start gap-1.5">
                                             <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 mt-0.5 ${r.req ? 'bg-red-100 dark:bg-red-950/40 text-red-600 dark:text-red-400' : 'bg-slate-100 dark:bg-white/10 text-slate-500'}`}>{r.req ? 'req' : 'opt'}</span>
@@ -363,7 +364,7 @@ export default function ProductImportModal({ storeId, storeCategories = [], onCl
                                 onClick={downloadTemplate}
                                 className="w-full flex items-center justify-center gap-2 px-5 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-semibold text-sm transition-colors shadow-sm"
                             >
-                                <Download className="w-4 h-4" /> Download Template CSV
+                                <Download className="w-4 h-4" /> Download Template (Excel)
                             </button>
                         </div>
                     )}
@@ -407,7 +408,9 @@ export default function ProductImportModal({ storeId, storeCategories = [], onCl
 
                     {/* ── STEP 3: Review & Fix (spreadsheet + sidebar) ── */}
                     {step === 3 && parseResult && (
-                        <div className="space-y-3">
+                        // Fills the window body so the grid gets whatever height is left (scrolls
+                        // inside itself); the body only scrolls on very short screens (under 320px)
+                        <div className="h-full min-h-[320px] flex flex-col gap-3">
                             <div className="flex items-start justify-between gap-4">
                                 <div>
                                     <h4 className="text-sm font-bold text-slate-900 dark:text-white">Review &amp; Fix your data</h4>
@@ -419,9 +422,9 @@ export default function ProductImportModal({ storeId, storeCategories = [], onCl
                                 </div>
                             </div>
 
-                            <div className="flex gap-3 items-start">
+                            <div className="flex-1 min-h-0 flex gap-3 items-stretch">
                                 {/* Grid takes remaining space */}
-                                <div className="flex-1 min-w-0">
+                                <div className="flex-1 min-w-0 min-h-0 flex flex-col">
                                     <ImportSpreadsheetGrid
                                         initialRows={parseResult.rows}
                                         existingSkus={[]}

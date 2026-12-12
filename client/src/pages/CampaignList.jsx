@@ -11,6 +11,11 @@ import ThemeToggle from '../components/ThemeToggle';
 import NotificationBell from '../components/NotificationBell';
 import UserDropdown from '../components/UserDropdown';
 import { formatDate as fmtDate, formatDateTime as fmtDateTime } from '../utils/dateFormat';
+import { campaignBreakdown } from '../utils/campaignCounts';
+
+// The card's numbers come from the same breakdown as the broadcast page, so the two always match
+const COUNT_KEYS = ['status', 'recipientCount', 'sentCount', 'deliveredCount', 'readCount', 'failedCount', 'retryPendingCount', 'pendingCount', 'blockedCount'];
+const pickCounts = (src) => Object.fromEntries(COUNT_KEYS.filter(k => src[k] !== undefined).map(k => [k, src[k]]));
 
 
 export default function CampaignList() {
@@ -50,11 +55,7 @@ export default function CampaignList() {
                         id: msg.id,
                         name: msg.campaignName || (msg.Template ? `${msg.Template.name} Campaign` : `Campaign ${fmtDate(msg.createdAt)}`),
                         status: msg.status.toLowerCase(),
-                        sent: msg.sentCount || 0,
-                        audience: msg.recipientCount,
-                        delivered: msg.deliveredCount || 0,
-                        read: msg.readCount || 0,
-                        failed: msg.failedCount || 0,
+                        counts: pickCounts(msg),
                         error: null,
                         date: msg.createdAt,
                         scheduledFor: msg.scheduledFor,
@@ -98,9 +99,7 @@ export default function CampaignList() {
                     return {
                         ...c,
                         status: (s.status || c.status).toLowerCase(),
-                        audience: s.recipientCount ?? c.audience,
-                        sent: s.sentCount || 0, delivered: s.deliveredCount || 0,
-                        read: s.readCount || 0, failed: s.failedCount || 0
+                        counts: { ...c.counts, ...pickCounts(s) }
                     };
                 }));
             } catch (err) {
@@ -311,37 +310,27 @@ export default function CampaignList() {
                                         </div>
                                     </div>
 
-                                    {/* Stats */}
-                                    <div className="flex items-center justify-between sm:justify-around md:justify-center gap-2 sm:gap-6 w-full md:w-auto border-t md:border-t-0 md:border-l border-slate-200 dark:border-white/5 pt-4 md:pt-0 md:pl-6">
-                                        <div className="flex flex-col items-center gap-0.5 min-w-[60px]">
-                                            <div className="flex items-center gap-1.5" title="Sent">
-                                                <Check className="w-4 h-4 text-gray-500 dark:text-gray-500" />
-                                                <span className="text-lg font-bold text-slate-900 dark:text-white">{campaign.sent}</span>
+                                    {/* Stats: same numbers and words as the broadcast page header */}
+                                    {(() => {
+                                        const b = campaignBreakdown(campaign.counts);
+                                        const stat = (label, value, Icon, iconCls, valueCls, hint) => (
+                                            <div className="flex flex-col items-center gap-0.5 min-w-[60px]" title={hint}>
+                                                <div className="flex items-center gap-1.5">
+                                                    <Icon className={`w-4 h-4 ${iconCls}`} />
+                                                    <span className={`text-lg font-bold ${valueCls}`}>{value}</span>
+                                                </div>
+                                                <span className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-text-secondary font-medium">{label}</span>
                                             </div>
-                                            <span className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-text-secondary font-medium">Sent</span>
-                                        </div>
-                                        <div className="flex flex-col items-center gap-0.5 min-w-[60px]">
-                                            <div className="flex items-center gap-1.5" title="Delivered">
-                                                <CheckCheck className="w-4 h-4 text-gray-500 dark:text-gray-500" />
-                                                <span className="text-lg font-bold text-slate-900 dark:text-white">{campaign.delivered}</span>
+                                        );
+                                        return (
+                                            <div className="flex items-center justify-between sm:justify-around md:justify-center gap-2 sm:gap-6 w-full md:w-auto border-t md:border-t-0 md:border-l border-slate-200 dark:border-white/5 pt-4 md:pt-0 md:pl-6">
+                                                {stat('Recipients', b.total, User, 'text-gray-500', 'text-slate-900 dark:text-white', 'Contacts this broadcast was sent to')}
+                                                {stat('Delivered', b.delivered, CheckCheck, 'text-gray-500', 'text-slate-900 dark:text-white', 'Delivered to the phone (includes read)')}
+                                                {stat('Read', b.read, CheckCheck, 'text-blue-500', 'text-blue-500 dark:text-blue-400', 'Delivered and opened')}
+                                                {stat('Failed', b.failed, X, 'text-red-500', 'text-red-500', 'Rejected by WhatsApp')}
                                             </div>
-                                            <span className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-text-secondary font-medium">Delivered</span>
-                                        </div>
-                                        <div className="flex flex-col items-center gap-0.5 min-w-[60px]">
-                                            <div className="flex items-center gap-1.5" title="Failed">
-                                                <X className="w-4 h-4 text-red-500" />
-                                                <span className="text-lg font-bold text-red-500">{campaign.failed || 0}</span>
-                                            </div>
-                                            <span className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-text-secondary font-medium">Failed</span>
-                                        </div>
-                                        <div className="flex flex-col items-center gap-0.5 min-w-[60px]">
-                                            <div className="flex items-center gap-1.5" title="Read">
-                                                <CheckCheck className="w-4 h-4 text-blue-500" />
-                                                <span className="text-lg font-bold text-blue-500 dark:text-blue-400">{campaign.read}</span>
-                                            </div>
-                                            <span className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-text-secondary font-medium">Read</span>
-                                        </div>
-                                    </div>
+                                        );
+                                    })()}
 
                                     {/* Action */}
                                     <div className="hidden md:flex items-center justify-end w-20">
@@ -350,6 +339,22 @@ export default function CampaignList() {
                                         </button>
                                     </div>
                                 </div>
+
+                                {/* Recipients outside Delivered / Failed, so the card still adds up to Recipients */}
+                                {(() => {
+                                    const b = campaignBreakdown(campaign.counts);
+                                    const chips = [
+                                        b.retrying > 0 && { key: 'r', cls: 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20', text: `${b.retrying} retry scheduled`, hint: "WhatsApp's marketing message limit for these people was reached; they will be sent again automatically" },
+                                        b.awaiting > 0 && { key: 'a', cls: 'bg-slate-500/10 text-slate-600 dark:text-slate-300 border-slate-500/20', text: `${b.awaiting} awaiting delivery`, hint: 'Accepted by WhatsApp, waiting for the phone to receive it' },
+                                        b.notSent > 0 && { key: 'n', cls: 'bg-slate-500/10 text-slate-600 dark:text-slate-300 border-slate-500/20', text: `${b.notSent} ${b.notSentLabel.toLowerCase()}`, hint: b.notSentLabel === 'Queued' ? 'Not sent yet' : 'Never sent: plan message limit reached, or contact removed before sending' }
+                                    ].filter(Boolean);
+                                    if (!chips.length) return null;
+                                    return (
+                                        <div className="mt-3 pt-3 border-t border-slate-200 dark:border-white/5 flex flex-wrap items-center gap-2 text-xs">
+                                            {chips.map(c => <span key={c.key} title={c.hint} className={`px-2 py-0.5 rounded-full border font-medium ${c.cls}`}>{c.text}</span>)}
+                                        </div>
+                                    );
+                                })()}
 
                                 {/* Error Details */}
                                 {campaign.failed > 0 && campaign.error && (

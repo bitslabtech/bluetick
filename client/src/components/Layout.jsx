@@ -1,6 +1,7 @@
 import React, { Suspense, useEffect, useState } from 'react';
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
+import ErrorBoundary from './ErrorBoundary';
 import { useAuth } from '../context/AuthContext';
 import { useUI } from '../context/UIContext';
 import { LogOut, Info, AlertTriangle, AlertOctagon, Menu, X, Zap } from 'lucide-react';
@@ -175,7 +176,12 @@ export default function Layout() {
                     
 
                     <Suspense key={pageKey(location.pathname)} fallback={<PageLoading />}>
-                        <Outlet />
+                        {/* #63: per-page crash isolation — a crash in one page shows a
+                            fallback inside this layout (sidebar/nav stay usable) instead of
+                            blanking the whole app, and navigating elsewhere auto-recovers. */}
+                        <ErrorBoundary inline resetKey={location.pathname}>
+                            <Outlet />
+                        </ErrorBoundary>
                     </Suspense>
                 </main>
 

@@ -3,6 +3,7 @@ const SystemConfig = require('../models/SystemConfig');
 const User = require('../models/User');
 const Settings = require('../models/Settings');
 const outbound = require('./outbound');
+const { buildTemplateData } = require('../utils/inboxRecord');
 
 /**
  * Variable map: each event's ordered variable keys that get injected into
@@ -24,6 +25,8 @@ const EVENT_VARIABLE_MAP = {
     payout_request:         ['name', 'amount'],
     ai_tokens_depleted:     ['name'],
     addon_installed:        ['name', 'addonName'],
+    health_down:            ['check', 'status', 'detail'],
+    health_recovered:       ['check', 'duration'],
 };
 
 
@@ -137,47 +140,18 @@ const sendSystemMessage = async (to, type, payload, opts = {}) => {
             if (type === 'text') {
                 msgBody = payload.body;
             } else if (type === 'template') {
-                const bodyComp = (payload.components || []).find(c => c.type === 'body');
-                const bodyParams = bodyComp?.parameters || [];
-
-                // Try to fetch the actual template body text from the local DB
-                // so we can substitute {{1}}, {{2}}, {{3}} with real values
-                let resolvedBodyText = '';
-                try {
-                    const Template = require('../models/Template');
-                    const tpl = await Template.findOne({ where: { name: payload.templateName, userId: linkedAdminId } });
-                    if (tpl && tpl.content) {
-                        // Replace {{1}}, {{2}}, ... with the actual sent parameter values
-                        resolvedBodyText = tpl.content.replace(/\{\{(\d+)\}\}/g, (_, num) => {
-                            const idx = parseInt(num, 10) - 1;
-                            return bodyParams[idx]?.text || `{{${num}}}`;
-                        });
-                    }
-                } catch (tplErr) {
-                    // Template lookup failed — fall back silently
-                }
-
-                // Fallback if template not found locally
-                if (!resolvedBodyText) {
-                    resolvedBodyText = bodyParams.map(p => p.text || '').join(' | ');
-                }
-
-                msgBody = resolvedBodyText || `Template: ${payload.templateName}`;
-
-                // Build templateData in the format the inbox renderer expects
-                templateData = {
-                    name: payload.templateName,
-                    language: payload.languageCode || 'en',
-                    components: [
-                        {
-                            type: 'BODY',
-                            text: resolvedBodyText
-                        }
-                    ]
-                };
+                // Header media (e.g. the invoice PDF), filled-in body, footer and buttons
+                const built = await buildTemplateData({
+                    ownerId: linkedAdminId,
+                    templateName: payload.templateName,
+                    languageCode: payload.languageCode,
+                    components: payload.components
+                });
+                templateData = built.templateData;
+                msgBody = built.bodyText || `Template: ${payload.templateName}`;
             }
 
-            await ChatMessage.create({
+            const logged = await ChatMessage.create({
                 conversationId: conversation.id,
                 messageId: res.data?.messages?.[0]?.id || `sys_${Date.now()}`,
                 direction: 'OUTBOUND',
@@ -191,6 +165,7 @@ const sendSystemMessage = async (to, type, payload, opts = {}) => {
             conversation.lastMessage = msgBody;
             conversation.lastMessageAt = new Date();
             await conversation.save();
+            try { require('../socket').getIo().to(linkedAdminId).emit('new_message', { conversation, message: logged }); } catch (_) { /* socket optional */ }
 
         } catch (dbErr) {
             console.error('System Messenger: Failed to log message to DB:', dbErr.message);
@@ -215,8 +190,11 @@ const sendSystemMessage = async (to, type, payload, opts = {}) => {
  * @param {string} messageText - The fallback text message
  * @param {object} [variables] - Key→value map of variables for template substitution
  *                               e.g. { name: 'John', email: 'john@x.com', plan: 'Pro' }
+ * @param {object} [opts]
+ * @param {boolean} [opts.defaultEnabled] - send even when the event has no saved setting yet
+ *                               (events added after the admin last saved their notification settings)
  */
-const sendAdminAlert = async (eventName, messageText, variables = {}) => {
+const sendAdminAlert = async (eventName, messageText, variables = {}, opts = {}) => {
     try {
         const config = await SystemConfig.getCachedConfig();
         const settings = config?.settings || {};
@@ -225,8 +203,9 @@ const sendAdminAlert = async (eventName, messageText, variables = {}) => {
         const eventsConfig = settings.adminNotificationEvents || {};
         const eventConfig = eventsConfig[eventName];
 
-        // If event key doesn't exist or is explicitly disabled, bail out
-        if (!eventConfig || eventConfig.enabled === false) return false;
+        // If event key doesn't exist (and isn't on by default) or is explicitly disabled, bail out
+        if (!eventConfig && !opts.defaultEnabled) return false;
+        if (eventConfig && eventConfig.enabled === false) return false;
 
         // Get the list of admin phone numbers
         const numbers = settings.adminNotificationNumbers || [];
@@ -239,7 +218,7 @@ const sendAdminAlert = async (eventName, messageText, variables = {}) => {
             const toPhone = String(phone).replace(/\D/g, '');
             if (!toPhone) continue;
 
-            if (templateModeEnabled && eventConfig.templateName) {
+            if (templateModeEnabled && eventConfig?.templateName) {
                 // ── Template Mode ────────────────────────────────────────────────────
                 const templateName = eventConfig.templateName;
                 const varKeys = EVENT_VARIABLE_MAP[eventName] || [];

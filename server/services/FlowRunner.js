@@ -474,8 +474,9 @@ class FlowRunner {
                     const axios = require('axios');
                     const apiKey = process.env.GEMINI_API_KEY;
 
-                    const primaryModel = SUPPORTED_MODELS.includes(settings.aiModel) ? settings.aiModel : DEFAULT_PRIMARY;
-                    const fallbackModel = SUPPORTED_MODELS.includes(settings.aiFallbackModel) ? settings.aiFallbackModel : null;
+                    // The superadmin's configured models are trusted (see utils/aiRunner)
+                    const primaryModel = settings.aiModel || DEFAULT_PRIMARY;
+                    const fallbackModel = settings.aiFallbackModel || null;
                     const maxRetries = Math.min(Math.max(parseInt(settings.aiRetryAttempts) || 3, 1), 5);
 
                     // Format conversation history for Gemini REST API
@@ -999,7 +1000,8 @@ class FlowRunner {
             to: this.conversation.phoneNumber,
             ...mediaPayload
         };
-        await this.dispatchToMeta(payload, caption || 'Media', mediaType, { mediaUrl });
+        const logBody = mediaType === 'document' ? (filename || caption || 'Document') : (caption || 'Media');
+        await this.dispatchToMeta(payload, logBody, mediaType, { mediaUrl });
     }
 
     async sendWhatsAppLocationRequest(bodyText) {

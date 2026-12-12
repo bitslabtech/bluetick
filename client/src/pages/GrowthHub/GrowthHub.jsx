@@ -13,6 +13,7 @@ import {
     ToggleLeft, ToggleRight, ChevronDown, Save
 } from 'lucide-react';
 import axios from 'axios';
+import { useLatest } from '../../utils/useLatest';
 import toast from 'react-hot-toast';
 import { useNavigate } from 'react-router-dom';
 import { useUI } from '../../context/UIContext';
@@ -434,7 +435,7 @@ const CampaignsTab = ({ campaigns: initialCampaigns, loading, navigate, handleCr
         try {
             toast('Syncing insights from Meta...', { icon: '🔄' });
             const res = await axios.get('/api/meta-ads/insights', { withCredentials: true });
-            if (res.data?.summary?.tokenExpired) setTokenExpired(true);
+            if (res.data?.summary?.tokenExpired) toast.error('Your Meta connection has expired. Please reconnect it.');
             if (res.data?.campaigns) {
                 setCampaigns(prev => prev.map(c => {
                     const updated = res.data.campaigns.find(r => r.id === c.id);
@@ -1082,7 +1083,9 @@ const LeadsTab = ({ isDarkMode, navigate }) => {
     const [totalCount, setTotalCount] = useState(0);
     const [uniqueAds, setUniqueAds] = useState([]);
 
+    const leadsRequest = useLatest();
     const fetchLeads = useCallback(async () => {
+        const isLatest = leadsRequest.next();
         setLoading(true);
         try {
             const params = new URLSearchParams({ page, limit: 30 });
@@ -1091,6 +1094,7 @@ const LeadsTab = ({ isDarkMode, navigate }) => {
             if (filterWindow && filterWindow !== 'all') params.append('window_status', filterWindow);
 
             const res = await axios.get(`/api/ctwa/leads?${params.toString()}`, { withCredentials: true });
+            if (!isLatest()) return;
             let fetchedLeads = res.data.leads || [];
 
             // Server-side window filter is now passed as query param.
@@ -1114,11 +1118,12 @@ const LeadsTab = ({ isDarkMode, navigate }) => {
             });
             setUniqueAds(Object.entries(adMap).map(([id, name]) => ({ id, name })));
         } catch {
+            if (!isLatest()) return;
             setLeads([]);
         } finally {
-            setLoading(false);
+            if (isLatest()) setLoading(false);
         }
-    }, [page, searchQuery, filterAdId, filterWindow]);
+    }, [page, searchQuery, filterAdId, filterWindow, leadsRequest]);
 
     useEffect(() => {
         fetchLeads();

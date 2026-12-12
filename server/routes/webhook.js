@@ -5,8 +5,9 @@ const crypto = require('crypto');
 const axios = require('axios');
 const { Sequelize, Op } = require('sequelize');
 const { normalizePhone, phoneVariants } = require('../utils/normalizePhone');
-const { getIo } = require('../socket');
+const { getIo, emitNewMessageToTeam } = require('../socket');
 const { pushToWorkspace, senderLabel } = require('../utils/pushNotifications');
+const { recordInboundEvent, runEvent } = require('../services/webhookInbox');
 const Conversation = require('../models/Conversation');
 const ChatMessage = require('../models/ChatMessage');
 const MessageLog = require('../models/MessageLog');
@@ -15,6 +16,7 @@ const User = require('../models/User');
 const Template = require('../models/Template');
 const SystemNotification = require('../models/SystemNotification');
 const { handleNameUpdate } = require('../services/waDisplayName');
+const { handleAccountAlert } = require('../services/waAccountAlerts');
 const UserAddon = require('../models/UserAddon');
 const Addon = require('../models/Addon');
 const Contact = require('../models/Contact'); // NEW
@@ -98,33 +100,54 @@ router.post('/:userId', (req, res, next) => {
         .update(req.rawBody || JSON.stringify(req.body))
         .digest('hex');
 
-    if (!crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expectedSig))) {
+    // Length-guard before timingSafeEqual: it throws a RangeError on a length mismatch, which would
+    // otherwise surface as a 500 + admin alert instead of a clean 403 for a malformed signature.
+    const sigBuf = Buffer.from(signature);
+    const expBuf = Buffer.from(expectedSig);
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
         console.warn(`[WEBHOOK] Invalid signature`);
         return res.sendStatus(403);
     }
     next();
 }, async (req, res) => {
-    // ── CRITICAL: Respond to Meta immediately with 200 ──────────────────────────
-    // Meta requires a 200 response within 20 seconds. If we block on DB/media/AI
-    // processing, Meta will timeout, retry the webhook, and create duplicate messages.
-    // We acknowledge receipt first, then process everything asynchronously.
+    // ── Durable inbox (#10) ──────────────────────────────────────────────────────
+    // Persist the verified event BEFORE acking, so a crash/restart can never lose it (Meta does
+    // not resend once we 200). Then ack within Meta's ~20s window, then process in the background.
+    // Anything left PENDING is reprocessed by the sweeper, which is safe because inbound handling
+    // is idempotent (messages are deduplicated by messageId and side-effects run once).
+    const recorded = await recordInboundEvent({ source: 'whatsapp', routeUserId: req.params.userId, body: req.body });
+
     res.sendStatus(200);
 
-    // Run all processing in the background (non-blocking)
-    setImmediate(async () => {
-    try {
-        console.log('==========================================');
-        console.log(`[WEBHOOK] POST /api/webhook/${req.params.userId}`);
-        console.log('[WEBHOOK] RAW BODY:', JSON.stringify(req.body, null, 2));
-        console.log('==========================================');
+    if (!recorded) {
+        // DB hiccup while recording — fall back to in-process handling so the event isn't dropped.
+        setImmediate(() => processWhatsAppWebhook(req.body, req.params.userId).catch((e) => console.error('[WEBHOOK ERROR]', e.message)));
+        return;
+    }
+    if (recorded.alreadyDone) return;            // a Meta redelivery of an already-processed event
+    if (recorded.isNew) {
+        // First delivery: process now. A concurrent redelivery (still PENDING) is left for the
+        // sweeper, so the same event is never processed twice at the same time.
+        setImmediate(() => runEvent(recorded.event));
+    }
+});
 
-        const body = req.body;
+/**
+ * Process one WhatsApp webhook event. Free of req/res so both the live handler and the durable
+ * inbox sweeper can call it. Throws on failure so the inbox retries instead of losing the event.
+ */
+async function processWhatsAppWebhook(rawBody, paramUserId) {
+    try {
+        // Do not log the raw body — it contains customer phone numbers and message text.
+        console.log(`[WEBHOOK] Processing event (object: ${rawBody?.object}, entries: ${rawBody?.entry?.length || 0})`);
+
+        const body = rawBody;
 
         if (body.object !== 'whatsapp_business_account') {
-            return; // Already responded 200
+            return; // nothing to process
         }
 
-        let userId = req.params.userId;
+        let userId = paramUserId;
         let user = null;
 
         // In Embedded Signup, a single Meta App receives webhooks for multiple users.
@@ -156,7 +179,7 @@ router.post('/:userId', (req, res, next) => {
         user = await User.findByPk(userId);
         if (!user) {
             console.error(`[WEBHOOK ERROR] Unknown User ID: ${userId}`);
-            return res.sendStatus(404);
+            return; // acked already; nothing to process for an unknown user
         }
 
         for (const entry of body.entry) {
@@ -320,6 +343,17 @@ router.post('/:userId', (req, res, next) => {
                     } catch (err) {
                         // Not rethrown: a retry would call Meta's register again, which is capped at 10 per 72h.
                         console.error('[WEBHOOK ERROR] Failed to handle display name update:', err.message);
+                    }
+                    continue;
+                }
+
+                // ─── Meta account alerts (limit increase deferred / refused, green tick, profile photo). ───
+                // Needs the "account_alerts" webhook field subscribed.
+                if (change.field === 'account_alerts') {
+                    try {
+                        await handleAccountAlert(userId, change.value);
+                    } catch (err) {
+                        console.error('[WEBHOOK ERROR] Failed to handle account alert:', err.message);
                     }
                     continue;
                 }
@@ -857,12 +891,9 @@ router.post('/:userId', (req, res, next) => {
                                 conversation: convJson,
                                 message: msgJson
                             });
-                            // Also emit to the team room so sub-members using join_waba with their own userId
-                            // can still receive the event (they join team_${parentId} via user_connected)
-                            io.to(`team_${userId}`).emit('new_message', {
-                                conversation: convJson,
-                                message: msgJson
-                            });
+                            // Team members get the SAME feed but filtered + masked per their role
+                            // and privacy policy (#4) — not a blanket team-room broadcast.
+                            emitNewMessageToTeam(userId, { conversation: convJson, message: msgJson });
                         } catch (e) {
                             console.error('[WEBHOOK ERROR] Socket emit failed:', e.message);
                         }
@@ -1005,7 +1036,8 @@ router.post('/:userId', (req, res, next) => {
                                                 const convJson = conversation.toJSON ? conversation.toJSON() : conversation;
                                                 const msgJson = ackChatMsg.toJSON ? ackChatMsg.toJSON() : ackChatMsg;
                                                 io.to(userId).emit('new_message', { conversation: convJson, message: msgJson });
-                                                io.to(`team_${userId}`).emit('new_message', { conversation: convJson, message: msgJson });
+                                                // Team members: filtered + masked per role/privacy (#4)
+                                                emitNewMessageToTeam(userId, { conversation: convJson, message: msgJson });
                                             } catch(e) {
                                                 console.error('[WEBHOOK ERROR] Socket emit failed for ack msg:', e.message);
                                             }
@@ -1514,8 +1546,9 @@ router.post('/:userId', (req, res, next) => {
 
     } catch (error) {
         console.error('[WEBHOOK ERROR]', error);
+        throw error; // surface to the durable inbox (#10) so the event is retried, never silently lost
     }
-    }); // end setImmediate
-});
+}
 
 module.exports = router;
+module.exports.processWhatsAppWebhook = processWhatsAppWebhook;

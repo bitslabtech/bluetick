@@ -12,7 +12,6 @@ const API = import.meta.env.VITE_API_URL || "";
 
 const FlowList = () => {
     const navigate = useNavigate();
-    const { token } = useAuth();
     const [flows, setFlows] = useState([]);
     const [flowLimit, setFlowLimit] = useState(0);
     const [flowUsed, setFlowUsed] = useState(0);
@@ -25,9 +24,7 @@ const FlowList = () => {
 
     const loadFlows = async () => {
         try {
-            const res = await axios.get(`${API}/api/flows`, {
-                headers: { Authorization: `Bearer ${token}` }
-            });
+            const res = await axios.get(`${API}/api/flows`);
             const data = res.data;
             if (data && Array.isArray(data.flows)) {
                 setFlows(data.flows);
@@ -45,9 +42,7 @@ const FlowList = () => {
 
     const toggleFlowStatus = async (flow) => {
         try {
-            await axios.put(`${API}/api/flows/${flow.id}`, { isActive: !flow.isActive }, {
-                headers: { Authorization: `Bearer ${token}` }
-            });
+            await axios.put(`${API}/api/flows/${flow.id}`, { isActive: !flow.isActive });
             toast.success(flow.isActive ? "Flow deactivated" : "Flow activated! 🚀");
             loadFlows();
         } catch (err) {
@@ -57,9 +52,7 @@ const FlowList = () => {
 
     const deleteFlow = async (flowId) => {
         try {
-            await axios.delete(`${API}/api/flows/${flowId}`, {
-                headers: { Authorization: `Bearer ${token}` }
-            });
+            await axios.delete(`${API}/api/flows/${flowId}`);
             toast.success("Flow deleted");
             setDeleteConfirm(null);
             loadFlows();

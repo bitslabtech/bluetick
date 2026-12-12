@@ -97,6 +97,8 @@ router.get('/activity-logs', async (req, res) => {
 });
 
 // 2. GET System Stats
+// Graph data summed per UTC day by the database: one row per day, however many rows exist (#48)
+const { dailyTotals } = require('../utils/dailyTotals');
 // Superadmin date ranges, counted in India time (default account time zone)
 const outboundMetrics = require('../services/outbound/metrics');
 const outboundTime = require('../services/outbound/time');
@@ -162,11 +164,11 @@ router.get('/stats', async (req, res) => {
             outboundMetrics.summary(msgRange),
             outboundMetrics.dailyVolume(msgRange, ADMIN_TZ),
             outboundMetrics.platformBySource(msgRange),
-            Transaction.findAll({ attributes: ['createdAt', 'amount'], where: { status: 'COMPLETED', ...dateFilter }, order: [['createdAt', 'ASC']], raw: true }),
+            dailyTotals(Transaction, 'amount', { status: 'COMPLETED', ...dateFilter }),
             Transaction.findAll({ limit: 5, order: [['createdAt', 'DESC']], where: { status: 'COMPLETED', ...dateFilter } }),
             User.findAll({ attributes: ['plan', [sequelize.fn('count', sequelize.col('id')), 'count']], group: ['plan'], raw: true }),
             ActivityLog.findAll({ limit: 7, order: [['createdAt', 'DESC']], where: dateFilter }),
-            AiTokenLog.findAll({ attributes: ['createdAt', 'tokensUsed'], where: dateFilter, order: [['createdAt', 'ASC']], raw: true }),
+            dailyTotals(AiTokenLog, 'tokensUsed', dateFilter),
             AiTokenLog.findAll({
                 attributes: [
                     'userId',
@@ -207,31 +209,15 @@ router.get('/stats', async (req, res) => {
         const rangeEnd = endDate ? new Date(endDate) : new Date();
 
         const revenueMap = generateDailyBuckets(rangeStart, rangeEnd) || {};
-        revenueForGraph.forEach(tx => {
-            const rawDate = tx.createdAt || tx.created_at || tx.date;
-            const rawAmount = tx.amount || 0;
-            if (rawDate) {
-                const d = new Date(rawDate);
-                if (!isNaN(d.getTime())) {
-                    const key = d.toISOString().split('T')[0];
-                    revenueMap[key] = (revenueMap[key] || 0) + parseFloat(rawAmount);
-                }
-            }
+        revenueForGraph.forEach(({ day, total }) => {
+            revenueMap[day] = (revenueMap[day] || 0) + (parseFloat(total) || 0);
         });
 
         const revenueGrowthRaw = Object.entries(revenueMap).map(([date, amount]) => ({ date, amount })).sort((a, b) => new Date(a.date) - new Date(b.date));
 
         const tokenMap = generateDailyBuckets(rangeStart, rangeEnd) || {};
-        aiTokensForGraph.forEach(log => {
-            const rawDate = log.createdAt || log.created_at || log.date;
-            const rawTokens = log.tokensUsed || 0;
-            if (rawDate) {
-                const d = new Date(rawDate);
-                if (!isNaN(d.getTime())) {
-                    const key = d.toISOString().split('T')[0];
-                    tokenMap[key] = (tokenMap[key] || 0) + parseInt(rawTokens);
-                }
-            }
+        aiTokensForGraph.forEach(({ day, total }) => {
+            tokenMap[day] = (tokenMap[day] || 0) + (parseInt(total, 10) || 0);
         });
         const aiTokenVolumeRaw = Object.entries(tokenMap).map(([date, tokens]) => ({ date, tokens })).sort((a, b) => new Date(a.date) - new Date(b.date));
 
@@ -347,11 +333,13 @@ router.get('/users', async (req, res) => {
     }
 });
 
-// DELETE User — Soft Delete
-// Preserves ALL admin reporting data (Transaction, AiTokenLog, MessageLog, ActivityLog)
-// while removing operational content and blocking login.
+// DELETE User — closes the account. By default it is locked at once and wiped after the
+// 90-day grace period (AccountDeletion.GRACE_DAYS), restorable until then with /reactivate.
+// ?now=1 ("Delete now", e.g. abuse) wipes it immediately: cannot be undone.
+// Either way invoices/payments, usage and activity logs are kept for the books.
 router.delete('/users/:id', async (req, res) => {
     try {
+        const AccountDeletion = require('../services/AccountDeletion');
         const user = await User.findByPk(req.params.id);
         if (!user) {
             return res.status(404).json({ error: 'User not found' });
@@ -363,25 +351,40 @@ router.delete('/users/:id', async (req, res) => {
         if (user.isAdmin) {
             return res.status(403).json({ error: 'Superadmin accounts cannot be deleted.' });
         }
+        if (user.status === 'deleted') {
+            return res.status(400).json({ error: 'This account is already deleted.' });
+        }
 
-        // Log the action FIRST while real data is still available
-        await logActivity(req, 'Delete User', `Admin soft-deleted user ${user.email} (ID: ${user.id})`);
+        const now = req.query.now === '1' || req.query.now === 'true' || req.body?.now === true;
+        // Closing an account that is already closed must not restart its 90 days
+        if (!now && AccountDeletion.isPendingAdminDeletion(user)) {
+            const on = new Date(user.deletionScheduledFor).toISOString().slice(0, 10);
+            return res.status(400).json({ error: `This account is already closed. Its data will be deleted on ${on} unless restored.`, deletionScheduledFor: user.deletionScheduledFor });
+        }
+        if (now) {
+            // Log the action FIRST while real data is still available
+            await logActivity(req, 'Delete User Now', `Admin permanently deleted user ${user.email} (ID: ${user.id}) without a grace period`);
+            const team = await AccountDeletion.deleteNow(user);
+            return res.json({ message: `User deleted permanently${team ? ` with ${team} team member(s)` : ''}.`, status: 'deleted', deletionScheduledFor: null });
+        }
 
-        await require('../services/AccountDeletion').purgeUser(user);
-
-        res.json({ message: 'User deleted successfully.' });
+        const when = await AccountDeletion.scheduleAdminDeletion(user);
+        await logActivity(req, 'Delete User', `Admin closed user ${user.email} (ID: ${user.id}); data will be deleted on ${when.toISOString()} unless restored`);
+        res.json({ message: `Account closed. Its data will be deleted in ${AccountDeletion.GRACE_DAYS} days unless restored.`, status: user.status, deletionScheduledFor: when });
     } catch (err) {
         console.error('[ADMIN DELETE USER]', err);
         res.status(500).json({ error: 'Server Error' });
     }
 });
 
-// REACTIVATE User — Reverse a soft-delete
-// Restores login access. Operational data (contacts, store, etc.) that was
-// cleaned during deletion is gone, but all historical reporting data
-// (Transactions, AiTokenLogs, MessageLogs, ActivityLogs) remains intact.
+// REACTIVATE User
+// - Closed and waiting out the grace period: restored as it was (data and password intact).
+// - Deleted (grace period over, or "Delete now"): refused. Its data is gone, so a deleted account
+//   stays deleted; the person can sign up again with the same email or phone.
+// - Suspended some other way (older accounts): login restored with a temporary password.
 router.patch('/users/:id/reactivate', async (req, res) => {
     try {
+        const AccountDeletion = require('../services/AccountDeletion');
         const user = await User.findByPk(req.params.id);
         if (!user) {
             return res.status(404).json({ error: 'User not found' });
@@ -389,6 +392,19 @@ router.patch('/users/:id/reactivate', async (req, res) => {
 
         if (user.status === 'active') {
             return res.status(400).json({ error: 'User account is already active.' });
+        }
+
+        if (AccountDeletion.isPendingAdminDeletion(user)) {
+            await AccountDeletion.restoreAdminDeletion(user);
+            await logActivity(req, 'Restore User', `Admin restored user ${user.email} (ID: ${user.id}) before its scheduled deletion`);
+            return res.json({
+                message: 'Account restored. Nothing was deleted, and the user can sign in with their own password.',
+                restored: true,
+                user: { id: user.id, name: user.name, email: user.email, status: user.status }
+            });
+        }
+        if (user.status === 'deleted') {
+            return res.status(400).json({ error: "This account was deleted and its data is gone, so it can't be restored. The person can sign up again with the same email." });
         }
 
         const crypto = require('crypto');
@@ -401,6 +417,7 @@ router.patch('/users/:id/reactivate', async (req, res) => {
 
         user.status = 'active';
         user.deletedAt = null;
+        user.deletionScheduledFor = null;
         user.password = hashedTemp; // Temp password; user will need to reset
         await user.save();
 
@@ -431,6 +448,13 @@ router.post('/users', async (req, res) => {
         if (!name || !email || !password) {
             return res.status(400).json({ error: 'Please provide name, email and password' });
         }
+        // New users start on a plan's free trial; there is no "Free" plan to put them on
+        if (!plan || plan === 'Free') {
+            return res.status(400).json({ error: 'Pick a plan with a free trial for the new user.' });
+        }
+
+        // A deleted account's email can be used again: the old record lets go of it
+        await require('../services/AccountDeletion').releaseDeletedIdentity({ email });
 
         // Check if user exists
         let user = await User.findOne({ where: { email } });
@@ -442,26 +466,19 @@ router.post('/users', async (req, res) => {
         const salt = await bcrypt.genSalt(10);
         const hashedPassword = await bcrypt.hash(password, salt);
 
-        // Create User — always a regular user (no isAdmin). Plan is trial-only.
-        // Validate trial plan if one was specified
-        let assignedPlan = 'Free';
-        let planExpiry = null;
-        let planStatus = 'Active';
-
-        if (plan && plan !== 'Free') {
-            const Plan = require('../models/Plan');
-            const planDetails = await Plan.findOne({ where: { name: plan } });
-            if (!planDetails) {
-                return res.status(400).json({ error: `Plan '${plan}' not found.` });
-            }
-            if (!planDetails.trialDays || planDetails.trialDays <= 0) {
-                return res.status(400).json({ error: `Only trial plans can be assigned at user creation. '${plan}' has no trial period configured.` });
-            }
-            assignedPlan = planDetails.name;
-            planStatus = 'Trial';
-            planExpiry = new Date();
-            planExpiry.setDate(planExpiry.getDate() + planDetails.trialDays);
+        // Create User — always a regular user (no isAdmin), on the chosen plan's free trial
+        const Plan = require('../models/Plan');
+        const planDetails = await Plan.findOne({ where: { name: plan } });
+        if (!planDetails) {
+            return res.status(400).json({ error: `Plan '${plan}' not found.` });
         }
+        if (!planDetails.trialDays || planDetails.trialDays <= 0) {
+            return res.status(400).json({ error: `Only trial plans can be assigned at user creation. '${plan}' has no trial period configured.` });
+        }
+        const assignedPlan = planDetails.name;
+        const planStatus = 'Trial';
+        const planExpiry = new Date();
+        planExpiry.setDate(planExpiry.getDate() + planDetails.trialDays);
 
         user = await User.create({
             name,
@@ -471,7 +488,7 @@ router.post('/users', async (req, res) => {
             plan: assignedPlan,
             planStatus,
             planExpiry,
-            hasUsedTrial: assignedPlan !== 'Free' // Mark trial used if a trial plan was assigned
+            hasUsedTrial: true // the trial is used now
         });
 
         // Log Activity
@@ -518,6 +535,7 @@ router.put('/users/:id', async (req, res) => {
 
         // Check Unique Email (if changing)
         if (email && email !== user.email) {
+            await require('../services/AccountDeletion').releaseDeletedIdentity({ email });
             const exists = await User.findOne({ where: { email } });
             if (exists) {
                 return res.status(400).json({ error: 'Email already in use' });
@@ -665,9 +683,10 @@ router.post('/users/:id/topup-tokens', async (req, res) => {
         const targetUser = await User.findByPk(req.params.id);
         if (!targetUser) return res.status(404).json({ error: 'User not found' });
 
+        // #45: atomic increment (not read-add-write) so two concurrent top-ups can't lose one another.
         const previousBalance = targetUser.aiTokenBalance || 0;
-        targetUser.aiTokenBalance = previousBalance + amount;
-        await targetUser.save();
+        await User.increment('aiTokenBalance', { by: amount, where: { id: targetUser.id } });
+        await targetUser.reload();
 
         // Log Activity
         await ActivityLog.create({
@@ -1353,6 +1372,7 @@ router.post('/fix-whatsapp-data', async (req, res) => {
                 user.metaTier               = null;
                 user.metaVerifiedName       = null;
                 user.metaNameStatus         = null;
+                user.metaAccountAlert       = null;
                 if (badWaba) user.wabaId    = null;
                 await user.save();
                 report.usersFixed.push({ userId: user.id, email: user.email, before });

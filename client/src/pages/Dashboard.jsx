@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import axios from 'axios';
+import { useLatest } from '../utils/useLatest';
 import {
     Search, Bell, HelpCircle, Wallet, Plus,
     Send, CheckCheck, Eye, MessageSquare, Users,
@@ -230,10 +231,7 @@ const Dashboard = () => {
     const handleRefreshWaStatus = async () => {
         try {
             setRefreshingStatus(true);
-            const token = localStorage.getItem('token');
-            await axios.get(`${import.meta.env.VITE_API_URL}/api/whatsapp/status`, {
-                headers: { Authorization: `Bearer ${token}` }
-            });
+            await axios.get(`${import.meta.env.VITE_API_URL}/api/whatsapp/status`);
             localStorage.setItem('lastWaStatusSync', Date.now().toString());
             showToast({ type: 'success', title: 'WhatsApp', message: 'Status refreshed from Meta successfully' });
             fetchStats(); // re-fetch stats to update UI
@@ -246,9 +244,13 @@ const Dashboard = () => {
         }
     };
 
+    const statsRequest = useLatest();
+    const chartRequest = useLatest();
     const fetchStats = useCallback(async () => {
+        const isLatest = statsRequest.next();
         try {
             const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/dashboard/stats?range=${dateRange}${dateRange === 'custom' ? `&startDate=${customStart.toISOString()}&endDate=${customEnd.toISOString()}` : ''}`);
+            if (!isLatest()) return;
             setStats(prev => ({
                 ...prev,
                 ...res.data,
@@ -267,11 +269,12 @@ const Dashboard = () => {
                 waDisplayNameStatus: res.data.waDisplayNameStatus ?? 'UNKNOWN'
             }));
         } catch (err) {
+            if (!isLatest()) return;
             console.error("Error fetching stats:", err);
         } finally {
-            setLoading(false);
+            if (isLatest()) setLoading(false);
         }
-    }, [dateRange, customStart, customEnd]);
+    }, [dateRange, customStart, customEnd, statsRequest]);
 
     useEffect(() => {
         fetchStats();
@@ -282,10 +285,7 @@ const Dashboard = () => {
             const now = Date.now();
             if (!lastSync || now - parseInt(lastSync) > 24 * 60 * 60 * 1000) {
                 try {
-                    const token = localStorage.getItem('token');
-                    await axios.get(`${import.meta.env.VITE_API_URL}/api/whatsapp/status`, {
-                        headers: { Authorization: `Bearer ${token}` }
-                    });
+                    await axios.get(`${import.meta.env.VITE_API_URL}/api/whatsapp/status`);
                     localStorage.setItem('lastWaStatusSync', now.toString());
                     fetchStats(); // Re-fetch stats after silent background sync
                 } catch (err) {
@@ -298,6 +298,7 @@ const Dashboard = () => {
 
     useEffect(() => {
         const fetchChartData = async () => {
+            const isLatest = chartRequest.next();
             setChartLoading(true);
             try {
                 const params = { range: dateRange };
@@ -306,15 +307,17 @@ const Dashboard = () => {
                     params.endDate = customEnd.toISOString();
                 }
                 const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/dashboard/chart`, { params });
+                if (!isLatest()) return;
                 setChartData(res.data);
             } catch (err) {
+                if (!isLatest()) return;
                 console.error("Error fetching chart data:", err);
             } finally {
-                setChartLoading(false);
+                if (isLatest()) setChartLoading(false);
             }
         };
         fetchChartData();
-    }, [dateRange, customStart, customEnd]);
+    }, [dateRange, customStart, customEnd, chartRequest]);
 
     const exchangeFbCode = async (code, capturedWabaId = null, capturedPhoneNumberId = null) => {
         try {

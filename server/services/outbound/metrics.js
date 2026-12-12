@@ -19,7 +19,7 @@
  */
 const { QueryTypes } = require('sequelize');
 const { sequelize } = require('../../config/database');
-const { partsIn, dayKey, addDays, zonedToUtc } = require('./time');
+const { partsIn, dayKey, addDays, zonedToUtc, startOfDay } = require('./time');
 const { groupFor, SOURCES } = require('./sources');
 
 const COUNT_COLUMNS = `
@@ -100,6 +100,27 @@ async function hourly(filter, tz) {
  * Time series between start and end, by 'day' or 'hour' in tz. Every bucket is present (zero-filled).
  * Each point: { name, date, fullDate, messages (sent), delivered, read, failed }
  */
+const MAX_DAYS = 400; // most daily points one series returns
+
+// Where a daily series starts. A range longer than MAX_DAYS (the superadmin "All" range starts in
+// 2000) used to be cut MAX_DAYS after its start, so the graph never reached today. For a long range:
+// start at the first day that has messages (or the last 30 days when there are none), and never
+// earlier than the latest MAX_DAYS days.
+function dailyStart(filter, map, tz) {
+    let t = filter.start;
+    if (filter.end - filter.start <= MAX_DAYS * 86400000) return t;
+    const days = Object.keys(map).sort();
+    if (days.length) {
+        const [y, m, d] = days[0].split('-').map(Number);
+        const first = zonedToUtc(y, m, d, 0, 0, tz);
+        if (first > t) t = first;
+    } else {
+        t = addDays(startOfDay(filter.end, tz), -29, tz);
+    }
+    const latest = addDays(startOfDay(filter.end, tz), -(MAX_DAYS - 1), tz);
+    return t < latest ? latest : t;
+}
+
 async function series(filter, tz, unit = 'day') {
     const { sql, rep } = buildWhere(filter);
     const fmt = unit === 'hour' ? 'YYYY-MM-DD HH24' : 'YYYY-MM-DD';
@@ -126,10 +147,10 @@ async function series(filter, tz, unit = 'day') {
             t = new Date(t.getTime() + 3600000);
         }
     } else {
-        let t = filter.start;
+        let t = dailyStart(filter, map, tz);
         let guard = 0;
         const seen = new Set();
-        while (t < filter.end && guard++ < 400) {
+        while (t < filter.end && guard++ < MAX_DAYS) {
             const key = dayKey(t, tz);
             if (!seen.has(key)) {
                 seen.add(key);
@@ -195,4 +216,4 @@ async function dailyVolume(filter, tz) {
     return (await series(filter, tz, 'day')).map(p => ({ date: p.date, count: p.messages + p.failed }));
 }
 
-module.exports = { summary, byCampaign, hourly, series, failedReasons, byFeature, platformBySource, dailyVolume, withRates, EMPTY };
+module.exports = { summary, byCampaign, hourly, series, failedReasons, byFeature, platformBySource, dailyVolume, withRates, EMPTY, dailyStart };

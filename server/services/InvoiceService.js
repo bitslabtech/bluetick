@@ -575,19 +575,35 @@ async function buildDescription(planName, ic, txn = null) {
         let billingCycle = '';
         let validity = '';
         if (txn) {
-            const Plan = require('../models/Plan');
-            const targetPlan = await Plan.findOne({ where: { name: planName } });
-            if (targetPlan) {
-                const totalPaid = (parseFloat(txn.amount) || 0) + (parseFloat(txn.discountApplied) || 0);
-                if (totalPaid === parseFloat(targetPlan.yearlyPrice)) {
-                    billingCycle = 'Yearly';
-                    validity = '1 Year';
-                } else if (totalPaid === parseFloat(targetPlan.halfYearlyPrice)) {
-                    billingCycle = 'Half-Yearly';
-                    validity = '6 Months';
-                } else {
-                    billingCycle = 'Monthly';
-                    validity = '1 Month';
+            // L2: use the period actually bought (stored on the txn), not a guess
+            // from the amount — a prorated upgrade never equals the list yearly price.
+            const CYCLE = {
+                year: ['Yearly', '1 Year'],
+                'half-year': ['Half-Yearly', '6 Months'],
+                month: ['Monthly', '1 Month'],
+                lifetime: ['Lifetime', 'Lifetime'],
+            };
+            if (txn.billingInterval && CYCLE[txn.billingInterval]) {
+                [billingCycle, validity] = CYCLE[txn.billingInterval];
+            } else {
+                // Legacy rows with no billingInterval: fall back to the old price guess,
+                // resolving the plan by id first (rename-safe) then by name.
+                const Plan = require('../models/Plan');
+                const targetPlan = txn.planId
+                    ? await Plan.findByPk(txn.planId)
+                    : await Plan.findOne({ where: { name: planName } });
+                if (targetPlan) {
+                    const totalPaid = (parseFloat(txn.amount) || 0) + (parseFloat(txn.discountApplied) || 0);
+                    if (totalPaid === parseFloat(targetPlan.yearlyPrice)) {
+                        billingCycle = 'Yearly';
+                        validity = '1 Year';
+                    } else if (totalPaid === parseFloat(targetPlan.halfYearlyPrice)) {
+                        billingCycle = 'Half-Yearly';
+                        validity = '6 Months';
+                    } else {
+                        billingCycle = 'Monthly';
+                        validity = '1 Month';
+                    }
                 }
             }
         }

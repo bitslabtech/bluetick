@@ -5,8 +5,10 @@
   "scripts": {
     "start": "node index.js",
     "dev": "nodemon --ignore uploads/ --ignore plugins/ --ignore logs/ --ignore public/uploads/ --ignore '*.log' index.js",
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "check:outbound": "jest tests/outboundGateway.test.js"
+    "test": "jest --runInBand",
+    "test:ci": "jest --ci --runInBand",
+    "check:outbound": "jest tests/outboundGateway.test.js",
+    "lint:undef": "eslint ."
   },
   "keywords": [],
   "author": "",
@@ -34,7 +36,6 @@
     "multer-s3": "^3.0.1",
     "node-cache": "^5.1.2",
     "nodemailer": "^10.6.1",
-    "nodemon": "^3.1.11",
     "p-limit": "^3.1.0",
     "pdf-parse": "^2.4.5",
     "pdfmake": "^0.3.9",
@@ -51,7 +52,10 @@
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
+    "eslint": "^9.39.5",
+    "globals": "^16.5.0",
     "jest": "^30.4.2",
+    "nodemon": "^3.1.11",
     "supertest": "^7.2.2"
   },
   "overrides": {

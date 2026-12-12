@@ -1,5 +1,6 @@
 const express = require('express');
 const { GRAPH_URL } = require('../config/metaGraph');
+const { getPlatformOwner } = require('../utils/platformAccount');
 const router = express.Router();
 const multer = require('multer');
 const Template = require('../models/Template');
@@ -60,9 +61,9 @@ router.get('/system', async (req, res) => {
         const config = await SystemConfig.getCachedConfig();
         let linkedUserId = config?.settings?.linkedAdminUserId;
 
-        // Fallback: if no explicit linked account, use the first admin user
+        // Fallback: if no explicit linked account, use the platform owner (#40)
         if (!linkedUserId) {
-            const adminUser = await User.findOne({ where: { isAdmin: true } });
+            const adminUser = await getPlatformOwner();
             linkedUserId = adminUser?.id;
         }
 
@@ -88,9 +89,8 @@ router.post('/system-sync', async (req, res) => {
         let linkedUserId = config?.settings?.linkedAdminUserId;
 
         if (!linkedUserId) {
-            // Fallback: first admin user
-            const User = require('../models/User');
-            const adminUser = await User.findOne({ where: { isAdmin: true } });
+            // Fallback: the platform owner (#40)
+            const adminUser = await getPlatformOwner();
             linkedUserId = adminUser?.id;
         }
 

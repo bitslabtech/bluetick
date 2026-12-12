@@ -696,7 +696,7 @@ const Reports = () => {
     const [extrasError, setExtrasError] = useState(null);
 
     useEffect(() => {
-        axios.get(`${API}/api/messages`, { headers: { } })
+        axios.get(`${API}/api/messages`)
             .then(res => {
                 setCampaignsList([
                     { value: 'all', label: 'All Campaigns' },
@@ -715,12 +715,10 @@ const Reports = () => {
                     params.startDate = customStart;
                     params.endDate = customEnd;
                 }
-                const token = localStorage.getItem('token');
-                const headers = { 'Authorization': `Bearer ${token}` };
                 const [s, c, r] = await Promise.all([
-                    axios.get(`${API}/api/dashboard/stats`, { params, headers }),
-                    axios.get(`${API}/api/dashboard/chart`, { params, headers }),
-                    axios.get(`${API}/api/dashboard/campaign-reports`, { params, headers }),
+                    axios.get(`${API}/api/dashboard/stats`, { params }),
+                    axios.get(`${API}/api/dashboard/chart`, { params }),
+                    axios.get(`${API}/api/dashboard/campaign-reports`, { params }),
                 ]);
                 setStats(s.data); setChartData(c.data); setReports(r.data);
             } catch (e) { console.error(e); }
@@ -732,7 +730,7 @@ const Reports = () => {
     const changeTimezone = async e => {
         const timezone = e.target.value;
         try {
-            await axios.put(`${API}/api/settings/account-timezone`, { timezone }, { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } });
+            await axios.put(`${API}/api/settings/account-timezone`, { timezone });
             setTzVersion(v => v + 1); // reload the numbers in the new time zone
         } catch (err) {
             alert(err.response?.data?.error || 'Could not change the time zone');
@@ -769,18 +767,16 @@ const Reports = () => {
             setLoadingExtras(true);
             setExtrasError(null);
             try {
-                const token = localStorage.getItem('token');
-                const headers = { 'Authorization': `Bearer ${token}` };
 
                 if (activeTab === 'ai') {
-                    const res = await axios.get(`${API}/api/dashboard/ai-token-history?range=${timeRange}`, { headers });
+                    const res = await axios.get(`${API}/api/dashboard/ai-token-history?range=${timeRange}`);
                     setAiStats(res.data);
                 } else if (activeTab === 'meta-ads') {
                     const rangeMap = { '1d': '1d', '7d': '7d', '30d': '30d', '3m': '3m', 'custom': '30d' };
-                    const res = await axios.get(`${API}/api/meta-ads/insights?range=${rangeMap[timeRange] || '30d'}`, { headers });
+                    const res = await axios.get(`${API}/api/meta-ads/insights?range=${rangeMap[timeRange] || '30d'}`);
                     setMetaAds(res.data);
                 } else if (activeTab === 'flowbots') {
-                    const res = await axios.get(`${API}/api/flows/stats?range=${timeRange}`, { headers });
+                    const res = await axios.get(`${API}/api/flows/stats?range=${timeRange}`);
                     setFlowBots(res.data);
                 }
             } catch (err) {

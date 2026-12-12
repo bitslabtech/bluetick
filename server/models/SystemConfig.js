@@ -138,7 +138,9 @@ const SystemConfig = sequelize.define('SystemConfig', {
                 nfc_order: { enabled: true, templateName: "admin_alert_nfc_order" },
                 payout_request: { enabled: true, templateName: "admin_alert_payout_request" },
                 ai_tokens_depleted: { enabled: true, templateName: "admin_alert_ai_depleted" },
-                addon_installed: { enabled: true, templateName: "admin_alert_addon_installed" }
+                addon_installed: { enabled: true, templateName: "admin_alert_addon_installed" },
+                health_down: { enabled: true, templateName: "admin_alert_health_down" },
+                health_recovered: { enabled: true, templateName: "admin_alert_health_recovered" }
             },
             adminNotificationNumbers: [],
 

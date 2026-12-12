@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import TrialBanner from '../components/TrialBanner';
 import axios from 'axios';
+import DOMPurify from 'dompurify';
 
 import { Save, RefreshCw, LayoutTemplate, MessageSquare, BarChart, Users, Type, Image as ImageIcon, Plus, Trash2, CheckCircle, CheckCircle2, Smartphone, Globe, Monitor, Target, Zap, Tag, DollarSign, Percent, Calendar, FileText, Palette, Key, Server, Edit, X, Phone, Upload, ChevronUp, ChevronDown, Search, ArrowUpRight, ExternalLink, Activity, Eye, ShieldCheck, History, Badge } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -195,7 +196,7 @@ const AdminLandingPage = () => {
             const fd = new FormData();
             fd.append('logo', file);
             const res = await axios.post(`${import.meta.env.VITE_API_URL}/api/settings/upload-logo`, fd, {
-                headers: {  'Content-Type': 'multipart/form-data' }
+                headers: { 'Content-Type': 'multipart/form-data' }
             });
             setBrandingSettings(prev => ({ ...prev, logoUrl: res.data.logoUrl }));
             showToast({ type: 'success', title: 'Logo Uploaded', message: 'Logo uploaded successfully.' });
@@ -252,13 +253,10 @@ const AdminLandingPage = () => {
     const handleGenerateSitemap = async () => {
         setGeneratingSitemap(true);
         try {
-            const token = user?.token || localStorage.getItem('token');
-            const headers = token ? { Authorization: `Bearer ${token}` } : {};
             const apiUrl = import.meta.env.VITE_API_URL || '';
             const res = await axios.post(`${apiUrl}/sitemap.xml/generate`, {
                 baseUrl: config?.seo?.canonicalUrl
             }, {
-                headers,
                 withCredentials: true
             });
             if (res.data.success) {
@@ -293,7 +291,7 @@ const AdminLandingPage = () => {
         code: '', discountType: 'percentage', discountValue: 0,
         startDate: '', expiryDate: '', maxUses: 0,
         userLimit: 1, minPurchaseAmount: 0, isValidForUpgrades: false,
-        isFirstPurchaseOnly: false, validIntervals: '', maxDiscountCap: 0, allowedEmails: ''
+        isFirstPurchaseOnly: false, validIntervals: '', maxDiscountCap: 0, allowedEmails: '', applicablePlans: []
     });
 
     const [teamMembers, setTeamMembers] = useState([]);
@@ -352,6 +350,19 @@ const AdminLandingPage = () => {
     };
 
     // Coupons Helpers
+
+    // Plans a coupon is limited to, as current plan names ([] = all plans). Ids are followed first so
+    // a renamed plan stays ticked; a deleted plan's name is kept so saving never widens the coupon.
+    const couponPlanNames = (c) => {
+        const ids = c.applicablePlanIds || [];
+        const names = c.applicablePlans || [];
+        const byName = (n) => plans.find(p => p.name === n) || plans.find(p => (p.aliases || []).includes(n));
+        if (!ids.length) return [...new Set(names.map(n => byName(n)?.name || n))];
+        const current = ids.map(id => plans.find(p => p.id === id)?.name).filter(Boolean);
+        const result = [...new Set([...current, ...names.filter(n => !byName(n))])];
+        return result.length ? result : names;
+    };
+
     const handleSaveCoupon = async () => {
         try {
             setSaving(true);
@@ -2459,7 +2470,7 @@ const AdminLandingPage = () => {
                                         setCouponForm({
                                             code: '', discountType: 'percentage', discountValue: 0, startDate: '', expiryDate: '',
                                             maxUses: 0, userLimit: 1, minPurchaseAmount: 0, isValidForUpgrades: false,
-                                            isFirstPurchaseOnly: false, validIntervals: '', maxDiscountCap: 0, allowedEmails: ''
+                                            isFirstPurchaseOnly: false, validIntervals: '', maxDiscountCap: 0, allowedEmails: '', applicablePlans: []
                                         });
                                         setShowCouponModal(true);
                                     }}
@@ -2488,6 +2499,9 @@ const AdminLandingPage = () => {
                                                 <td className="p-4">
                                                     <div className="flex flex-col">
                                                         <span className="font-mono text-sm font-bold text-slate-900 dark:text-white mb-1">{c.code}</span>
+                                                        <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                                                            {couponPlanNames(c).length ? `Only: ${couponPlanNames(c).join(', ')}` : 'All plans'}
+                                                        </span>
                                                         {(c.startDate || c.expiryDate) && (
                                                             <span className="text-[10px] text-slate-400 flex items-center gap-1">
                                                                 <Calendar className="w-3 h-3" />
@@ -2525,7 +2539,8 @@ const AdminLandingPage = () => {
                                                                     isFirstPurchaseOnly: c.isFirstPurchaseOnly || false,
                                                                     validIntervals: c.validIntervals ? c.validIntervals.join(', ') : '',
                                                                     maxDiscountCap: c.maxDiscountCap || 0,
-                                                                    allowedEmails: c.allowedEmails ? c.allowedEmails.join(', ') : ''
+                                                                    allowedEmails: c.allowedEmails ? c.allowedEmails.join(', ') : '',
+                                                                    applicablePlans: couponPlanNames(c)
                                                                 });
                                                                 setShowCouponModal(true);
                                                             }}
@@ -2677,11 +2692,39 @@ const AdminLandingPage = () => {
                                         </div>
                                     )}
                                     <div className="space-y-2 md:col-span-2">
+                                        <label className="text-xs font-bold uppercase text-slate-400 tracking-wider">Applicable Plans</label>
+                                        <div className="flex flex-wrap gap-4 mt-2">
+                                            {(() => {
+                                                const selected = couponForm.applicablePlans || [];
+                                                const onSale = plans.filter(p => !p.isInternal && p.isActive !== false).map(p => p.name);
+                                                return [...onSale, ...selected.filter(n => !onSale.includes(n))].map(name => (
+                                                    <label key={name} className="flex items-center gap-2 cursor-pointer">
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={selected.includes(name)}
+                                                            onChange={(e) => setCouponForm({
+                                                                ...couponForm,
+                                                                applicablePlans: e.target.checked ? [...selected, name] : selected.filter(n => n !== name)
+                                                            })}
+                                                            className="w-4 h-4 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500"
+                                                        />
+                                                        <span className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                                                            {name}{!onSale.includes(name) && ' (not on sale)'}
+                                                        </span>
+                                                    </label>
+                                                ));
+                                            })()}
+                                        </div>
+                                        <div className="text-[10px] text-slate-500 mt-1">Leave all unchecked to allow every plan.</div>
+                                    </div>
+                                    <div className="space-y-2 md:col-span-2">
                                         <label className="text-xs font-bold uppercase text-slate-400 tracking-wider">Valid Billing Cycles</label>
                                         <div className="flex flex-wrap gap-4 mt-2">
-                                            {[...new Set(plans.map(p => p.interval))].filter(Boolean).map(interval => {
+                                            {/* Every cycle a plan can be sold on (planRules PLAN_INTERVALS), not just the
+                                                plans' legacy single interval, so 6 months is always offered. */}
+                                            {[['month', 'Monthly'], ['half-year', 'Half-yearly (6 months)'], ['year', 'Yearly']].map(([interval, label]) => {
                                                 const selectedIntervals = couponForm.validIntervals ? couponForm.validIntervals.split(',').map(s => s.trim().toLowerCase()).filter(Boolean) : [];
-                                                const isChecked = selectedIntervals.includes(interval.toLowerCase());
+                                                const isChecked = selectedIntervals.includes(interval);
 
                                                 return (
                                                     <label key={interval} className="flex items-center gap-2 cursor-pointer">
@@ -2699,7 +2742,7 @@ const AdminLandingPage = () => {
                                                             }}
                                                             className="w-4 h-4 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500"
                                                         />
-                                                        <span className="text-sm font-medium text-slate-700 dark:text-slate-300 capitalize">{interval}</span>
+                                                        <span className="text-sm font-medium text-slate-700 dark:text-slate-300">{label}</span>
                                                     </label>
                                                 );
                                             })}
@@ -2821,7 +2864,7 @@ const AdminLandingPage = () => {
                                             {versionContentPreview.content ? (
                                                 <div
                                                     className="prose prose-sm dark:prose-invert max-w-none text-slate-700 dark:text-slate-300"
-                                                    dangerouslySetInnerHTML={{ __html: versionContentPreview.content }}
+                                                    dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(versionContentPreview.content, { ADD_TAGS: ['iframe', 'style'], ADD_ATTR: ['class', 'style', 'target', 'allow', 'allowfullscreen', 'frameborder', 'scrolling', 'href', 'src', 'alt', 'title'] }) }}
                                                 />
                                             ) : (
                                                 <p className="text-sm text-slate-400 italic">Content not archived (pre-versioning registration).</p>

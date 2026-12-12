@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, Fragment } from 'react';
 import { createPortal } from 'react-dom';
 import DOMPurify from 'dompurify';
 import TrialBanner from '../components/TrialBanner';
@@ -32,6 +32,7 @@ const AdminUsers = () => {
     const [isViewModalOpen, setIsViewModalOpen] = useState(false);
     const [viewUserDetails, setViewUserDetails] = useState(null);
     const [detailsLoading, setDetailsLoading] = useState(false);
+    const [expandedTeam, setExpandedTeam] = useState(null);
 
     // Fetch Users
     useEffect(() => {
@@ -60,12 +61,21 @@ const AdminUsers = () => {
         fetchUsers();
     }, [user]);
 
-    const handleDelete = async () => {
+    // A superadmin deletion waits out the grace period (account locked, restorable) unless "Delete now".
+    const isPendingDeletion = (u) => u?.status === 'suspended' && !!u?.deletionScheduledFor;
+
+    const handleDelete = async (now = false) => {
         if (!deleteId) return;
+        const target = users.find(u => u.id === deleteId);
         try {
-            await axios.delete(`${import.meta.env.VITE_API_URL}/api/admin/users/${deleteId}`);
-            setUsers(users.map(u => u.id === deleteId ? { ...u, status: 'deleted' } : u));
+            const res = await axios.delete(`${import.meta.env.VITE_API_URL}/api/admin/users/${deleteId}${now ? '?now=1' : ''}`);
+            const { status, deletionScheduledFor } = res.data || {};
+            // Deleting an owner now takes its team with it.
+            setUsers(users.map(u => (u.id === deleteId || (now && !target?.parentUserId && u.parentUserId === deleteId))
+                ? { ...u, status: u.id === deleteId ? (status || 'deleted') : 'deleted', deletionScheduledFor: u.id === deleteId ? (deletionScheduledFor || null) : null }
+                : u));
             setDeleteId(null);
+            showModal({ type: 'success', title: now ? 'User deleted' : 'Account closed', message: res.data?.message || 'Done.', confirmText: 'OK' });
         } catch (err) {
             console.error('Error deleting user:', err);
             showModal({
@@ -78,20 +88,25 @@ const AdminUsers = () => {
     };
 
     const handleReactivate = async (targetUser) => {
+        const pending = isPendingDeletion(targetUser);
         showModal({
             type: 'warning',
-            title: 'Reactivate Account',
-            message: `Reactivate ${targetUser.name}'s account?\n\nTheir login access will be restored. Note: operational data (contacts, store, etc.) deleted during closure is gone, but all transaction and usage history is intact.`,
-            confirmText: 'Reactivate',
+            title: pending ? 'Restore Account' : 'Reactivate Account',
+            message: pending
+                ? `Restore ${targetUser.name}'s account?\n\nNothing has been deleted yet. They can sign in again with their own password.`
+                : `Reactivate ${targetUser.name}'s account?\n\nTheir login access will be restored with a temporary password. Send them a password reset link so they can sign in.`,
+            confirmText: pending ? 'Restore' : 'Reactivate',
             cancelText: 'Cancel',
             onConfirm: async () => {
                 try {
                     await axios.patch(`${import.meta.env.VITE_API_URL}/api/admin/users/${targetUser.id}/reactivate`);
-                    setUsers(users.map(u => u.id === targetUser.id ? { ...u, status: 'active' } : u));
+                    setUsers(users.map(u => u.id === targetUser.id ? { ...u, status: 'active', deletionScheduledFor: null } : u));
                     showModal({
                         type: 'success',
-                        title: 'Account Reactivated',
-                        message: `${targetUser.name}'s account is now active. Please send them a password reset link so they can log in.`,
+                        title: pending ? 'Account Restored' : 'Account Reactivated',
+                        message: pending
+                            ? `${targetUser.name}'s account is active again with all its data.`
+                            : `${targetUser.name}'s account is now active. Please send them a password reset link so they can log in.`,
                         confirmText: 'OK'
                     });
                 } catch (err) {
@@ -115,6 +130,29 @@ const AdminUsers = () => {
         (u.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
         (u.email || '').toLowerCase().includes(searchTerm.toLowerCase())
     );
+
+    // ── Team grouping (superadmin view) ──────────────────────────────────────
+    // The admin user list already carries parentUserId / teamRole / teamMemberDisabled,
+    // so we can show each owner's team without an extra request.
+    const isSearching = searchTerm.trim().length > 0;
+    const membersByOwner = {};
+    safeUsers.forEach(u => {
+        if (u.parentUserId) (membersByOwner[u.parentUserId] = membersByOwner[u.parentUserId] || []).push(u);
+    });
+    const planById = {}, planByName = {};
+    (Array.isArray(availablePlans) ? availablePlans : []).forEach(p => { planById[p.id] = p; planByName[p.name] = p; });
+    const seatInfo = (owner) => {
+        const plan = (owner.planId && planById[owner.planId]) || planByName[owner.plan];
+        const base = plan?.teamMemberLimit || 0;
+        const topupValid = owner.teamMemberTopupExpiry && new Date(owner.teamMemberTopupExpiry) > new Date();
+        const topup = topupValid ? (owner.extraTopupTeamMembers || 0) : 0;
+        // A deleted member stays listed (history) but no longer holds a seat.
+        return { used: (membersByOwner[owner.id] || []).filter(m => m.status !== 'deleted').length, limit: base + topup };
+    };
+    const ownerLabel = (id) => { const o = safeUsers.find(u => u.id === id); return o ? (o.company || o.name || o.email) : 'owner'; };
+    // When searching, keep the flat matched list (members included) so search still finds
+    // them; otherwise show owners/admins/solo at top level and tuck members into accordions.
+    const topLevelUsers = isSearching ? filteredUsers : filteredUsers.filter(u => !u.parentUserId);
 
     const handleImpersonate = async (targetUser) => {
         showModal({
@@ -252,17 +290,21 @@ const AdminUsers = () => {
                                 <th className="px-3 md:px-5 py-3 rounded-tl-xl">User</th>
                                 <th className="px-3 md:px-5 py-3 w-44 hidden md:table-cell">Plan</th>
                                 <th className="px-3 md:px-5 py-3 w-36 hidden lg:table-cell">Activity</th>
+                                <th className="px-3 md:px-5 py-3 w-40 hidden lg:table-cell">Team</th>
                                 <th className="px-3 md:px-5 py-3 w-[132px] sm:w-[250px] rounded-tr-xl"><span className="sr-only">Actions</span></th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-white/5 text-sm">
                             {loading ? (
-                                <tr><td colSpan="4" className="p-4 md:p-8 text-center text-slate-500">Loading users...</td></tr>
+                                <tr><td colSpan="5" className="p-4 md:p-8 text-center text-slate-500">Loading users...</td></tr>
                             ) : filteredUsers.length === 0 ? (
-                                <tr><td colSpan="4" className="p-4 md:p-8 text-center text-slate-500">No users found matching "{searchTerm}"</td></tr>
+                                <tr><td colSpan="5" className="p-4 md:p-8 text-center text-slate-500">No users found matching "{searchTerm}"</td></tr>
                             ) : (
-                                filteredUsers.map((u) => {
-                                    const plan = availablePlans.find(p => p.name === u.plan);
+                                topLevelUsers.map((u) => {
+                                    // A team member uses the OWNER's plan (their own row only holds a placeholder),
+                                    // so show the owner's plan, status and expiry on the member's row.
+                                    const billUser = (u.parentUserId && safeUsers.find(x => x.id === u.parentUserId)) || u;
+                                    const plan = availablePlans.find(p => p.name === billUser.plan);
                                     const colorMap = {
                                         blue: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:border-blue-900/50',
                                         purple: 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-900/30 dark:text-purple-400 dark:border-purple-900/50',
@@ -275,15 +317,57 @@ const AdminUsers = () => {
                                     };
                                     // Pending = signed up but has not paid or started a trial. The stored plan name is
                                     // only a placeholder ("Free"), so never show it as if it were their plan.
-                                    const isPending = u.planStatus === 'Pending';
+                                    const isPending = billUser.planStatus === 'Pending';
                                     const planBadge = (
                                         <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-bold border max-w-full truncate ${isPending ? colorMap.amber : (colorMap[plan?.color] || colorMap.blue)}`}>
-                                            {isPending ? 'Pending payment' : (u.plan || 'Free')}
-                                            {u.planStatus === 'Trial' && <span className="text-[9px] opacity-70">(Trial)</span>}
+                                            {isPending ? 'Pending payment' : (billUser.plan || 'Free')}
+                                            {billUser.planStatus === 'Trial' && <span className="text-[9px] opacity-70">(Trial)</span>}
+                                            {billUser !== u && <span className="text-[9px] opacity-70 font-semibold">· owner's</span>}
                                         </span>
                                     );
+                                    // Team data for this row (owner → seats + members; member → owner name)
+                                    const teamMembers = membersByOwner[u.id] || [];
+                                    const seats = seatInfo(u);
+                                    const isTeamOwner = !u.parentUserId && !u.isAdmin && teamMembers.length > 0;
+                                    const isExpanded = expandedTeam === u.id;
+                                    const accordion = (!isSearching && isExpanded && teamMembers.length > 0) ? (
+                                        <tr key={`${u.id}-team`} className="bg-slate-50/70 dark:bg-white/[0.02]">
+                                            <td colSpan="5" className="px-3 md:px-5 pb-3 pt-0">
+                                                <div className="rounded-lg border border-slate-200 dark:border-white/10 overflow-hidden">
+                                                    <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider font-bold text-slate-400 bg-white dark:bg-surface-dark">
+                                                        Team members · {seats.used}/{seats.limit} seat{seats.limit !== 1 ? 's' : ''}
+                                                    </div>
+                                                    {teamMembers.map(m => (
+                                                        <div key={m.id} className="flex items-center gap-3 px-3 py-2 border-t border-slate-100 dark:border-white/5">
+                                                            <div className="flex-1 min-w-0">
+                                                                <div className="flex items-center gap-2 flex-wrap">
+                                                                    <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">{m.name}</span>
+                                                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/10 text-slate-500 uppercase tracking-wide">{m.teamRole || 'member'}</span>
+                                                                    {m.status === 'deleted'
+                                                                        ? <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 dark:bg-white/10 dark:text-slate-400 font-bold uppercase">Deleted · seat freed</span>
+                                                                        : m.teamMemberDisabled
+                                                                        ? <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-50 text-red-600 dark:bg-red-900/30 dark:text-red-400 font-bold uppercase">Disabled</span>
+                                                                        : <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-400 font-bold uppercase">Active</span>}
+                                                                </div>
+                                                                <div className="text-xs text-slate-500 truncate">{m.email} · Login: {m.lastLogin ? formatDate(m.lastLogin) : 'Never'}</div>
+                                                            </div>
+                                                            <button onClick={() => handleViewUser(m)} title="View" className="flex items-center gap-1.5 text-xs font-bold px-2.5 py-1.5 rounded-lg border bg-blue-50 text-blue-600 hover:bg-blue-100 border-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:hover:bg-blue-900/50 dark:border-blue-800 transition-colors">
+                                                                <Eye className="w-4 h-4" /> <span className="hidden sm:inline">View</span>
+                                                            </button>
+                                                            {m.status !== 'deleted' && !isPendingDeletion(u) && (
+                                                                <button onClick={() => handleImpersonate(m)} title="Impersonate" className="flex items-center gap-1.5 text-xs font-bold px-2.5 py-1.5 rounded-lg border bg-amber-50 text-amber-700 hover:bg-amber-100 border-amber-200 dark:bg-amber-900/20 dark:text-amber-400 dark:hover:bg-amber-900/40 dark:border-amber-800/50 transition-colors">
+                                                                    <LogIn className="w-4 h-4" /> <span className="hidden sm:inline">Impersonate</span>
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    ) : null;
                                     return (
-                                        <tr key={u.id} className={`hover:bg-slate-50 dark:hover:bg-white/5 transition-colors ${u.status === 'deleted' ? 'opacity-50' : ''}`}>
+                                        <Fragment key={u.id}>
+                                        <tr className={`hover:bg-slate-50 dark:hover:bg-white/5 transition-colors ${u.status === 'deleted' ? 'opacity-50' : ''}`}>
                                             {/* User: name, email, company, role, consent */}
                                             <td className="px-3 md:px-5 py-3 min-w-0">
                                                 <div className="flex items-center gap-2 min-w-0">
@@ -294,6 +378,12 @@ const AdminUsers = () => {
                                                         </span>
                                                     )}
                                                     {u.status === 'deleted' && <span className="shrink-0 text-[10px] text-red-500 font-bold uppercase tracking-wider">Deleted</span>}
+                                                    {isPendingDeletion(u) && (
+                                                        <span className="shrink-0 text-[10px] text-amber-600 dark:text-amber-400 font-bold uppercase tracking-wider" title="Account locked. Its data is deleted on this date unless restored.">
+                                                            Closed · deletes {fmtDate(u.deletionScheduledFor)}
+                                                        </span>
+                                                    )}
+                                                    {u.teamMemberDisabled && <span className="shrink-0 text-[10px] text-red-500 font-bold uppercase tracking-wider">Disabled</span>}
                                                 </div>
                                                 <div className="text-slate-500 text-xs mt-0.5 truncate" title={u.email}>{u.email}</div>
                                                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1 text-xs text-slate-500 dark:text-slate-400">
@@ -317,7 +407,7 @@ const AdminUsers = () => {
                                             <td className="px-3 md:px-5 py-3 hidden md:table-cell">
                                                 {planBadge}
                                                 <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                                                    {u.planExpiry ? `Expires ${formatDate(u.planExpiry)}` : 'No expiry'}
+                                                    {billUser.planExpiry ? `Expires ${formatDate(billUser.planExpiry)}` : 'No expiry'}
                                                 </div>
                                                 <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 lg:hidden">
                                                     Login: {u.lastLogin ? formatDate(u.lastLogin) : 'Never'}
@@ -330,13 +420,33 @@ const AdminUsers = () => {
                                                 <div className="mt-0.5">{u.lastLogin ? formatDate(u.lastLogin) : 'Never'}</div>
                                             </td>
 
+                                            {/* Team: seat usage for owners (click to expand), owner for members */}
+                                            <td className="px-3 md:px-5 py-3 hidden lg:table-cell">
+                                                {u.parentUserId ? (
+                                                    <span className="inline-flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400" title={`Team member of ${ownerLabel(u.parentUserId)}`}>
+                                                        <Users className="w-3.5 h-3.5 shrink-0" /> <span className="truncate">{ownerLabel(u.parentUserId)}</span>
+                                                    </span>
+                                                ) : isTeamOwner ? (
+                                                    <button
+                                                        onClick={() => setExpandedTeam(isExpanded ? null : u.id)}
+                                                        className="inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-lg border bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-900/30 dark:text-indigo-300 dark:border-indigo-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors"
+                                                        title="View team members"
+                                                    >
+                                                        <Users className="w-3.5 h-3.5" /> {seats.used}/{seats.limit}
+                                                        {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                                                    </button>
+                                                ) : (
+                                                    <span className="text-xs text-slate-400 dark:text-slate-600">—</span>
+                                                )}
+                                            </td>
+
                                             {/* Actions: View and Impersonate always visible, the rest in the menu */}
                                             <td className="px-3 md:px-5 py-3">
                                                 <div className="flex items-center justify-end gap-1.5">
                                                     <button onClick={() => handleViewUser(u)} title="View" className="flex items-center gap-1.5 text-xs font-bold px-2.5 py-1.5 rounded-lg shadow-sm border bg-blue-50 text-blue-600 hover:bg-blue-100 border-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:hover:bg-blue-900/50 dark:border-blue-800 transition-colors">
                                                         <Eye className="w-4 h-4" /> <span className="hidden sm:inline">View</span>
                                                     </button>
-                                                    {!u.isAdmin && u.status !== 'deleted' && (
+                                                    {!u.isAdmin && u.status !== 'deleted' && !isPendingDeletion(u) && (
                                                         <button onClick={() => handleImpersonate(u)} title="Impersonate" className="flex items-center gap-1.5 text-xs font-bold px-2.5 py-1.5 rounded-lg shadow-sm border bg-amber-50 text-amber-700 hover:bg-amber-100 border-amber-200 dark:bg-amber-900/20 dark:text-amber-400 dark:hover:bg-amber-900/40 dark:border-amber-800/50 transition-colors">
                                                             <LogIn className="w-4 h-4" /> <span className="hidden sm:inline">Impersonate</span>
                                                         </button>
@@ -365,6 +475,8 @@ const AdminUsers = () => {
                                                 </div>
                                             </td>
                                         </tr>
+                                        {accordion}
+                                        </Fragment>
                                     );
                                 })
                             )}
@@ -385,7 +497,7 @@ const AdminUsers = () => {
                                 if (!u) return null;
                                 return (
                                     <>
-                                        {u.status !== 'deleted' && (
+                                        {u.status !== 'deleted' && !isPendingDeletion(u) && (
                                             <button onClick={() => { handleImpersonate(u); setActiveMenu(null); }} className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-amber-600 dark:text-amber-500 hover:bg-slate-50 dark:hover:bg-white/5 font-medium text-left">
                                                 <Eye className="w-4 h-4" /> Impersonate
                                             </button>
@@ -395,24 +507,25 @@ const AdminUsers = () => {
                                         </button>
                                         <div className="my-1 border-t border-slate-100 dark:border-white/5"></div>
                                         {/* Edit — hidden for admin accounts */}
-                                        {u.status !== 'deleted' && !u.isAdmin && (
+                                        {u.status !== 'deleted' && !isPendingDeletion(u) && !u.isAdmin && (
                                             <button onClick={() => { openEditModal(u); setActiveMenu(null); }} className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-slate-700 dark:text-text-secondary hover:bg-slate-50 dark:hover:bg-white/5 font-medium text-left">
                                                 <Edit className="w-4 h-4" /> Edit User
                                             </button>
                                         )}
-                                        {u.status !== 'deleted' && (
+                                        {u.status !== 'deleted' && !isPendingDeletion(u) && (
                                             <button onClick={() => { openTrialModal(u); setActiveMenu(null); }} className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-green-600 hover:bg-green-50 dark:hover:bg-green-900/20 font-medium text-left">
                                                 <ShieldCheck className="w-4 h-4" /> Grant Trial
                                             </button>
                                         )}
-                                        {u.status === 'deleted' && (
+                                        {/* A deleted account can't be brought back (its data is gone); only closed or suspended ones */}
+                                        {u.status === 'suspended' && (
                                             <button onClick={() => { handleReactivate(u); setActiveMenu(null); }} className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/20 font-medium text-left">
-                                                <ShieldCheck className="w-4 h-4" /> Reactivate Account
+                                                <ShieldCheck className="w-4 h-4" /> {isPendingDeletion(u) ? 'Restore Account' : 'Reactivate Account'}
                                             </button>
                                         )}
                                         {u.status !== 'deleted' && (
                                             <button onClick={() => { setDeleteId(u.id); setActiveMenu(null); }} className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 font-medium text-left">
-                                                <Trash2 className="w-4 h-4" /> Delete User
+                                                <Trash2 className="w-4 h-4" /> {isPendingDeletion(u) ? 'Delete Now' : 'Delete User'}
                                             </button>
                                         )}
                                     </>
@@ -424,19 +537,38 @@ const AdminUsers = () => {
 
             </main>
 
-            {/* Delete Modal */}
-            {deleteId && (
+            {/* Delete Modal: close with a 90-day grace period (default), or delete now */}
+            {deleteId && (() => {
+                const target = users.find(u => u.id === deleteId);
+                const pending = isPendingDeletion(target);
+                const isOwner = target && !target.parentUserId;
+                return (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/20 backdrop-blur-sm animate-in fade-in">
-                    <div className="bg-white dark:bg-surface-dark rounded-xl shadow-2xl max-w-sm w-full p-4 md:p-6 border border-slate-200 dark:border-white/10">
-                        <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-2">Delete User?</h3>
-                        <p className="text-slate-500 dark:text-text-secondary mb-6 text-sm">This action cannot be undone. Usually we recommend deactivating instead of deleting.</p>
-                        <div className="flex justify-end gap-3">
+                    <div className="bg-white dark:bg-surface-dark rounded-xl shadow-2xl max-w-md w-full p-4 md:p-6 border border-slate-200 dark:border-white/10">
+                        <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-2">{pending ? 'Delete Now?' : 'Delete User?'}</h3>
+                        {pending ? (
+                            <p className="text-slate-500 dark:text-text-secondary mb-6 text-sm">
+                                {target?.name}'s account is closed and due for deletion on <strong>{fmtDate(target.deletionScheduledFor)}</strong>.
+                                Deleting now wipes {isOwner ? 'the whole workspace, its team and uploaded files' : 'their data'} immediately. This cannot be undone.
+                            </p>
+                        ) : (
+                            <div className="text-slate-500 dark:text-text-secondary mb-6 text-sm space-y-2">
+                                <p><strong className="text-slate-700 dark:text-slate-200">Close account</strong>: {target?.name} is signed out and can't sign in{isOwner ? ', nor can their team' : ''}. Everything is deleted after 90 days. You can restore the account until then.</p>
+                                <p><strong className="text-red-600">Delete now</strong>: wipes {isOwner ? 'the whole workspace, its team and uploaded files' : 'their data'} immediately, e.g. for abuse. This cannot be undone.</p>
+                                <p className="text-xs">Invoices and payment records are kept for accounting either way.</p>
+                            </div>
+                        )}
+                        <div className="flex flex-wrap justify-end gap-3">
                             <button onClick={() => setDeleteId(null)} className="px-4 py-2 text-slate-600 dark:text-slate-300 font-medium hover:bg-slate-100 dark:hover:bg-white/5 rounded-lg transition-colors text-sm">Cancel</button>
-                            <button onClick={handleDelete} className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-medium rounded-lg shadow-lg shadow-red-500/30 transition-colors text-sm">Delete User</button>
+                            <button onClick={() => handleDelete(true)} className={`px-4 py-2 font-medium rounded-lg transition-colors text-sm ${pending ? 'bg-red-600 hover:bg-red-700 text-white shadow-lg shadow-red-500/30' : 'text-red-600 border border-red-300 dark:border-red-700 hover:bg-red-50 dark:hover:bg-red-900/20'}`}>Delete now</button>
+                            {!pending && (
+                                <button onClick={() => handleDelete(false)} className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-medium rounded-lg shadow-lg shadow-red-500/30 transition-colors text-sm">Close account (90 days)</button>
+                            )}
                         </div>
                     </div>
                 </div>
-            )}
+                );
+            })()}
 
             {/* History Modal */}
             {isHistoryOpen && (
@@ -515,17 +647,20 @@ const AdminUsers = () => {
 // Handles both Create User and Edit User. Role is always 'User' (no Admin creation).
 // For Create: shows trial-only plan selector. For Edit: shows name/email/password only.
 const UserModal = ({ user, plans, onClose, onSave }) => {
+    const trialPlans = plans || [];
     const [formData, setFormData] = useState({
         name: user?.name || '',
         email: user?.email || '',
         password: '',
-        plan: user?.plan || 'Free'
+        plan: user?.plan || ''
     });
+    // New users start on a plan trial (like Grant Trial); there is no "Free" choice. Until the admin
+    // picks one, the first trial plan is selected (the list can arrive after the modal opens).
+    const selectedPlan = formData.plan || trialPlans[0]?.name || '';
+    const noTrialPlans = !user && trialPlans.length === 0;
 
     const handleChange = (e) => setFormData({ ...formData, [e.target.name]: e.target.value });
-    const handleSubmit = (e) => { e.preventDefault(); onSave(formData); };
-
-    const trialPlans = plans || [];
+    const handleSubmit = (e) => { e.preventDefault(); if (noTrialPlans) return; onSave({ ...formData, plan: selectedPlan }); };
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-in fade-in">
@@ -566,25 +701,30 @@ const UserModal = ({ user, plans, onClose, onSave }) => {
                     {/* Starting Plan — only shown for new user creation, trial plans only */}
                     {!user && (
                         <div>
-                            <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Starting Plan</label>
-                            <select name="plan" value={formData.plan} onChange={handleChange}
-                                className="w-full px-3 py-2 bg-slate-50 dark:bg-white/5 border border-slate-300 dark:border-white/10 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white">
-                                <option value="Free" className="bg-white dark:bg-zinc-800">Free (No expiry)</option>
-                                {trialPlans.map(p => (
-                                    <option key={p.id} value={p.name} className="bg-white dark:bg-zinc-800">
-                                        {p.name} — {p.trialDays}-day trial
-                                    </option>
-                                ))}
-                            </select>
+                            <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Starting Trial</label>
+                            {noTrialPlans ? (
+                                <p className="text-sm text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-600/40 rounded-lg px-3 py-2">
+                                    No plan has a free trial. Set trial days on a plan first, then add the user.
+                                </p>
+                            ) : (
+                                <select name="plan" value={selectedPlan} onChange={handleChange} required
+                                    className="w-full px-3 py-2 bg-slate-50 dark:bg-white/5 border border-slate-300 dark:border-white/10 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900 dark:text-white">
+                                    {trialPlans.map(p => (
+                                        <option key={p.id} value={p.name} className="bg-white dark:bg-zinc-800">
+                                            {p.name} — {p.trialDays}-day trial
+                                        </option>
+                                    ))}
+                                </select>
+                            )}
                             <p className="text-xs text-slate-500 dark:text-text-secondary mt-1">
-                                Only trial plans are available at creation. Use "Grant Trial" or billing to assign a paid plan later.
+                                The user starts on this plan's free trial. Use billing to give them a paid plan later.
                             </p>
                         </div>
                     )}
 
                     <div className="flex justify-end gap-3 mt-6">
                         <button type="button" onClick={onClose} className="px-4 py-2 text-slate-600 dark:text-slate-300 font-medium hover:bg-slate-100 dark:hover:bg-white/5 rounded-lg transition-colors text-sm">Cancel</button>
-                        <button type="submit" className="px-4 py-2 bg-[#0088cc] hover:bg-[#0077b3] text-white font-medium rounded-lg shadow-lg shadow-blue-500/30 transition-colors text-sm">
+                        <button type="submit" disabled={noTrialPlans} className="px-4 py-2 bg-[#0088cc] hover:bg-[#0077b3] text-white font-medium rounded-lg shadow-lg shadow-blue-500/30 transition-colors text-sm disabled:opacity-50 disabled:cursor-not-allowed">
                             {user ? 'Save Changes' : 'Create User'}
                         </button>
                     </div>

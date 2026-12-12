@@ -7,7 +7,6 @@ import MediaPickerModal, { MIME_PRESETS } from '../../components/MediaPickerModa
 const API_BASE = import.meta.env.VITE_API_URL || `${import.meta.env.VITE_API_URL}`;
 
 const FlowConfigurator = ({ node, updateNodeData, onClose, onDelete }) => {
-    const token = localStorage.getItem('token');
     // Local state to prevent constant re-renders on every keystroke in input fields
     const [localData, setLocalData] = useState(node.data || {});
     const [tags, setTags] = useState([]);
@@ -41,9 +40,7 @@ const FlowConfigurator = ({ node, updateNodeData, onClose, onDelete }) => {
     const fetchTeamMembers = async () => {
         setIsLoadingTeam(true);
         try {
-            const res = await axios.get(`${API_BASE}/api/team/for-assign`, {
-                headers: { Authorization: `Bearer ${token}` }
-            });
+            const res = await axios.get(`${API_BASE}/api/team/for-assign`);
             setTeamMembers(res.data || []);
         } catch (error) {
             console.error('Error fetching team members:', error);
@@ -55,9 +52,7 @@ const FlowConfigurator = ({ node, updateNodeData, onClose, onDelete }) => {
     const fetchTags = async () => {
         setIsLoadingTags(true);
         try {
-            const res = await axios.get(`${API_BASE}/api/labels`, {
-                headers: { Authorization: `Bearer ${token}` }
-            });
+            const res = await axios.get(`${API_BASE}/api/labels`);
             if (res.data) setTags(Array.isArray(res.data) ? res.data : []);
         } catch (error) {
             console.error('Error fetching tags:', error);
@@ -69,9 +64,7 @@ const FlowConfigurator = ({ node, updateNodeData, onClose, onDelete }) => {
     const fetchGroups = async () => {
         setIsLoadingGroups(true);
         try {
-            const res = await axios.get(`${API_BASE}/api/groups`, {
-                headers: { Authorization: `Bearer ${token}` }
-            });
+            const res = await axios.get(`${API_BASE}/api/groups`);
             if (res.data) setGroups(Array.isArray(res.data) ? res.data : []);
         } catch (error) {
             console.error('Error fetching groups:', error);
@@ -83,9 +76,7 @@ const FlowConfigurator = ({ node, updateNodeData, onClose, onDelete }) => {
     const fetchTemplates = async () => {
         setIsLoadingTemplates(true);
         try {
-            const res = await axios.get(`${API_BASE}/api/templates`, {
-                headers: { Authorization: `Bearer ${token}` }
-            });
+            const res = await axios.get(`${API_BASE}/api/templates`);
             const data = res.data;
             setTemplates(Array.isArray(data) ? data.filter(t => t.status === 'APPROVED') : []);
         } catch (error) {
@@ -98,9 +89,7 @@ const FlowConfigurator = ({ node, updateNodeData, onClose, onDelete }) => {
     const fetchCustomFields = async () => {
         setIsLoadingCustomFields(true);
         try {
-            const res = await axios.get(`${API_BASE}/api/whatsapp/custom-fields`, {
-                headers: { Authorization: `Bearer ${token}` }
-            });
+            const res = await axios.get(`${API_BASE}/api/whatsapp/custom-fields`);
             if (res.data?.fields) setCustomFields(Array.isArray(res.data.fields) ? res.data.fields : []);
         } catch (error) {
             console.error('Error fetching custom fields:', error);
@@ -112,9 +101,7 @@ const FlowConfigurator = ({ node, updateNodeData, onClose, onDelete }) => {
     const fetchFlows = async () => {
         setIsLoadingFlows(true);
         try {
-            const res = await axios.get(`${API_BASE}/api/flows`, {
-                headers: { Authorization: `Bearer ${token}` }
-            });
+            const res = await axios.get(`${API_BASE}/api/flows`);
             if (res.data) setFlows(Array.isArray(res.data) ? res.data : []);
         } catch (error) {
             console.error('Error fetching flows:', error);
@@ -152,7 +139,7 @@ const FlowConfigurator = ({ node, updateNodeData, onClose, onDelete }) => {
             const fd = new FormData();
             fd.append('file', file);
             const res = await axios.post(`${API_BASE}/api/templates/upload-message-media`, fd, {
-                headers: { 'Content-Type': 'multipart/form-data', Authorization: `Bearer ${token}` }
+                headers: { 'Content-Type': 'multipart/form-data' }
             });
             // Store the Meta media ID and server local URL alongside the preview
             const updatedParams = {

@@ -9,6 +9,7 @@ import {
     Search, Building2, Flag, UploadCloud, Trash2, Info, ChevronDown
 } from 'lucide-react';
 import axios from 'axios';
+import DOMPurify from 'dompurify';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { io } from 'socket.io-client';
@@ -2606,7 +2607,7 @@ const navigate = useNavigate();
                                                             <ol className="list-decimal pl-5 text-xs text-slate-600 dark:text-slate-400 space-y-2">
                                                                 {item.steps.map((step, idx) => (
                                                                     <li key={idx} className="flex items-start gap-2">
-                                                                        <div dangerouslySetInnerHTML={{ __html: step }} />
+                                                                        <div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(step) }} />
                                                                     </li>
                                                                 ))}
                                                             </ol>

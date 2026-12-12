@@ -153,10 +153,7 @@ const StoreAnalytics = () => {
             if (localStorage.getItem('hasStore') !== 'false') {
                 setStoresLoading(true);
             }
-            const token = localStorage.getItem('token');
-            const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/wastore`, {
-                headers: token ? { Authorization: `Bearer ${token}` } : {}
-            });
+            const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/wastore`);
             const list = Array.isArray(res.data) ? res.data : [];
             
             // Cache for instant loading next time
@@ -182,25 +179,18 @@ const StoreAnalytics = () => {
         if (!storeId) return;
         setDataLoading(true);
         try {
-            const token = localStorage.getItem('token');
-            const headers = token ? { Authorization: `Bearer ${token}` } : {};
-
             // Fetch Analytics
             const analyticsPromise = axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/${storeId}/analytics`, {
-                headers,
                 params: { from, to }
             });
 
             // Fetch Recent Orders (limit 25)
             const ordersPromise = axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/${storeId}/orders`, {
-                headers,
                 params: { limit: 25 }
             });
 
             // Fetch Abandoned Cart stats
-            const abandonedPromise = axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/${storeId}/abandoned-cart`, {
-                headers
-            }).catch(() => ({ data: null }));
+            const abandonedPromise = axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/${storeId}/abandoned-cart`).catch(() => ({ data: null }));
 
             const [analyticsRes, ordersRes, abandonedRes] = await Promise.all([
                 analyticsPromise,

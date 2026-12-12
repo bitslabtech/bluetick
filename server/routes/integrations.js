@@ -5,6 +5,7 @@ const { Op } = require('sequelize');
 const ApiKey = require('../models/ApiKey');
 const Webhook = require('../models/Webhook');
 const auth = require('../middleware/auth');
+const requireCapability = require('../middleware/requireCapability');
 const Plan = require('../models/Plan');
 const ApiUsageLog = require('../models/ApiUsageLog');
 const { getUserPlanLimits, getMonthlyMessageCount } = require('../utils/planLimits');
@@ -12,9 +13,16 @@ const { getUserPlanLimits, getMonthlyMessageCount } = require('../utils/planLimi
 // Middleware to check if user's plan allows API access
 const checkPlanAccess = async (req, res, next) => {
     try {
-        const plan = await Plan.findOne({ where: { name: req.user.plan } });
-        if (!plan || !plan.allowApiAccess) {
-            return res.status(403).json({ error: 'Your current plan does not support Integrations & API access. Please upgrade.' });
+        // Same shared rule the developer API uses (#32): a trial/expired/inactive account
+        // can no longer create keys it wouldn't be allowed to use. Owner-aware via getAccountPlan.
+        const { getAccountPlan } = require('../services/accountPlan');
+        const { apiAccess } = require('../services/planAccess');
+        const acct = await getAccountPlan(req.user.realId || req.user.id);
+        const access = apiAccess(acct);
+        if (!access.ok) {
+            const body = { error: access.error, code: access.code, action: access.action, planName: access.planName };
+            if (access.expiredAt) body.expiredAt = access.expiredAt;
+            return res.status(access.status).json(body);
         }
         next();
     } catch(err) {
@@ -40,7 +48,7 @@ router.get('/keys', auth, checkPlanAccess, async (req, res) => {
 });
 
 // Generate new key
-router.post('/keys', auth, checkPlanAccess, async (req, res) => {
+router.post('/keys', auth, requireCapability('apikeys:manage'), checkPlanAccess, async (req, res) => {
     try {
         const { label, scopes } = req.body;
 
@@ -50,7 +58,9 @@ router.post('/keys', auth, checkPlanAccess, async (req, res) => {
         const rawKey = 'sk_live_' + crypto.randomBytes(32).toString('hex');
         const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex');
         const last4 = rawKey.slice(-4);
-        const keyPrefix = rawKey.slice(0, 15); // 'sk_live_' + 7 chars = safe preview
+        // The column (ApiKey.keyPrefix) is 12 characters: 'sk_live_' + 4. A longer slice made
+        // Postgres reject every insert, so key creation always failed with a server error.
+        const keyPrefix = rawKey.slice(0, 12);
 
         // Validate scopes if provided
         const allowedScopes = ['messages:send', 'contacts:read', 'contacts:write', 'templates:read'];
@@ -83,7 +93,7 @@ router.post('/keys', auth, checkPlanAccess, async (req, res) => {
 });
 
 // Revoke a key (soft-delete: mark inactive for audit trail)
-router.delete('/keys/:id', auth, checkPlanAccess, async (req, res) => {
+router.delete('/keys/:id', auth, requireCapability('apikeys:manage'), checkPlanAccess, async (req, res) => {
     try {
         const key = await ApiKey.findOne({ where: { id: req.params.id, userId: req.user.id } });
         if (!key) return res.status(404).json({ error: 'Key not found' });
@@ -114,7 +124,7 @@ router.get('/webhooks', auth, checkPlanAccess, async (req, res) => {
 });
 
 // Add a webhook
-router.post('/webhooks', auth, checkPlanAccess, async (req, res) => {
+router.post('/webhooks', auth, requireCapability('integrations:manage'), checkPlanAccess, async (req, res) => {
     try {
         const { url, events } = req.body;
         
@@ -140,7 +150,7 @@ router.post('/webhooks', auth, checkPlanAccess, async (req, res) => {
 });
 
 // Delete webhook
-router.delete('/webhooks/:id', auth, checkPlanAccess, async (req, res) => {
+router.delete('/webhooks/:id', auth, requireCapability('integrations:manage'), checkPlanAccess, async (req, res) => {
     try {
         const webhook = await Webhook.findOne({ where: { id: req.params.id, userId: req.user.id } });
         if (!webhook) return res.status(404).json({ error: 'Webhook not found' });

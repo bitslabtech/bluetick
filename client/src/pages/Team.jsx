@@ -4,7 +4,7 @@ import {
     Users, UserPlus, Shield, MoreVertical, Trash2, Edit3, Link as LinkIcon,
     AlertCircle, Copy, Check, Info, BarChart2, X, MessageSquare, FileText,
     PieChart, Activity, ShieldCheck, Mail, Zap, Smartphone, Globe, Lock, CreditCard, Box, Settings, CheckCircle2,
-    Sparkles, Plus, Minus, Clock, ShoppingBag
+    Sparkles, Plus, Minus, Clock, ShoppingBag, Ban, Power
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useUI } from '../context/UIContext';
@@ -13,6 +13,7 @@ import io from 'socket.io-client';
 import TopHeader from '../components/TopHeader';
 import { usePayment } from '../hooks/usePayment';
 import { formatShortDate } from '../utils/dateFormat';
+import { can, CAPABILITIES } from '../utils/capabilities';
 
 // Modern Skeleton Loader matching the Team page layout exactly
 function TeamSkeleton() {
@@ -136,6 +137,8 @@ export default function Team() {
     const [formInboxVisibility, setFormInboxVisibility] = useState('see_all');
     const [formPhonePrivacy, setFormPhonePrivacy] = useState('visible');
     const [formCanDeleteChats, setFormCanDeleteChats] = useState(false);
+    // Admin members only: may they manage the team? On by default; the owner can switch it off.
+    const [formCanManageTeam, setFormCanManageTeam] = useState(true);
 
     // Limit state
     const [editingMember, setEditingMember] = useState(null);
@@ -189,6 +192,9 @@ export default function Team() {
     ];
 
     const isSubUser = !!user?.parentUserId;
+    // An admin member the owner allows to manage the team gets this page too, with limits:
+    // they can't change the owner, another admin or themselves, and can't make anyone an admin.
+    const [managerMode, setManagerMode] = useState(false);
 
     // liveSubUser tracks the server-confirmed sub-user status (handles stale localStorage)
     const [liveSubUser, setLiveSubUser] = useState(null);
@@ -201,17 +207,23 @@ export default function Team() {
                     headers: {}
                 });
                 const liveUser = res.data;
-                if (liveUser.parentUserId) {
+                if (liveUser.parentUserId && can(liveUser, CAPABILITIES.TEAM)) {
+                    setManagerMode(true);
+                    setLiveSubUser(false);
+                    fetchTeam(true);
+                } else if (liveUser.parentUserId) {
+                    setManagerMode(false);
                     setLiveSubUser(true);
                     setLiveTeamRole(liveUser.teamRole);
                     setLoading(false);
                 } else {
+                    setManagerMode(false);
                     setLiveSubUser(false);
-                    fetchTeam();
+                    fetchTeam(true);
                 }
             } catch (err) {
                 setLiveSubUser(isSubUser);
-                if (!isSubUser) fetchTeam();
+                if (!isSubUser) fetchTeam(true);
                 else setLoading(false);
             }
         };
@@ -244,8 +256,10 @@ export default function Team() {
         };
     }, [user]);
 
-    const fetchTeam = async () => {
-        if (isSubUser) {
+    // `allowed` is passed once /me has confirmed this user may manage the team;
+    // later refreshes (after an edit) run only once the page is already showing.
+    const fetchTeam = async (allowed = false) => {
+        if (!allowed && isSubUser && !managerMode) {
             setLoading(false);
             return;
         }
@@ -329,6 +343,7 @@ export default function Team() {
         setFormInboxVisibility('see_all');
         setFormPhonePrivacy('visible');
         setFormCanDeleteChats(false);
+        setFormCanManageTeam(true);
         setInviteLink('');
         setCurrentView('invite');
     };
@@ -345,6 +360,7 @@ export default function Team() {
         setFormInboxVisibility(member.teamPolicy?.inboxVisibility || 'see_all');
         setFormPhonePrivacy(member.teamPolicy?.phonePrivacy || 'visible');
         setFormCanDeleteChats(!!member.teamPolicy?.canDeleteChats);
+        setFormCanManageTeam(member.teamPolicy?.canManageTeam !== false);
         setCurrentView('edit');
     };
 
@@ -363,7 +379,9 @@ export default function Team() {
                 teamPolicy: {
                     inboxVisibility: formInboxVisibility,
                     phonePrivacy: formPhonePrivacy,
-                    canDeleteChats: formCanDeleteChats
+                    canDeleteChats: formCanDeleteChats,
+                    // Only the owner sets this, and it only matters for an admin.
+                    ...(!managerMode && formRole === 'admin' ? { canManageTeam: formCanManageTeam } : {})
                 }
             }, {
                 headers: {}
@@ -387,7 +405,9 @@ export default function Team() {
                 teamPolicy: {
                     inboxVisibility: formInboxVisibility,
                     phonePrivacy: formPhonePrivacy,
-                    canDeleteChats: formCanDeleteChats
+                    canDeleteChats: formCanDeleteChats,
+                    // Only the owner sets this, and it only matters for an admin.
+                    ...(!managerMode && formRole === 'admin' ? { canManageTeam: formCanManageTeam } : {})
                 }
             }, {
                 headers: {}
@@ -397,7 +417,7 @@ export default function Team() {
             fetchTeam();
         } catch (err) {
             console.error(err);
-            showToast({ type: 'error', message: 'Failed to update team member.' });
+            showToast({ type: 'error', message: err.response?.data?.error || 'Failed to update team member.' });
         }
     };
 
@@ -427,9 +447,43 @@ export default function Team() {
                     showToast({ type: 'success', message: 'Member removed successfully.' });
                     fetchTeam();
                 } catch (err) {
-                    showToast({ type: 'error', message: 'Failed to remove member.' });
+                    showToast({ type: 'error', message: err.response?.data?.error || 'Failed to remove member.' });
                 }
             }
+        });
+    };
+
+    // Disable keeps the member on your team (role, permissions and seat intact)
+    // but blocks every sign-in and request until re-enabled. Enable is instant
+    // and needs no confirmation.
+    const toggleMemberStatus = (member) => {
+        const disabling = !member.teamMemberDisabled;
+        const apply = async () => {
+            try {
+                await axios.patch(`${import.meta.env.VITE_API_URL}/api/team/${member.id}/status`, {
+                    disabled: disabling
+                });
+                showToast({
+                    type: 'success',
+                    message: disabling
+                        ? `${member.name} has been disabled and can no longer sign in.`
+                        : `${member.name} has been re-enabled.`
+                });
+                fetchTeam();
+            } catch (err) {
+                showToast({ type: 'error', message: err.response?.data?.error || 'Failed to update member access.' });
+            }
+        };
+
+        if (!disabling) return apply(); // enabling is non-destructive
+
+        showModal({
+            type: 'warning',
+            title: 'Disable Team Member',
+            message: `Disable ${member.name}? They will be signed out and blocked from your workspace until you re-enable them. Their role, permissions and seat are kept.`,
+            confirmText: 'Disable',
+            cancelText: 'Cancel',
+            onConfirm: apply
         });
     };
 
@@ -449,7 +503,7 @@ export default function Team() {
                                 You are a member of this workspace. Your role is: <strong className={`uppercase px-2 py-0.5 rounded bg-${roleColor}-100 dark:bg-${roleColor}-900/30 text-${roleColor}-700 dark:text-${roleColor}-300`}>{liveTeamRole || 'Member'}</strong>
                             </p>
                             <p className="text-slate-500 dark:text-slate-400 text-sm mt-3">
-                                Only the workspace owner can manage team members and invite new people.
+                                Only the workspace owner, or an admin they allow, can manage team members and invite new people.
                             </p>
                         </div>
                     </div>
@@ -491,9 +545,9 @@ export default function Team() {
                         </h3>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             {[
-                                { id: 'admin', title: 'Admin', desc: 'Full access to all features except billing, team, account deletion.', icon: <Zap className="w-5 h-5" /> },
+                                { id: 'admin', title: 'Admin', desc: 'Full access to all features except deleting the account. Team management can be switched off below.', icon: <Zap className="w-5 h-5" /> },
                                 { id: 'custom', title: 'Custom Access', desc: 'Granular control over specific menus and tools.', icon: <Settings className="w-5 h-5" /> }
-                            ].map(role => (
+                            ].filter(role => !(managerMode && role.id === 'admin')).map(role => (
                                 <div
                                     key={role.id}
                                     onClick={() => setFormRole(role.id)}
@@ -513,6 +567,29 @@ export default function Team() {
                                 </div>
                             ))}
                         </div>
+
+                        {/* Admin only: the owner decides whether this admin may manage the team */}
+                        {formRole === 'admin' && !managerMode && (
+                            <label className="mt-5 flex items-center justify-between gap-4 p-4 rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 cursor-pointer">
+                                <div>
+                                    <span className="block text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                                        <Users className="w-4 h-4 text-indigo-500" /> Manage team
+                                    </span>
+                                    <span className="block text-xs text-slate-500 dark:text-slate-400 mt-1">
+                                        Can invite, edit, disable and remove members. Admins can never change you, another admin or themselves.
+                                    </span>
+                                </div>
+                                <div className={`relative inline-flex shrink-0 h-6 w-11 items-center rounded-full transition-colors ${formCanManageTeam ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-600'}`}>
+                                    <input
+                                        type="checkbox"
+                                        className="sr-only"
+                                        checked={formCanManageTeam}
+                                        onChange={(e) => setFormCanManageTeam(e.target.checked)}
+                                    />
+                                    <span className={`inline-block w-4 h-4 transform bg-white rounded-full transition-transform ${formCanManageTeam ? 'translate-x-6' : 'translate-x-1'}`} />
+                                </div>
+                            </label>
+                        )}
                     </div>
 
                     {/* Permissions Grid */}
@@ -716,7 +793,8 @@ export default function Team() {
         </div>
     );
 
-    const occupiedSlots = team.filter(m => m.id !== user.id).length;
+    // Everyone except the owner (the only row without a parent) takes a seat.
+    const occupiedSlots = team.filter(m => m.parentUserId).length;
     const availableSlots = memberLimit > 0 ? Math.max(memberLimit - occupiedSlots, 0) : '∞';
     const limitPercentage = memberLimit > 0 ? Math.min((occupiedSlots / memberLimit) * 100, 100) : (occupiedSlots > 0 ? 10 : 0);
     const isLimitReached = memberLimit > 0 && occupiedSlots >= memberLimit;
@@ -769,14 +847,14 @@ export default function Team() {
                                             <span>{isLimitReached ? 'Capacity Full' : 'Invite Colleague'}</span>
                                         </button>
 
-                                        {/* Direct "Buy More Seats" Button — Always Available */}
-                                        <button
+                                        {/* Direct "Buy More Seats" Button — for anyone allowed to manage billing */}
+                                        {can(user, CAPABILITIES.BILLING) && <button
                                             onClick={handleOpenBuySeatsModal}
                                             className="px-4 sm:px-5 py-2.5 rounded-xl font-bold transition-all flex items-center justify-center gap-2 text-xs sm:text-sm whitespace-nowrap bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white shadow-md shadow-violet-500/25 active:scale-[0.98]"
                                         >
                                             <Sparkles className="w-4 h-4 text-violet-200" />
                                             <span>Buy More Seats</span>
-                                        </button>
+                                        </button>}
 
                                         {isLimitReached && (
                                             <span className="text-xs text-red-400 font-semibold flex items-center gap-1.5 ml-1">
@@ -894,7 +972,7 @@ export default function Team() {
                                         <div className="flex gap-4 sm:gap-5 items-center w-full md:w-auto">
                                             <div className="relative shrink-0">
                                                 <div className={`w-12 h-12 sm:w-16 sm:h-16 rounded-xl sm:rounded-2xl flex items-center justify-center font-black text-xl sm:text-2xl shadow-inner
-                                                ${member.id === user.id
+                                                ${!member.parentUserId
                                                         ? 'bg-gradient-to-br from-indigo-600 to-purple-700 text-white border-none'
                                                         : 'bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'}`}
                                                 >
@@ -907,7 +985,8 @@ export default function Team() {
                                             <div className="flex-1 min-w-0">
                                                 <h3 className="font-bold text-slate-900 dark:text-white text-base sm:text-xl flex flex-wrap items-center gap-2">
                                                     <span className="truncate max-w-[150px] sm:max-w-none">{member.name}</span>
-                                                    {member.id === user.id && <span className="text-[9px] sm:text-[10px] bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-300 px-2 py-0.5 sm:px-2.5 rounded-full uppercase tracking-widest font-black shrink-0">Owner</span>}
+                                                    {!member.parentUserId && <span className="text-[9px] sm:text-[10px] bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-300 px-2 py-0.5 sm:px-2.5 rounded-full uppercase tracking-widest font-black shrink-0">Owner</span>}
+                                                    {member.parentUserId && member.id === user.id && <span className="text-[9px] sm:text-[10px] bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 px-2 py-0.5 sm:px-2.5 rounded-full uppercase tracking-widest font-black shrink-0">You</span>}
                                                 </h3>
                                                 <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 font-medium mt-0.5 truncate">{member.email}</p>
                                             </div>
@@ -926,6 +1005,13 @@ export default function Team() {
                                                 {member.teamRole}
                                             </span>
 
+                                            {member.parentUserId && member.teamMemberDisabled && (
+                                                <span className="px-3 sm:px-4 py-1.5 sm:py-2 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-black uppercase tracking-widest flex items-center gap-1.5 sm:gap-2 bg-red-50 text-red-700 border border-red-200 dark:bg-red-500/10 dark:text-red-400 dark:border-red-500/20" title="This member cannot sign in">
+                                                    <Ban className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                                                    Disabled
+                                                </span>
+                                            )}
+
                                             {member.teamPolicy && (
                                                 <span className="px-3 sm:px-4 py-1.5 sm:py-2 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-bold uppercase tracking-widest flex items-center gap-1.5 sm:gap-2 bg-orange-50 text-orange-700 border border-orange-200 dark:bg-orange-500/10 dark:text-orange-400 dark:border-orange-500/20" title="Inbox Visibility">
                                                     <MessageSquare className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
@@ -938,8 +1024,8 @@ export default function Team() {
                                             )}
                                         </div>
 
-                                        {/* Actions */}
-                                        {member.id !== user.id && (
+                                        {/* Actions — never on the owner's row or your own; an admin manager can't change other admins */}
+                                        {member.parentUserId && member.id !== user.id && !(managerMode && member.teamRole === 'admin') && (
                                             <div className="flex w-full md:w-auto justify-end gap-2 md:opacity-0 md:group-hover:opacity-100 transition-opacity duration-300 md:-translate-x-4 md:group-hover:translate-x-0 mt-2 md:mt-0">
                                                 <button
                                                     onClick={() => handleViewStats(member)}
@@ -956,6 +1042,18 @@ export default function Team() {
                                                 >
                                                     <Edit3 className="w-4 h-4 sm:w-5 sm:h-5" />
                                                     <span className="md:hidden">Edit</span>
+                                                </button>
+                                                <button
+                                                    onClick={() => toggleMemberStatus(member)}
+                                                    className={`flex-1 md:flex-none p-2 sm:p-3 rounded-lg sm:rounded-xl transition-all font-bold flex items-center justify-center gap-2 text-xs sm:text-sm ${member.teamMemberDisabled
+                                                        ? 'text-emerald-600 bg-emerald-50 hover:bg-emerald-100 hover:text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400 dark:hover:bg-emerald-500/20'
+                                                        : 'text-amber-600 bg-amber-50 hover:bg-amber-100 hover:text-amber-700 dark:bg-amber-500/10 dark:text-amber-400 dark:hover:bg-amber-500/20'}`}
+                                                    title={member.teamMemberDisabled ? 'Enable member' : 'Disable member'}
+                                                >
+                                                    {member.teamMemberDisabled
+                                                        ? <Power className="w-4 h-4 sm:w-5 sm:h-5" />
+                                                        : <Ban className="w-4 h-4 sm:w-5 sm:h-5" />}
+                                                    <span className="md:hidden">{member.teamMemberDisabled ? 'Enable' : 'Disable'}</span>
                                                 </button>
                                                 <button
                                                     onClick={() => removeMember(member.id)}

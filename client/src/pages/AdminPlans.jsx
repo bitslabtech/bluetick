@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import TrialBanner from '../components/TrialBanner';
 import axios from 'axios';
-import { CreditCard, Plus, Check, X, Edit, Trash2, ShieldCheck, Users, Store, Zap, MessageSquare, FileText, Sparkles, Save, Loader2, Settings, DollarSign, Activity, Layers, List, Star, Eye, GripVertical } from 'lucide-react';
+import { CreditCard, Plus, Check, X, Edit, Trash2, ShieldCheck, Users, Store, Zap, MessageSquare, FileText, Sparkles, Save, Loader2, Settings, DollarSign, Activity, Layers, List, Star, Eye, GripVertical, RotateCcw } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useUI } from '../context/UIContext';
 import AdminHeader from '../components/AdminHeader';
@@ -14,7 +14,6 @@ import { formatDateTime } from '../utils/dateFormat';
 const AdminPlans = () => {
     const { user } = useAuth();
     const { showModal, showToast } = useUI();
-    const token = user?.token || localStorage.getItem('token');
     const [activeTab, setActiveTab] = useState('plans');
     const [searchTerm, setSearchTerm] = useState('');
 
@@ -50,8 +49,7 @@ const AdminPlans = () => {
             const res = await axios.get('/api/plans');
             setPlans(res.data);
             try {
-                const config = token ? { headers: { Authorization: `Bearer ${token}` } } : {};
-                const addonsRes = await axios.get('/api/admin/addons', config);
+                const addonsRes = await axios.get('/api/admin/addons');
                 setAvailableAddons(Array.isArray(addonsRes.data) ? addonsRes.data.filter(a => a.isActive) : []);
             } catch { }
         } catch (err) {
@@ -93,7 +91,7 @@ const AdminPlans = () => {
         }
         setMetaRatesSaving(true);
         try {
-            await axios.post('/api/plans/meta-rates', metaRatesForm, { headers: { Authorization: `Bearer ${token}` } });
+            await axios.post('/api/plans/meta-rates', metaRatesForm);
             showToast({ type: 'success', message: 'Meta rates saved successfully.' });
             setMetaRatesLastUpdated(new Date().toISOString());
         } catch (err) {
@@ -104,13 +102,37 @@ const AdminPlans = () => {
     };
 
     const handleDeletePlan = async (id) => {
-        if (!window.confirm("Are you sure? This might affect users on this plan.")) return;
+        if (!window.confirm("Are you sure? Plans with active subscribers or open orders are archived (hidden from sale) instead of deleted, so existing subscribers keep them until expiry.")) return;
         try {
-            await axios.delete(`/api/plans/${id}`);
-            setPlans(plans.filter(p => p.id !== id));
-            showToast({ type: 'success', message: 'Plan deleted.' });
+            const res = await axios.delete(`/api/plans/${id}`);
+            if (res.data?.archived) {
+                // Archived, not deleted — keep it visible (now inactive) and tell the admin why.
+                await fetchPlans();
+                if (res.data.bankRequests > 0) {
+                    // Someone has paid by bank transfer: a toast is too easy to miss.
+                    showModal({ type: 'warning', title: 'Payment requests are waiting', message: res.data.message, confirmText: 'OK' });
+                } else {
+                    showToast({ type: 'success', message: res.data.message || 'Plan archived (it has active subscribers).' });
+                }
+            } else {
+                setPlans(plans.filter(p => p.id !== id));
+                showToast({ type: 'success', message: 'Plan deleted.' });
+            }
         } catch (err) {
-            showModal({ type: 'error', title: 'Error', message: 'Failed to delete plan', confirmText: 'Close' });
+            showModal({ type: 'error', title: 'Error', message: err.response?.data?.error || 'Failed to delete plan', confirmText: 'Close' });
+        }
+    };
+
+    // Gap 3: an archived plan can be put back. It returns as active but keeps its
+    // Public/Hidden setting, so the admin decides separately whether to sell it to everyone.
+    const handleRestorePlan = async (plan) => {
+        if (!window.confirm(`Restore "${plan.name}"? Its subscribers can renew it again${plan.isPublic ? ' and new customers can buy it' : '. It stays hidden from new customers until you tick Public'}.`)) return;
+        try {
+            await axios.put(`/api/plans/${plan.id}`, { isActive: true });
+            await fetchPlans();
+            showToast({ type: 'success', message: plan.isPublic ? `"${plan.name}" restored and on sale again.` : `"${plan.name}" restored (hidden). Edit it and tick Public to sell it to new customers.` });
+        } catch (err) {
+            showModal({ type: 'error', title: 'Error', message: err.response?.data?.error || 'Failed to restore plan', confirmText: 'Close' });
         }
     };
 
@@ -136,7 +158,7 @@ const AdminPlans = () => {
     // ════════════════════════════════════
     const fetchStoreItems = async () => {
         try {
-            const res = await axios.get('/api/admin/store', { headers: { Authorization: `Bearer ${token}` } });
+            const res = await axios.get('/api/admin/store');
             setStoreItems(res.data);
         } catch (err) {
             console.error("Error fetching store items:", err);
@@ -148,7 +170,7 @@ const AdminPlans = () => {
     const handleDeleteStoreItem = async (id) => {
         if (!window.confirm("Are you sure you want to delete this top-up?")) return;
         try {
-            await axios.delete(`/api/admin/store/${id}`, { headers: { Authorization: `Bearer ${token}` } });
+            await axios.delete(`/api/admin/store/${id}`);
             setStoreItems(storeItems.filter(item => item.id !== id));
             showToast({ type: 'success', message: 'Top-up deleted.' });
         } catch (err) {
@@ -159,11 +181,11 @@ const AdminPlans = () => {
     const handleSaveStoreItem = async (formData) => {
         try {
             if (editingStoreItem) {
-                const res = await axios.put(`/api/admin/store/${editingStoreItem.id}`, formData, { headers: { Authorization: `Bearer ${token}` } });
+                const res = await axios.put(`/api/admin/store/${editingStoreItem.id}`, formData);
                 setStoreItems(storeItems.map(item => item.id === editingStoreItem.id ? res.data : item));
                 showToast({ type: 'success', message: `${res.data.name} updated!` });
             } else {
-                const res = await axios.post('/api/admin/store', formData, { headers: { Authorization: `Bearer ${token}` } });
+                const res = await axios.post('/api/admin/store', formData);
                 setStoreItems([res.data, ...storeItems]);
                 showToast({ type: 'success', message: `${res.data.name} created!` });
             }
@@ -256,6 +278,7 @@ const AdminPlans = () => {
                                         plan={plan}
                                         onEdit={() => { setEditingPlan(plan); setIsPlanModalOpen(true); }}
                                         onDelete={() => handleDeletePlan(plan.id)}
+                                        onRestore={() => handleRestorePlan(plan)}
                                     />
                                 ))}
                             </div>
@@ -435,7 +458,7 @@ const AdminPlans = () => {
 // ════════════════════════════════════════════
 //  PLAN CARD
 // ════════════════════════════════════════════
-const PlanCard = ({ plan, onEdit, onDelete }) => {
+const PlanCard = ({ plan, onEdit, onDelete, onRestore }) => {
     const isPopular = plan.isPopular;
     const themeColors = {
         blue: { 
@@ -504,6 +527,9 @@ const PlanCard = ({ plan, onEdit, onDelete }) => {
                     <ShieldCheck className="w-6 h-6" />
                 </div>
                 <div className="flex gap-2">
+                    {plan.isActive === false && (
+                        <button onClick={onRestore} title="Restore this plan" className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 dark:text-emerald-300 dark:bg-emerald-900/20 rounded-lg border border-emerald-200 dark:border-emerald-800 transition-colors"><RotateCcw className="w-3.5 h-3.5" /> Restore</button>
+                    )}
                     <button onClick={onEdit} className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-white transition-colors"><Edit className="w-4 h-4" /></button>
                     <button onClick={onDelete} className="p-2 text-slate-400 hover:text-red-500 transition-colors"><Trash2 className="w-4 h-4" /></button>
                 </div>
@@ -518,6 +544,11 @@ const PlanCard = ({ plan, onEdit, onDelete }) => {
                             DEFAULT PLAN
                         </span>
                     )}
+                    {plan.isActive === false && (
+                        <span className="px-2.5 py-1 bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 text-xs font-bold rounded-full border border-amber-200 dark:border-amber-800">
+                            ARCHIVED · NOT SOLD
+                        </span>
+                    )}
                     {!plan.isPublic && (
                         <span className="px-2.5 py-1 bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-400 text-xs font-bold rounded-full border border-gray-200 dark:border-gray-700">
                             HIDDEN
@@ -528,7 +559,7 @@ const PlanCard = ({ plan, onEdit, onDelete }) => {
                             <Zap className="w-3 h-3" /> API ACCESS
                         </span>
                     )}
-                    {plan.isPublic && (
+                    {plan.isPublic && plan.isActive !== false && (
                         <span className="px-2.5 py-1 bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 text-xs font-bold rounded-full border border-green-200 dark:border-green-800">
                             PUBLIC
                         </span>

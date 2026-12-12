@@ -6,7 +6,9 @@ import {
     Save, ExternalLink, Copy, Upload, X, CheckCircle, AlertCircle, Loader2,
     Search, ChevronDown, FolderOpen, Camera, Building2, Landmark, Hash, Check
 } from 'lucide-react';
-import { Country, State, City } from 'country-state-city';
+// Countries and states only. The city list is ~8 MB, so it is fetched when a state is chosen (#64).
+import Country from 'country-state-city/lib/country';
+import State from 'country-state-city/lib/state';
 import toast from 'react-hot-toast';
 import MediaPickerModal from '../../components/MediaPickerModal';
 
@@ -366,8 +368,16 @@ export default function WaStoreBasicDetails() {
         return stateOptions.find(s => s.rawName.toLowerCase() === sName || s.isoCode.toLowerCase() === sName) || null;
     }, [store?.state, stateOptions]);
 
+    const [City, setCity] = useState(null);
+    useEffect(() => {
+        if (!selectedStateObj || City) return;
+        import('country-state-city/lib/city')
+            .then(m => setCity(() => m.default))
+            .catch(e => console.error('Failed to load cities', e)); // the city can still be typed
+    }, [selectedStateObj, City]);
+
     const cityOptions = useMemo(() => {
-        if (!selectedCountryObj || !selectedStateObj) return [];
+        if (!City || !selectedCountryObj || !selectedStateObj) return [];
         try {
             const rawCities = City.getCitiesOfState(selectedCountryObj.isoCode, selectedStateObj.isoCode);
             const uniqueNames = Array.from(new Set((rawCities || []).map(c => c.name))).sort((a, b) => a.localeCompare(b));
@@ -379,7 +389,7 @@ export default function WaStoreBasicDetails() {
             console.error('Failed to load cities', e);
             return [];
         }
-    }, [selectedCountryObj, selectedStateObj]);
+    }, [City, selectedCountryObj, selectedStateObj]);
 
     const handleCountryChange = (countryName) => {
         setStore(prev => ({

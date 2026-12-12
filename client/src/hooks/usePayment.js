@@ -24,7 +24,12 @@ export const usePayment = () => {
         verifyUrl,
         payload,
         onSuccess,
-        onFailure
+        onFailure,
+        // Called as soon as the gateway reports a payment, before the server confirms it,
+        // so the page can show a "setting things up" state instead of looking frozen.
+        onVerifying,
+        // The page shows its own success screen: skip the generic success toast.
+        silentSuccess = false
     }) => {
         setIsProcessing(true);
         try {
@@ -66,6 +71,7 @@ export const usePayment = () => {
                         color: '#6366f1' // indigo-500
                     },
                     handler: async function (response) {
+                        if (onVerifying) onVerifying();
                         try {
                             // 3. Verify Payment
                             const verifyPayload = {
@@ -86,8 +92,8 @@ export const usePayment = () => {
 
                             const { data: verifyData } = await axios.post(verifyUrl, verifyPayload);
                             
-                            toast.success(verifyData.message || 'Payment successful!');
-                            if (onSuccess) onSuccess(verifyData);
+                            if (!silentSuccess) toast.success(verifyData.message || 'Payment successful!');
+                            if (onSuccess) await onSuccess(verifyData);
                         } catch (err) {
                             console.error('Payment Verification Error:', err);
                             toast.error(err.response?.data?.error || 'Payment verification failed.');

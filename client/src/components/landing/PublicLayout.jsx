@@ -96,7 +96,7 @@ const PublicLayout = ({ children, title, pageKey, fullWidth = false }) => {
                         const hasRealContent = content && typeof content === 'string' && content.replace(/<[^>]*>?/gm, '').trim().length > 0;
                         
                         if (hasRealContent) {
-                            return <div className="max-w-full overflow-x-auto" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(normalizeEditorHtml(content), { ADD_ATTR: ['class', 'style', 'target', 'allow', 'allowfullscreen', 'frameborder', 'scrolling', 'href', 'src', 'alt', 'title'], ADD_TAGS: ['iframe', 'style', 'script'] }) }} />;
+                            return <div className="max-w-full overflow-x-auto" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(normalizeEditorHtml(content), { ADD_ATTR: ['class', 'style', 'target', 'allow', 'allowfullscreen', 'frameborder', 'scrolling', 'href', 'src', 'alt', 'title'], ADD_TAGS: ['iframe', 'style'] }) }} />;
                         }
                         return children;
                     })()}

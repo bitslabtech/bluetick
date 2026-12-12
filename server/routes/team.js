@@ -9,25 +9,69 @@ const Message = require('../models/Message');
 const crypto = require('crypto');
 const logActivity = require('../utils/logger');
 const { Op } = require('sequelize');
-const { isUserOnline } = require('../socket');
+const { isUserOnline, disconnectUser } = require('../socket');
 const { applyPrivacyMask } = require('../utils/privacy');
+const { canManageTeam } = require('../config/permissions');
 
-// GET all team members (Only owner can view)
+const MEMBER_ROLES = ['admin', 'custom', 'editor', 'viewer'];
+
+// Who may manage the team: the owner, or an admin member the owner has not switched off
+// ("Manage team" in the Team editor). For a member, the auth middleware already sets
+// req.user.id to the OWNER's id, so every query below stays inside the owner's team;
+// realId is the person acting. Sends the 403 itself and returns null when refused.
+function teamActor(req, res) {
+    if (!canManageTeam(req.user)) {
+        res.status(403).json({ error: 'Only the account owner, or an admin they allow, can manage the team.', code: 'FORBIDDEN' });
+        return null;
+    }
+    return { ownerId: req.user.id, isOwner: !req.user.parentUserId, actorId: req.user.realId || req.user.id };
+}
+
+// An admin manager may change ordinary members only: never the owner, another admin, or themselves.
+function mayChange(actor, target) {
+    if (actor.isOwner) return true;
+    return String(target.id) !== String(actor.actorId) && String(target.teamRole || '').toLowerCase() !== 'admin';
+}
+
+// Only the owner decides who is an admin and who may manage the team.
+function checkRoleChange(actor, role) {
+    if (!MEMBER_ROLES.includes(String(role))) return 'Choose a valid role.';
+    if (!actor.isOwner && role === 'admin') return 'Only the account owner can make someone an admin.';
+    return null;
+}
+function policyFor(actor, teamPolicy) {
+    if (!teamPolicy || typeof teamPolicy !== 'object') return teamPolicy;
+    if (actor.isOwner) return teamPolicy;
+    const { canManageTeam: _ignored, ...rest } = teamPolicy;
+    return rest;
+}
+
+// Seats come from the OWNER's plan and top-ups, whoever is acting.
+async function seatsFor(req, actor) {
+    const owner = actor.isOwner ? req.user : await User.findByPk(actor.ownerId);
+    const { resolvePlanForUser } = require('../services/accountPlan');
+    const ownerPlan = owner ? await resolvePlanForUser(owner) : null;
+    const planLimit = ownerPlan ? ownerPlan.teamMemberLimit : 0;
+    const topupValid = !!(owner && owner.teamMemberTopupExpiry && new Date(owner.teamMemberTopupExpiry) > new Date());
+    const topupSeats = topupValid ? (owner.extraTopupTeamMembers || 0) : 0;
+    return { planLimit, topupSeats, memberLimit: planLimit + topupSeats, topupExpiry: topupValid ? owner.teamMemberTopupExpiry : null };
+}
+
+// GET all team members (the owner, or an admin allowed to manage the team)
 router.get('/', auth, async (req, res) => {
     try {
-        // Only the actual parent (owner) can list team members
-        if (req.user.parentUserId) {
-            return res.status(403).json({ error: 'Only the account owner can manage the team.' });
-        }
+        const actor = teamActor(req, res);
+        if (!actor) return;
 
         const team = await User.findAll({
             where: {
                 [Op.or]: [
-                    { parentUserId: req.user.id },
+                    // A deleted member keeps parentUserId (history) but is no longer on the team.
+                    { parentUserId: req.user.id, status: { [Op.ne]: 'deleted' } },
                     { id: req.user.id } // Include the owner themselves in the list
                 ]
             },
-            attributes: ['id', 'name', 'email', 'teamRole', 'teamPermissions', 'teamPolicy', 'createdAt', 'lastLogin', 'parentUserId']
+            attributes: ['id', 'name', 'email', 'teamRole', 'teamPermissions', 'teamPolicy', 'createdAt', 'lastLogin', 'parentUserId', 'teamMemberDisabled', 'teamMemberDisabledAt']
         });
 
         // Map online status (safe - socket may not be ready)
@@ -41,21 +85,15 @@ router.get('/', auth, async (req, res) => {
             return memberObj;
         });
 
-        // Get limits for UI display
-        const ownerPlan = await Plan.findOne({ where: { name: req.user.plan } });
-        const planLimit = ownerPlan ? ownerPlan.teamMemberLimit : 0;
-
-        // Add topup seats only if they haven't expired
-        const topupValid = req.user.teamMemberTopupExpiry && new Date(req.user.teamMemberTopupExpiry) > new Date();
-        const topupSeats = topupValid ? (req.user.extraTopupTeamMembers || 0) : 0;
-        const memberLimit = planLimit + topupSeats;
+        // Limits for UI display (top-up seats count only while they haven't expired)
+        const { planLimit, topupSeats, memberLimit, topupExpiry } = await seatsFor(req, actor);
 
         res.json({
             members: teamWithStatus,
             limit: memberLimit,
             planLimit,
             topupSeats,
-            topupExpiry: topupValid ? req.user.teamMemberTopupExpiry : null
+            topupExpiry
         });
     } catch (err) {
         console.error('Fetch team error:', err);
@@ -68,19 +106,17 @@ router.post('/invite', auth, async (req, res) => {
     try {
         const { role = 'viewer', permissions = [], teamPolicy = { inboxVisibility: 'see_all', phonePrivacy: 'visible' } } = req.body;
 
-        // Block sub-members from inviting
-        if (req.user.parentUserId) {
-            return res.status(403).json({ error: 'Only the account owner can invite members.' });
-        }
+        const actor = teamActor(req, res);
+        if (!actor) return;
+        const roleError = checkRoleChange(actor, role);
+        if (roleError) return res.status(403).json({ error: roleError, code: 'FORBIDDEN' });
+        const invitePolicy = policyFor(actor, teamPolicy);
 
-        // Check if user has reached their combined team limit (plan + purchased topup)
-        const ownerPlan = await Plan.findOne({ where: { name: req.user.plan } });
-        const planLimit = ownerPlan ? ownerPlan.teamMemberLimit : 0;
-        const topupValid = req.user.teamMemberTopupExpiry && new Date(req.user.teamMemberTopupExpiry) > new Date();
-        const topupSeats = topupValid ? (req.user.extraTopupTeamMembers || 0) : 0;
-        const memberLimit = planLimit + topupSeats;
+        // Check if the owner has reached their combined team limit (plan + purchased topup)
+        const { memberLimit } = await seatsFor(req, actor);
 
-        const currentMemberCount = await User.count({ where: { parentUserId: req.user.id } });
+        // Deleted members no longer hold a seat.
+        const currentMemberCount = await User.count({ where: { parentUserId: req.user.id, status: { [Op.ne]: 'deleted' } } });
 
         if (currentMemberCount >= memberLimit) {
             return res.status(403).json({ error: `You have reached your team member limit of ${memberLimit} seat${memberLimit !== 1 ? 's' : ''}. Please upgrade your plan or purchase more seats from the Store.` });
@@ -101,7 +137,7 @@ router.post('/invite', auth, async (req, res) => {
         // Encrypt payload (Using a simple base64 for now, for real production you'd use AES or jwt.sign)
         const jwt = require('jsonwebtoken');
         const token = jwt.sign(
-            { parentId: req.user.id, role, permissions, teamPolicy },
+            { parentId: req.user.id, role, permissions, teamPolicy: invitePolicy },
             process.env.JWT_SECRET,
             { expiresIn: '24h' }
         );
@@ -143,29 +179,39 @@ router.post('/join', auth, async (req, res) => {
         const parentUser = await User.findByPk(parentId);
         if (!parentUser) return res.status(404).json({ error: 'Parent account not found.' });
 
-        const ownerPlan = await Plan.findOne({ where: { name: parentUser.plan } });
+        const { resolvePlanForUser } = require('../services/accountPlan');
+        const ownerPlan = await resolvePlanForUser(parentUser);
         const planLimit = ownerPlan ? ownerPlan.teamMemberLimit : 0;
         // Apply topup seats only if still valid
         const topupValid = parentUser.teamMemberTopupExpiry && new Date(parentUser.teamMemberTopupExpiry) > new Date();
         const topupSeats = topupValid ? (parentUser.extraTopupTeamMembers || 0) : 0;
         const memberLimit = planLimit + topupSeats;
-        const currentMemberCount = await User.count({ where: { parentUserId: parentId } });
+        // #45: count the seats and convert the joining user into a member UNDER a per-owner lock, so
+        // two people accepting invites at the same instant can't both slip past the seat limit.
+        const { withAccountLock } = require('../utils/accountLock');
+        const joinResult = await withAccountLock(parentId, async (t) => {
+            const currentMemberCount = await User.count({ where: { parentUserId: parentId, status: { [Op.ne]: 'deleted' } }, transaction: t });
+            if (currentMemberCount >= memberLimit) {
+                return { ok: false, reason: 'limit' };
+            }
+            const member = await User.findByPk(req.user.id, { transaction: t });
+            if (!member) return { ok: false, reason: 'not_found' };
 
-        if (currentMemberCount >= memberLimit) {
+            member.parentUserId = parentId;
+            member.teamRole = role;
+            member.teamPermissions = permissions;
+            if (teamPolicy) {
+                member.teamPolicy = teamPolicy;
+            }
+            await member.save({ transaction: t });
+            return { ok: true, member };
+        });
+
+        if (!joinResult.ok) {
+            if (joinResult.reason === 'not_found') return res.status(404).json({ error: 'Current user not found in DB.' });
             return res.status(403).json({ error: 'The team owner has reached their maximum member limit.' });
         }
-
-        // Apply team status out to the current logged in user
-        const newTeamMember = await User.findByPk(req.user.id);
-        if (!newTeamMember) return res.status(404).json({ error: 'Current user not found in DB.' });
-
-        newTeamMember.parentUserId = parentId;
-        newTeamMember.teamRole = role;
-        newTeamMember.teamPermissions = permissions;
-        if (teamPolicy) {
-            newTeamMember.teamPolicy = teamPolicy;
-        }
-        await newTeamMember.save();
+        const newTeamMember = joinResult.member;
 
         await logActivity(Object.assign({}, req, { user: { id: parentId } }), 'TEAM_MEMBER_JOINED', `User ${newTeamMember.email} joined the team as ${role}.`);
 
@@ -182,16 +228,18 @@ router.get('/:id/stats', auth, async (req, res) => {
         const targetMemberId = req.params.id;
         const ownerId = req.user.id; // always the workspace owner (auth middleware aliases sub-users)
 
-        // Verify authorization: only owner or the user themselves can see this
-        if (req.user.parentUserId && req.user.realId !== targetMemberId) {
+        // Verify authorization: the owner, an admin allowed to manage the team, or the user themselves
+        if (req.user.parentUserId && req.user.realId !== targetMemberId && !canManageTeam(req.user)) {
             return res.status(403).json({ error: 'Unauthorized to view these stats.' });
         }
 
-        // Fetch team member profile info
+        // Fetch team member profile info — only someone on THIS team (the owner or a member)
         const member = await User.findByPk(targetMemberId, {
-            attributes: ['id', 'name', 'email', 'teamRole', 'teamPermissions', 'createdAt', 'lastLogin']
+            attributes: ['id', 'name', 'email', 'teamRole', 'teamPermissions', 'createdAt', 'lastLogin', 'parentUserId']
         });
-        if (!member) return res.status(404).json({ error: 'Member not found.' });
+        if (!member || (String(member.id) !== String(ownerId) && String(member.parentUserId) !== String(ownerId))) {
+            return res.status(404).json({ error: 'Member not found.' });
+        }
 
         // Summary counts (safe against missing createdById column)
         let contactsAdded = 0, templatesCreated = 0, messagesSent = 0;
@@ -291,17 +339,21 @@ router.get('/:id/stats', auth, async (req, res) => {
 // PUT Update a member's role/permissions
 router.put('/:id/permissions', auth, async (req, res) => {
     try {
-        if (req.user.parentUserId) return res.status(403).json({ error: 'Unauthorized.' });
+        const actor = teamActor(req, res);
+        if (!actor) return;
 
         const { role, permissions, teamPolicy } = req.body;
         const targetMember = await User.findOne({ where: { id: req.params.id, parentUserId: req.user.id } });
 
         if (!targetMember) return res.status(404).json({ error: 'Member not found.' });
+        if (!mayChange(actor, targetMember)) return res.status(403).json({ error: 'Only the account owner can change an admin or your own access.', code: 'FORBIDDEN' });
+        const roleError = checkRoleChange(actor, role);
+        if (roleError) return res.status(403).json({ error: roleError, code: 'FORBIDDEN' });
 
         targetMember.teamRole = role;
         targetMember.teamPermissions = permissions;
         if (teamPolicy) {
-            targetMember.teamPolicy = teamPolicy;
+            targetMember.teamPolicy = policyFor(actor, teamPolicy);
         }
         await targetMember.save();
 
@@ -318,20 +370,70 @@ router.put('/:id/permissions', auth, async (req, res) => {
     }
 });
 
-// DELETE Remove a member from the team
-router.delete('/:id', auth, async (req, res) => {
+// PATCH enable/disable a team member — the owner suspends or restores a member's
+// access without removing them from the workspace. Disabled members are blocked at
+// login and on their next request mid-session (see auth.js / middleware/auth.js).
+router.patch('/:id/status', auth, async (req, res) => {
     try {
-        if (req.user.parentUserId) return res.status(403).json({ error: 'Unauthorized.' });
+        const actor = teamActor(req, res);
+        if (!actor) return;
+
+        const { disabled } = req.body;
+        if (typeof disabled !== 'boolean') {
+            return res.status(400).json({ error: 'A boolean "disabled" value is required.' });
+        }
 
         const targetMember = await User.findOne({ where: { id: req.params.id, parentUserId: req.user.id } });
         if (!targetMember) return res.status(404).json({ error: 'Member not found.' });
+        if (!mayChange(actor, targetMember)) return res.status(403).json({ error: 'Only the account owner can disable an admin or yourself.', code: 'FORBIDDEN' });
 
-        // Unlink them, reverting them to a solo Free plan
+        targetMember.teamMemberDisabled = disabled;
+        targetMember.teamMemberDisabledAt = disabled ? new Date() : null;
+        await targetMember.save();
+        // Cut their open live connection too, or it keeps receiving the team's chats.
+        if (disabled) disconnectUser(targetMember.id);
+
+        await logActivity(req, disabled ? 'TEAM_MEMBER_DISABLED' : 'TEAM_MEMBER_ENABLED',
+            `${disabled ? 'Disabled' : 'Enabled'} team member ${targetMember.email}`);
+
+        res.json({
+            msg: `Member ${disabled ? 'disabled' : 'enabled'} successfully.`,
+            member: {
+                id: targetMember.id,
+                email: targetMember.email,
+                teamMemberDisabled: targetMember.teamMemberDisabled,
+                teamMemberDisabledAt: targetMember.teamMemberDisabledAt
+            }
+        });
+    } catch (err) {
+        console.error('Toggle member status error:', err);
+        res.status(500).json({ error: 'Server Error' });
+    }
+});
+
+// DELETE Remove a member from the team
+router.delete('/:id', auth, async (req, res) => {
+    try {
+        const actor = teamActor(req, res);
+        if (!actor) return;
+
+        const targetMember = await User.findOne({ where: { id: req.params.id, parentUserId: req.user.id } });
+        if (!targetMember) return res.status(404).json({ error: 'Member not found.' });
+        if (!mayChange(actor, targetMember)) return res.status(403).json({ error: 'Only the account owner can remove an admin or yourself.', code: 'FORBIDDEN' });
+
+        // No free tier (decision #1): unlink to a solo account with NO active plan.
+        // The save hook clears planId (the 'Free' sentinel resolves to no plan), and
+        // Expired status makes the checkout wall explicit — they must pick a plan
+        // (or a trial, if still eligible) to use the workspace on their own.
         targetMember.parentUserId = null;
         targetMember.teamRole = 'owner';
         targetMember.teamPermissions = [];
-        targetMember.plan = 'Free';
+        targetMember.plan = 'Free';           // canonical no-plan sentinel (planId → null via hook)
+        targetMember.planStatus = 'Expired';
+        targetMember.planExpiry = null;
         await targetMember.save();
+        // Their open live connection is still in this team's room: close it.
+        disconnectUser(targetMember.id);
 
         await logActivity(req, 'TEAM_MEMBER_REMOVED', `Removed ${targetMember.email} from the team.`);
 
@@ -351,7 +453,7 @@ router.get('/for-assign', auth, async (req, res) => {
         const members = await User.findAll({
             where: {
                 [Op.or]: [
-                    { parentUserId: ownerId },
+                    { parentUserId: ownerId, status: { [Op.ne]: 'deleted' } },
                     { id: ownerId } // Include owner themselves
                 ]
             },

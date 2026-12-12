@@ -18,12 +18,9 @@ export default function AIGenerateModal({ isOpen, onClose, onSuccess }) {
         }
 
         setIsLoading(true);
-        const token = localStorage.getItem('token');
         try {
             const res = await axios.post(`${API_BASE}/api/flows/generate-ai`, {
                 prompt
-            }, {
-                headers: { Authorization: `Bearer ${token}` }
             });
 
             if (res.data && res.data.flow) {

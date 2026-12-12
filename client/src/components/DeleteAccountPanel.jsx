@@ -6,7 +6,7 @@ const API = import.meta.env.VITE_API_URL;
 
 /**
  * Danger zone: the owner schedules deletion of the whole workspace. It is purged permanently after
- * a 30-day grace period and can be cancelled until then (same API as the mobile app).
+ * a 90-day grace period and can be cancelled until then (same API as the mobile app).
  */
 export default function DeleteAccountPanel() {
     const { showToast } = useUI();
@@ -21,7 +21,7 @@ export default function DeleteAccountPanel() {
     }, []);
 
     const scheduled = state?.scheduledFor ? new Date(state.scheduledFor) : null;
-    const graceDays = state?.graceDays ?? 30;
+    const graceDays = state?.graceDays ?? 90;
 
     const request = async () => {
         setBusy(true);

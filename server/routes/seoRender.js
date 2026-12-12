@@ -66,7 +66,7 @@ async function getPlans() {
         where: {
             isPublic: true,
             isActive: true,
-            name: { [Op.notIn]: require('../utils/planRules').INTERNAL_PLAN_NAMES },
+            isInternal: { [Op.not]: true }, // exclude internal plans by flag (rename-safe, H6)
         },
         attributes: ['name', 'description', 'price', 'monthlyPrice', 'halfYearlyPrice', 'yearlyPrice', 'currency', 'interval', 'trialDays',
             'taxEnabled', 'taxText', 'messageLimit', 'contactLimit', 'templateLimit', 'teamMemberLimit'],

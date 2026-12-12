@@ -7,6 +7,7 @@ const INTERNAL_PLAN_NAMES = ['System CRM'];
 
 /**
  * Which plans a user may buy or trial.
+ * Archived (inactive) plans can't be bought or renewed by anyone.
  * Hidden (non-public) plans can only be bought by someone renewing the plan they
  * are already on (e.g. an admin-assigned custom plan). The default plan is hidden
  * by design but is what direct sign-ups are sent to checkout for.
@@ -15,9 +16,10 @@ const INTERNAL_PLAN_NAMES = ['System CRM'];
  */
 const isPlanPurchasable = (plan, user) => {
     if (!plan) return false;
-    if (INTERNAL_PLAN_NAMES.includes(plan.name)) return false;
-    if (user && user.plan === plan.name) return true; // renewal of own current plan
+    if (plan.isInternal || INTERNAL_PLAN_NAMES.includes(plan.name)) return false;
     if (plan.isActive === false) return false;
+    // Renewal of the user's own current plan — match by id (rename-safe), then name.
+    if (user && ((user.planId && user.planId === plan.id) || user.plan === plan.name)) return true;
     return !!(plan.isPublic || plan.isDefault);
 };
 

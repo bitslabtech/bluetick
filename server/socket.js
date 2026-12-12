@@ -1,5 +1,6 @@
 const socketIo = require('socket.io');
 const jwt = require('jsonwebtoken');
+const { applyPrivacyMask } = require('./utils/privacy');
 
 let io;
 
@@ -14,40 +15,22 @@ const userRooms = new Map();
 // Socket.IO manages its own CORS layer independently of Express middleware,
 // so we must replicate the logic here to support multiple platform domains
 // (e.g. bluetick.cloud AND onedash.cloud) and custom merchant domains.
-function _isSocketOriginAllowed(origin) {
-    if (!origin) return true; // server-to-server / no-origin — always allow
+const { isPlatformOrigin: _isSocketOriginAllowed } = require('./utils/platformHost');
 
-    try {
-        const { hostname } = new URL(origin);
-        const h = hostname.toLowerCase();
-
-        // Always allow localhost / 127.0.0.1
-        if (h === 'localhost' || h === '127.0.0.1') return true;
-
-        // Allow primary FRONTEND_URL (exact match)
-        const primary = (process.env.FRONTEND_URL || '').toLowerCase();
-        if (primary && origin.toLowerCase() === primary) return true;
-
-        // Allow root domain + all subdomains of PLATFORM_DOMAIN
-        const platformDomain = (process.env.PLATFORM_DOMAIN || '').toLowerCase();
-        if (platformDomain && (h === platformDomain || h.endsWith(`.${platformDomain}`))) return true;
-
-        // EXTRA_CORS_ORIGINS: comma-separated list of additional exact-match origins
-        const extraOrigins = (process.env.EXTRA_CORS_ORIGINS || '')
-            .split(',').map(o => o.trim().toLowerCase()).filter(Boolean);
-        if (extraOrigins.some(o => o === origin.toLowerCase())) return true;
-
-        // EXTRA_PLATFORM_DOMAINS: comma-separated additional platform domains (+ all subdomains)
-        const extraDomains = (process.env.EXTRA_PLATFORM_DOMAINS || '')
-            .split(',').map(d => d.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '')).filter(Boolean);
-        if (extraDomains.some(d => h === d || h.endsWith(`.${d}`))) return true;
-
-        // Built-in dual-domain support (both bluetick.cloud and onedash.cloud)
-        if (h === 'bluetick.cloud' || h.endsWith('.bluetick.cloud')) return true;
-        if (h === 'onedash.cloud' || h.endsWith('.onedash.cloud')) return true;
-    } catch { }
-
-    return false;
+/**
+ * Why a verified token may still not open a live connection — the same account rules the
+ * HTTP auth middleware applies on every request: a deleted or suspended account, a session
+ * ended by "log out everywhere", or a team member their owner has disabled. Without this a
+ * disabled member could keep (or open) a socket and go on receiving the team's live chats.
+ * Returns a short reason, or null when the connection is allowed.
+ */
+function socketRefusal(dbUser, iat) {
+    if (!dbUser) return 'account not found';
+    if (dbUser.status === 'deleted' || dbUser.status === 'suspended') return 'account ' + dbUser.status;
+    if (dbUser.sessionsRevokedAt && typeof iat === 'number'
+        && iat < Math.floor(new Date(dbUser.sessionsRevokedAt).getTime() / 1000)) return 'session ended';
+    if (dbUser.parentUserId && dbUser.teamMemberDisabled) return 'team access disabled';
+    return null;
 }
 
 /**
@@ -64,12 +47,24 @@ async function autoJoinRooms(socket) {
         const userId = socket.user?.id;
         if (!userId) return;
         const User = require('./models/User'); // lazy: avoids a circular import at load time
-        const dbUser = await User.findByPk(userId, { attributes: ['id', 'parentUserId'] });
+        const dbUser = await User.findByPk(userId, { attributes: ['id', 'parentUserId', 'teamRole', 'teamPolicy', 'isAdmin'] });
         if (!dbUser) return;
         const ownerId = dbUser.parentUserId || dbUser.id;
 
         socket.join(userId);
         socket.join(`team_${ownerId}`);
+
+        // Cache the member's identity + privacy policy on socket.data so the live-feed
+        // broadcaster can apply the SAME rules the inbox page uses (#4), without a DB
+        // hit per message. socket.data is the only field fetchSockets() replicates.
+        socket.data.userId = userId;               // the member's OWN id (= Conversation.assignedTo)
+        socket.data.ownerId = ownerId;
+        socket.data.member = {
+            teamRole: dbUser.teamRole,
+            isAdmin: !!dbUser.isAdmin,
+            phonePrivacy: dbUser.teamPolicy?.phonePrivacy || 'visible',
+            inboxVisibility: dbUser.teamPolicy?.inboxVisibility || 'see_all',
+        };
 
         onlineUsers.set(socket.id, userId);
         userRooms.set(socket.id, ownerId);
@@ -115,10 +110,26 @@ const initSocket = (server) => {
         try {
             const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
             socket.user = decoded.user;
-            next();
+            socket.tokenIat = decoded.iat;
         } catch (e) {
-            next(new Error('Invalid token'));
+            return next(new Error('Invalid token'));
         }
+        // Account rules (see socketRefusal). A database hiccup must not take live updates
+        // down for everyone, so only a definite refusal blocks the connection.
+        try {
+            const User = require('./models/User'); // lazy: avoids a circular import at load time
+            const dbUser = await User.findByPk(socket.user?.id, { attributes: ['id', 'status', 'sessionsRevokedAt', 'parentUserId', 'teamMemberDisabled'] });
+            let refusal = socketRefusal(dbUser, socket.tokenIat);
+            // A team member of a closed (deleted or awaiting deletion) workspace is refused too.
+            if (!refusal && dbUser?.parentUserId) {
+                const owner = await User.findByPk(dbUser.parentUserId, { attributes: ['status'] });
+                if (owner && (owner.status === 'deleted' || owner.status === 'suspended')) refusal = 'workspace closed';
+            }
+            if (refusal) return next(new Error('Access denied: ' + refusal));
+        } catch (e) {
+            console.error('[SOCKET] account check failed:', e.message);
+        }
+        next();
     });
 
     io.on('connection', (socket) => {
@@ -174,6 +185,68 @@ const getIo = () => {
     return io;
 };
 
+/**
+ * Emit a new_message to a workspace's TEAM MEMBERS with per-member privacy (#4).
+ *
+ * The owner's own sockets are skipped here — the caller still emits the full payload to
+ * io.to(ownerId). For every other connected member we mirror exactly what the inbox page
+ * (routes/chat.js) does:
+ *   - admins (teamRole 'admin' or platform isAdmin) see everything, unmasked;
+ *   - a member whose inboxVisibility is 'see_assigned' only receives messages for a
+ *     conversation assigned to THEM (Conversation.assignedTo === their own id);
+ *   - phone numbers are masked per the member's phonePrivacy ('masked' / 'blurred').
+ *
+ * payload is { conversation, message }. Best-effort: never throws.
+ */
+async function emitNewMessageToTeam(ownerId, payload) {
+    if (!io || !ownerId || !payload) return;
+    let sockets;
+    try {
+        sockets = await io.in(`team_${ownerId}`).fetchSockets();
+    } catch (e) {
+        return; // socket layer not ready — the page's fallback refresh covers it
+    }
+    const assignedTo = payload.conversation?.assignedTo;
+    for (const s of sockets) {
+        try {
+            const uid = s.data?.userId;
+            if (!uid || uid === ownerId) continue; // owner is served via their personal room
+            const m = s.data?.member || {};
+            const privileged = m.isAdmin || m.teamRole === 'admin';
+
+            if (!privileged) {
+                // Visibility: a 'see_assigned' member only sees chats assigned to them.
+                if ((m.inboxVisibility || 'see_all') === 'see_assigned'
+                    && String(assignedTo || '') !== String(uid)) {
+                    continue;
+                }
+            }
+
+            let out = payload;
+            if (!privileged && m.phonePrivacy && m.phonePrivacy !== 'visible') {
+                const pseudoUser = { parentUserId: ownerId, isAdmin: false, teamPolicy: { phonePrivacy: m.phonePrivacy } };
+                out = {
+                    ...payload,
+                    conversation: applyPrivacyMask(payload.conversation, pseudoUser),
+                    message: applyPrivacyMask(payload.message, pseudoUser),
+                };
+            }
+            s.emit('new_message', out);
+        } catch (_) { /* one bad socket must not stop the rest */ }
+    }
+}
+
+/**
+ * Close every live connection a user has open (each socket sits in the user's personal
+ * room). Used when their access ends mid-session — a team member disabled or removed, an
+ * account deleted — so they stop receiving the workspace's live chats at once instead of
+ * at their next page load. Best-effort: never throws.
+ */
+function disconnectUser(userId) {
+    if (!io || !userId) return;
+    try { io.in(String(userId)).disconnectSockets(true); } catch (e) { /* socket layer not ready */ }
+}
+
 // Helper function to check if a specific user is currently online
 const isUserOnline = (userId) => {
     // Check if the userId exists as a value in our Map
@@ -183,4 +256,4 @@ const isUserOnline = (userId) => {
     return false;
 };
 
-module.exports = { initSocket, getIo, isUserOnline };
+module.exports = { initSocket, getIo, isUserOnline, emitNewMessageToTeam, disconnectUser, socketRefusal };

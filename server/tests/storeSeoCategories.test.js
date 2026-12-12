@@ -8,7 +8,12 @@ let mockRows = [];
 let mockProduct = null;
 jest.mock('../config/database', () => ({ sequelize: { where: () => ({}), cast: () => ({}), col: () => ({}) } }));
 jest.mock('../models/User', () => ({ findByPk: async () => ({ plan: 'Pro', planStatus: 'Active' }) }));
-jest.mock('../models/Plan', () => ({ findOne: async () => ({ allowWaStore: true }) }));
+jest.mock('../models/Plan', () => ({
+    findOne: async () => ({ allowWaStore: true }),
+    findByPk: async () => null,
+    // getAccountPlan's resolver resolves the owner's plan by name when no planId.
+    findAll: async () => ([{ id: 'p-pro', name: 'Pro', aliases: [], allowWaStore: true }]),
+}));
 jest.mock('../models/WaProduct', () => ({
     findOne: async ({ where }) => (where.category ? (where.category === 'Honey' ? { id: 'x' } : null) : mockProduct),
     findAll: async () => [],

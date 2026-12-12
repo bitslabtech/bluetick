@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { useOutletContext, useNavigate, useParams } from 'react-router-dom';
 import axios from 'axios';
+import { useLatest } from '../../../utils/useLatest';
 import toast from 'react-hot-toast';
 import { ReceiptText, Plus, Settings, Search, Eye, Pencil, Copy, Download, Trash2, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 import StatusBadge from './StatusBadge';
@@ -32,19 +33,23 @@ export default function QuotationList() {
         return () => clearTimeout(t);
     }, [search]);
 
+    const listRequest = useLatest();
     const load = useCallback(async () => {
+        const isLatest = listRequest.next();
         setLoading(true);
         try {
             const res = await axios.get(quotationsUrl(storeId), { params: { status: status || undefined, q: q || undefined, from: from || undefined, to: to || undefined, page, limit: 20 } });
+            if (!isLatest()) return;
             setRows(res.data.quotations || []);
             setTotalPages(res.data.totalPages || 1);
             setTotal(res.data.total || 0);
         } catch (err) {
+            if (!isLatest()) return;
             toast.error(apiError(err, 'Failed to load quotations'));
         } finally {
-            setLoading(false);
+            if (isLatest()) setLoading(false);
         }
-    }, [storeId, status, q, from, to, page]);
+    }, [storeId, status, q, from, to, page, listRequest]);
 
     useEffect(() => { load(); }, [load]);
 

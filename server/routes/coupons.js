@@ -6,6 +6,23 @@ const Coupon = require('../models/Coupon');
 const User = require('../models/User');
 const Transaction = require('../models/Transaction');
 
+// M1: keep applicablePlanIds in step with applicablePlans (names) on save, so a
+// coupon's plan restriction survives a plan rename — reads check ids first and
+// fall back to names for coupons that predate this. Only runs when the caller
+// actually sends applicablePlans (an array); an unset field is left untouched.
+async function syncApplicablePlanIds(body) {
+    if (!body || !Array.isArray(body.applicablePlans)) return body;
+    try {
+        const Plan = require('../models/Plan');
+        const { planIdOf } = require('../services/planIds');
+        const plans = await Plan.findAll({ attributes: ['id', 'name', 'aliases'], raw: true });
+        body.applicablePlanIds = body.applicablePlans.map(n => planIdOf(n, plans)).filter(Boolean);
+    } catch (e) {
+        console.error('[coupons] applicablePlanIds sync skipped:', e.message);
+    }
+    return body;
+}
+
 // Custom Admin Middleware for Coupons
 const checkAdmin = async (req, res, next) => {
     try {
@@ -38,6 +55,7 @@ router.get('/', checkAdmin, async (req, res) => {
 // CREATE a new coupon
 router.post('/', checkAdmin, async (req, res) => {
     try {
+        await syncApplicablePlanIds(req.body);
         const newCoupon = await Coupon.create(req.body);
         res.status(201).json(newCoupon);
     } catch (err) {
@@ -58,6 +76,7 @@ router.put('/:id', checkAdmin, async (req, res) => {
         delete updates.id;
         delete updates.createdAt;
         delete updates.updatedAt;
+        await syncApplicablePlanIds(updates);
         await coupon.update(updates);
         res.json(coupon);
     } catch (err) {
@@ -88,7 +107,7 @@ router.delete('/:id', checkAdmin, async (req, res) => {
 // VALIDATE a coupon before purchase
 router.post('/validate', async (req, res) => {
     try {
-        const { code, planName, planPrice, isUpgrade, interval } = req.body;
+        const { code, planName, planId, planPrice, isUpgrade, interval } = req.body;
         if (!code) return res.status(400).json({ error: 'Coupon code is required.' });
 
         const coupon = await Coupon.findOne({ where: { code: code.toUpperCase() } });
@@ -127,8 +146,19 @@ router.post('/validate', async (req, res) => {
             return res.status(400).json({ error: 'This coupon has reached its maximum usage limit.' });
         }
 
-        // 3. Check Applicable Plans
-        if (coupon.applicablePlans && coupon.applicablePlans.length > 0) {
+        // 3. Check Applicable Plans — id-first (rename-safe, M1), name as fallback
+        //    for coupons saved before applicablePlanIds existed.
+        if (coupon.applicablePlanIds && coupon.applicablePlanIds.length > 0) {
+            let targetPlanId = planId || null;
+            if (!targetPlanId && planName) {
+                const Plan = require('../models/Plan');
+                const p = await Plan.findOne({ where: { name: planName } });
+                targetPlanId = p ? p.id : null;
+            }
+            if (!targetPlanId || !coupon.applicablePlanIds.includes(targetPlanId)) {
+                return res.status(400).json({ error: `This coupon is not valid for the ${planName} plan.` });
+            }
+        } else if (coupon.applicablePlans && coupon.applicablePlans.length > 0) {
             if (!coupon.applicablePlans.includes(planName)) {
                 return res.status(400).json({ error: `This coupon is not valid for the ${planName} plan.` });
             }

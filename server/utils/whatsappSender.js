@@ -3,6 +3,7 @@ const ChatMessage = require('../models/ChatMessage');
 const Contact = require('../models/Contact');
 const { getIo } = require('../socket');
 const outbound = require('../services/outbound');
+const { buildTemplateData, mediaFromPayload } = require('./inboxRecord');
 
 /**
  * Sends a WhatsApp message through the outbound gateway and logs it to the Live Inbox.
@@ -20,7 +21,8 @@ async function sendWhatsAppAndLog({
     payload,
     summaryBody, // String used for preview in inbox (e.g. "Sent document: Invoice.pdf" or the text body)
     source = 'store_order', // key from services/outbound/sources.js
-    refs = {}
+    refs = {},
+    mediaUrl = null // file to show in the inbox when the payload sends it by media id (no link)
 }) {
     const cleanPhone = String(toPhone).replace(/\D/g, '');
 
@@ -47,8 +49,28 @@ async function sendWhatsAppAndLog({
         credentials: metaPhoneNumberId && metaAccessToken ? { phoneNumberId: metaPhoneNumberId, token: metaAccessToken } : null
     });
 
-    // 3. Log to the inbox (failed sends too, with the reason)
-    const body = summaryBody || 'Sent an outbound message';
+    // 3. Log to the inbox (failed sends too, with the reason), with the file the customer got
+    let body = summaryBody || 'Sent an outbound message';
+    let templateData = null;
+    let inboxMediaUrl = null;
+    if (type === 'template' && payload.template) {
+        try {
+            const built = await buildTemplateData({
+                ownerId: userId,
+                templateName: payload.template.name,
+                languageCode: payload.template.language?.code,
+                components: payload.template.components
+            });
+            templateData = built.templateData;
+            if (!summaryBody && built.bodyText) body = built.bodyText;
+        } catch (_) {
+            templateData = { name: payload.template.name, components: [] };
+        }
+    } else {
+        const media = mediaFromPayload(payload);
+        inboxMediaUrl = mediaUrl || media.mediaUrl;
+        if (!summaryBody && (media.fileName || media.caption)) body = media.fileName || media.caption;
+    }
     const outMsg = await ChatMessage.create({
         conversationId: conversation.id,
         messageId: sent.wamid || null,
@@ -59,7 +81,8 @@ async function sendWhatsAppAndLog({
         errorMessage: sent.ok ? null : (sent.friendly || sent.error),
         source,
         timestamp: new Date(),
-        templateData: type === 'template' && payload.template ? { templateName: payload.template.name } : null
+        mediaUrl: inboxMediaUrl,
+        templateData
     });
 
     conversation.lastMessage = body;

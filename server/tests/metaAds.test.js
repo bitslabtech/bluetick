@@ -1,13 +1,16 @@
-const request = require('supertest');
 const express = require('express');
-const { MetaAdCampaign } = require('../models/MetaAdCampaign');
-const { User } = require('../models/User');
 const metaAdsStateMachine = require('../utils/metaAdsStateMachine');
 const metaAdsPublisher = require('../utils/metaAdsPublisher');
 
-// Mock dependencies
-jest.mock('../models/MetaAdCampaign');
-jest.mock('../models/User');
+// Mock dependencies with factory mocks that return a bare stub WITHOUT loading the real
+// module. Auto-mocking (jest.mock('../models/User')) would still `require` the real User.js
+// to introspect it; that file's module-scope association wiring requires ./ActivityLog, which
+// requires ./User back and receives the mock (a non-Model) -> "belongsTo called with something
+// that's not a subclass of Sequelize.Model". Production load order resolves that cycle fine
+// (module.exports = User is set before the associations run); only the automock breaks it.
+// These tests never touch the real models, so a stub is enough.
+jest.mock('../models/MetaAdCampaign', () => ({ MetaAdCampaign: {} }));
+jest.mock('../models/User', () => ({ User: {} }));
 jest.mock('../utils/metaAdsPublisher');
 
 // Basic setup to test routes
@@ -16,18 +19,19 @@ app.use(express.json());
 
 // Dummy route testing state machine separately
 describe('Meta Ads State Machine', () => {
-  it('should allow transition from DRAFT to ACTIVE', () => {
-    const result = metaAdsStateMachine.canTransition('DRAFT', 'ACTIVE');
+  // State names are capitalised in metaAdsStateMachine.js ('Draft'/'Active'/'Paused'), not upper case.
+  it('should allow transition from Draft to Active', () => {
+    const result = metaAdsStateMachine.canTransition('Draft', 'Active');
     expect(result).toBe(true);
   });
 
-  it('should prevent transition from DRAFT to PAUSED', () => {
-    const result = metaAdsStateMachine.canTransition('DRAFT', 'PAUSED');
+  it('should prevent transition from Draft to Paused', () => {
+    const result = metaAdsStateMachine.canTransition('Draft', 'Paused');
     expect(result).toBe(false);
   });
 
-  it('should allow transition from ACTIVE to PAUSED', () => {
-    const result = metaAdsStateMachine.canTransition('ACTIVE', 'PAUSED');
+  it('should allow transition from Active to Paused', () => {
+    const result = metaAdsStateMachine.canTransition('Active', 'Paused');
     expect(result).toBe(true);
   });
 });
@@ -37,18 +41,19 @@ describe('Meta Ads Publish Logic (Mocked)', () => {
     jest.clearAllMocks();
   });
 
-  it('metaAdsPublisher.publishCampaign returns adId on success', async () => {
-    metaAdsPublisher.publishCampaign.mockResolvedValue('ad_123456');
+  // The publisher exports publishCampaignToMeta (not publishCampaign).
+  it('publishCampaignToMeta returns adId on success', async () => {
+    metaAdsPublisher.publishCampaignToMeta.mockResolvedValue('ad_123456');
 
-    const adId = await metaAdsPublisher.publishCampaign(1, {}, 'dummy_token', '123');
+    const adId = await metaAdsPublisher.publishCampaignToMeta(1, {}, 'dummy_token', '123');
     expect(adId).toBe('ad_123456');
-    expect(metaAdsPublisher.publishCampaign).toHaveBeenCalledTimes(1);
+    expect(metaAdsPublisher.publishCampaignToMeta).toHaveBeenCalledTimes(1);
   });
 
-  it('metaAdsPublisher.publishCampaign throws an error on failure', async () => {
-    metaAdsPublisher.publishCampaign.mockRejectedValue(new Error('Meta API Error'));
+  it('publishCampaignToMeta throws an error on failure', async () => {
+    metaAdsPublisher.publishCampaignToMeta.mockRejectedValue(new Error('Meta API Error'));
 
-    await expect(metaAdsPublisher.publishCampaign(1, {}, 'dummy_token', '123'))
+    await expect(metaAdsPublisher.publishCampaignToMeta(1, {}, 'dummy_token', '123'))
       .rejects
       .toThrow('Meta API Error');
   });
