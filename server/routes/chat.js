@@ -1,4 +1,5 @@
 const express = require('express');
+const { buildTemplateData } = require('../utils/inboxRecord');
 const router = express.Router();
 const { Op } = require('sequelize');
 const Conversation = require('../models/Conversation');
@@ -651,79 +652,14 @@ router.post('/send/template', async (req, res) => {
             Contact.update({ phone: metaRes.contacts[0].wa_id }, { where: { phone: oldPhone, userId: ownerId } }).catch(e => console.error(e));
         }
 
-        // Build rich renderer-friendly templateData from the template DB record
+        // Build rich renderer-friendly templateData (header media, filled-in body, footer, buttons)
         let richTemplateComponents = [];
         try {
-            // Try to look up by templateId or by name+userId
             const template = templateId
                 ? await Template.findOne({ where: { id: templateId, userId: ownerId } })
-                : await Template.findOne({ where: { name: templateName, userId: ownerId } });
-
-            if (template) {
-                // Helper: resolve {{N}} placeholders from sent components array
-                const resolveBody = (rawText, sentComponents) => {
-                    if (!rawText) return rawText;
-                    const bodyComp = (sentComponents || []).find(c => c.type === 'body');
-                    if (!bodyComp || !Array.isArray(bodyComp.parameters)) return rawText;
-                    let text = rawText;
-                    bodyComp.parameters.forEach((p, i) => {
-                        text = text.replace(new RegExp(`\\{\\{${i + 1}\\}\\}`, 'g'), p.text || '');
-                    });
-                    return text;
-                };
-
-                if (template.archetype === 'carousel' && Array.isArray(template.cards) && template.cards.length > 0) {
-                    if (template.content) {
-                        // Resolve main body variables from the sent components
-                        const resolvedBody = resolveBody(template.content, components);
-                        richTemplateComponents.push({ type: 'BODY', text: resolvedBody });
-                    }
-                    richTemplateComponents.push({
-                        type: 'CAROUSEL',
-                        cards: template.cards.map((card, cardIdx) => {
-                            const cardComps = [];
-                            if (card.headerType && card.headerType !== 'NONE') {
-                                const lUrl = (localUrls || {})[`card_${cardIdx}_headerLocalUrl`] || null;
-                                cardComps.push({ type: 'HEADER', format: card.headerType, localUrl: lUrl });
-                            }
-                            if (card.content) {
-                                // Find this card's sent component block to resolve its body vars
-                                const carouselComp = (components || []).find(c => c.type === 'carousel');
-                                const cardBlock = carouselComp?.cards?.find(cc => cc.card_index === cardIdx);
-                                const resolvedCardBody = resolveBody(card.content, cardBlock?.components || []);
-                                cardComps.push({ type: 'BODY', text: resolvedCardBody });
-                            }
-                            if (card.buttons && card.buttons.length > 0) {
-                                cardComps.push({ type: 'BUTTONS', buttons: card.buttons });
-                            }
-                            return { components: cardComps };
-                        })
-                    });
-                } else {
-                    // Standard template — include all parts for rich rendering in chat history
-                    if (template.headerType && template.headerType !== 'NONE') {
-                        const lUrl = (localUrls || {}).std_headerLocalUrl || null;
-                        richTemplateComponents.push({
-                            type: 'HEADER',
-                            format: template.headerType.toUpperCase(),
-                            text: template.headerType.toUpperCase() === 'TEXT' ? (template.headerContent || '') : undefined,
-                            localUrl: lUrl
-                        });
-                    }
-                    if (template.content) {
-                        // Resolve body variables from sent components
-                        const resolvedBody = resolveBody(template.content, components);
-                        richTemplateComponents.push({ type: 'BODY', text: resolvedBody });
-                    }
-                    if (template.footer) richTemplateComponents.push({ type: 'FOOTER', text: template.footer });
-                    if (template.buttons && template.buttons.length > 0) {
-                        richTemplateComponents.push({ type: 'BUTTONS', buttons: template.buttons });
-                    }
-                }
-            } else {
-                // Fallback: store whatever components were passed
-                richTemplateComponents = components || [];
-            }
+                : null;
+            const built = await buildTemplateData({ ownerId, templateName, languageCode, components, localUrls, template });
+            richTemplateComponents = built.templateData.components;
         } catch (lookupErr) {
             console.error('[CHAT] Template lookup for rich templateData failed:', lookupErr.message);
             richTemplateComponents = components || [];

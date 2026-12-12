@@ -1000,7 +1000,8 @@ class FlowRunner {
             to: this.conversation.phoneNumber,
             ...mediaPayload
         };
-        await this.dispatchToMeta(payload, caption || 'Media', mediaType, { mediaUrl });
+        const logBody = mediaType === 'document' ? (filename || caption || 'Document') : (caption || 'Media');
+        await this.dispatchToMeta(payload, logBody, mediaType, { mediaUrl });
     }
 
     async sendWhatsAppLocationRequest(bodyText) {

@@ -921,7 +921,8 @@ async function sendWhatsAppInvoiceHelper(store, user, order, customerName, custo
                     caption: `Hi ${customerName},\n\nThank you for your purchase at ${store.name}! Attached is your invoice for Order ${order.orderNumber}.`
                 }
             },
-            summaryBody: `Sent document: Invoice_${order.orderNumber}.pdf`,
+            summaryBody: `Invoice_${order.orderNumber}.pdf`,
+            mediaUrl: `/uploads/invoices/${fileName}`,
             source: 'store_invoice',
             refs: { refType: 'order', refId: order.id }
         });

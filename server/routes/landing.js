@@ -663,16 +663,23 @@ Extract the phone number starting with the country code (e.g. +1234567890) and s
                                 credentials: { token: ownerSettings.metaAccessToken, phoneNumberId: ownerSettings.metaPhoneNumberId }
                             }).then(r => r.data || {}).then(async (data) => {
                                 if (data.messages && data.messages[0]) {
+                                    const { buildTemplateData } = require('../utils/inboxRecord');
+                                    const built = await buildTemplateData({
+                                        ownerId: primaryOwnerId,
+                                        templateName: template.name,
+                                        languageCode: template.language,
+                                        components: payload.template.components,
+                                        template
+                                    });
                                     await ChatMessage.create({
-                                        userId: primaryOwnerId,
                                         conversationId: conversation.id,
                                         messageId: data.messages[0].id,
-                                        from: ownerSettings.metaPhoneNumberId,
-                                        to: phone,
                                         type: 'template',
-                                        text: `[System]: Auto-triggered template "${template.name}" via AI Chatbot Lead Capture.`,
-                                        direction: 'outbound',
+                                        body: built.bodyText || `Template: ${template.name}`,
+                                        templateData: built.templateData,
+                                        direction: 'OUTBOUND',
                                         status: 'sent',
+                                        source: 'landing',
                                         timestamp: new Date()
                                     });
                                 }

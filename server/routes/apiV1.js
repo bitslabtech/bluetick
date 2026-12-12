@@ -1,4 +1,5 @@
 const express = require('express');
+const { buildTemplateData } = require('../utils/inboxRecord');
 const router = express.Router();
 const apiAuth = require('../middleware/apiAuth');
 const apiRateLimiter = require('../middleware/apiRateLimiter');
@@ -338,12 +339,11 @@ router.post('/messages/template', async (req, res) => {
         };
         const metaRes = await sendToMeta(settings, payload);
 
-        // 5. Build rich template data for dashboard rendering
-        let richTemplateComponents = components;
+        // 5. Build rich template data for dashboard rendering (header media, filled-in body, buttons)
+        let richTemplateComponents = [];
         try {
-            const template = await Template.findOne({ where: { name: templateName, userId: ownerId } });
-            if (template) richTemplateComponents = [{ type: 'BODY', text: template.content || templateName }];
-        } catch(e) { }
+            richTemplateComponents = (await buildTemplateData({ ownerId, templateName, languageCode, components })).templateData.components;
+        } catch (e) { }
 
         // 6. Save Message
         const msg = await ChatMessage.create({
@@ -481,11 +481,10 @@ router.post('/messages/bulk', async (req, res) => {
         // Load limits once
         const limits = await getUserPlanLimits(ownerId);
 
-        // Load rich template data once (for dashboard display)
-        let richBodyText = templateName;
+        // Load the template once (for dashboard display)
+        let template = null;
         try {
-            const template = await Template.findOne({ where: { name: templateName, userId: ownerId } });
-            if (template) richBodyText = template.content || templateName;
+            template = await Template.findOne({ where: { name: templateName, userId: ownerId } });
         } catch(e) {}
 
         const results = [];
@@ -537,11 +536,7 @@ router.post('/messages/bulk', async (req, res) => {
                     direction: 'OUTBOUND',
                     type: 'template',
                     body: `Template: ${templateName}`,
-                    templateData: {
-                        name: templateName,
-                        language: languageCode,
-                        components: [{ type: 'BODY', text: richBodyText }]
-                    },
+                    templateData: (await buildTemplateData({ ownerId, templateName, languageCode, components, template })).templateData,
                     status: 'sent',
                     timestamp: new Date()
                 });

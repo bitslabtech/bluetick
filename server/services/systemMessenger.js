@@ -3,6 +3,7 @@ const SystemConfig = require('../models/SystemConfig');
 const User = require('../models/User');
 const Settings = require('../models/Settings');
 const outbound = require('./outbound');
+const { buildTemplateData } = require('../utils/inboxRecord');
 
 /**
  * Variable map: each event's ordered variable keys that get injected into
@@ -139,47 +140,18 @@ const sendSystemMessage = async (to, type, payload, opts = {}) => {
             if (type === 'text') {
                 msgBody = payload.body;
             } else if (type === 'template') {
-                const bodyComp = (payload.components || []).find(c => c.type === 'body');
-                const bodyParams = bodyComp?.parameters || [];
-
-                // Try to fetch the actual template body text from the local DB
-                // so we can substitute {{1}}, {{2}}, {{3}} with real values
-                let resolvedBodyText = '';
-                try {
-                    const Template = require('../models/Template');
-                    const tpl = await Template.findOne({ where: { name: payload.templateName, userId: linkedAdminId } });
-                    if (tpl && tpl.content) {
-                        // Replace {{1}}, {{2}}, ... with the actual sent parameter values
-                        resolvedBodyText = tpl.content.replace(/\{\{(\d+)\}\}/g, (_, num) => {
-                            const idx = parseInt(num, 10) - 1;
-                            return bodyParams[idx]?.text || `{{${num}}}`;
-                        });
-                    }
-                } catch (tplErr) {
-                    // Template lookup failed — fall back silently
-                }
-
-                // Fallback if template not found locally
-                if (!resolvedBodyText) {
-                    resolvedBodyText = bodyParams.map(p => p.text || '').join(' | ');
-                }
-
-                msgBody = resolvedBodyText || `Template: ${payload.templateName}`;
-
-                // Build templateData in the format the inbox renderer expects
-                templateData = {
-                    name: payload.templateName,
-                    language: payload.languageCode || 'en',
-                    components: [
-                        {
-                            type: 'BODY',
-                            text: resolvedBodyText
-                        }
-                    ]
-                };
+                // Header media (e.g. the invoice PDF), filled-in body, footer and buttons
+                const built = await buildTemplateData({
+                    ownerId: linkedAdminId,
+                    templateName: payload.templateName,
+                    languageCode: payload.languageCode,
+                    components: payload.components
+                });
+                templateData = built.templateData;
+                msgBody = built.bodyText || `Template: ${payload.templateName}`;
             }
 
-            await ChatMessage.create({
+            const logged = await ChatMessage.create({
                 conversationId: conversation.id,
                 messageId: res.data?.messages?.[0]?.id || `sys_${Date.now()}`,
                 direction: 'OUTBOUND',
@@ -193,6 +165,7 @@ const sendSystemMessage = async (to, type, payload, opts = {}) => {
             conversation.lastMessage = msgBody;
             conversation.lastMessageAt = new Date();
             await conversation.save();
+            try { require('../socket').getIo().to(linkedAdminId).emit('new_message', { conversation, message: logged }); } catch (_) { /* socket optional */ }
 
         } catch (dbErr) {
             console.error('System Messenger: Failed to log message to DB:', dbErr.message);

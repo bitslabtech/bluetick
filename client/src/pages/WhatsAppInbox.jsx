@@ -1755,12 +1755,33 @@ const WhatsAppInbox = () => {
                                                                                 )}
                                                                             </div>
                                                                         )}
-                                                                        {!carousel && header?.format === 'DOCUMENT' && (
-                                                                            <div className="flex items-center gap-2 bg-black/5 dark:bg-white/5 rounded-lg px-3 py-2 mb-2">
-                                                                                <FileText className="w-6 h-6 text-red-400 shrink-0" />
-                                                                                <span className="text-xs font-medium text-slate-700 dark:text-slate-200">Document</span>
-                                                                            </div>
-                                                                        )}
+                                                                        {!carousel && header?.format === 'DOCUMENT' && (() => {
+                                                                            const docLabel = header.filename || 'Document';
+                                                                            const docInner = (
+                                                                                <>
+                                                                                    <FileText className="w-6 h-6 text-red-400 shrink-0" />
+                                                                                    <span className="text-xs font-medium text-slate-700 dark:text-slate-200 truncate flex-1">{docLabel}</span>
+                                                                                    {header.localUrl && (
+                                                                                        <svg xmlns="http://www.w3.org/2000/svg" className="w-3.5 h-3.5 text-slate-400 group-hover/hdoc:text-indigo-500 transition-colors shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                                                                                    )}
+                                                                                </>
+                                                                            );
+                                                                            return header.localUrl ? (
+                                                                                <a
+                                                                                    href={header.localUrl.startsWith('/uploads') ? `${API_BASE}${header.localUrl}` : header.localUrl}
+                                                                                    target="_blank"
+                                                                                    rel="noopener noreferrer"
+                                                                                    title={`Open ${docLabel}`}
+                                                                                    className="group/hdoc flex items-center gap-2 bg-black/5 dark:bg-white/5 hover:bg-black/10 dark:hover:bg-white/10 rounded-lg px-3 py-2 mb-2 transition-colors min-w-0"
+                                                                                >
+                                                                                    {docInner}
+                                                                                </a>
+                                                                            ) : (
+                                                                                <div className="flex items-center gap-2 bg-black/5 dark:bg-white/5 rounded-lg px-3 py-2 mb-2 min-w-0">
+                                                                                    {docInner}
+                                                                                </div>
+                                                                            );
+                                                                        })()}
 
                                                                         {/* Body text */}
                                                                         {body?.text && (
