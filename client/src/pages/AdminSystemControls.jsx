@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import TrialBanner from '../components/TrialBanner';
+import LogHistory from '../components/LogHistory';
 import axios from 'axios';
 import {
     Activity, Shield, Server, Zap, Terminal,
@@ -835,6 +836,9 @@ const AdminSystemControls = () => {
                                 {logs || "No logs available..."}
                             </div>
                         </div>
+
+                        {/* Saved log files, by day */}
+                        <LogHistory />
 
                         {/* Quick Diagnostics */}
                         <div className="bg-white dark:bg-surface-dark border border-slate-200 dark:border-white/5 rounded-2xl p-4 md:p-6 shadow-sm">

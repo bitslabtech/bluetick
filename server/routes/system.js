@@ -11,6 +11,7 @@ const { sequelize } = require('../config/database');
 
 const axios = require('axios');
 const logActivity = require('../utils/logger'); // Import Logger
+const logFiles = require('../utils/logFiles');
 
 // Middleware: Ensure Super Admin (skipped for now, using standard admin)
 const superAdmin = [auth, admin];
@@ -343,6 +344,40 @@ router.get('/crm-data', superAdmin, async (req, res) => {
     }
 });
 
+// @route   GET /api/system/logs/files
+// @desc    Saved log files (live, one per day for 7 days, crash log), newest first
+router.get('/logs/files', superAdmin, (req, res) => {
+    try {
+        res.json({ files: logFiles.listLogFiles() });
+    } catch (err) {
+        console.error('Log files list error:', err.message);
+        res.status(500).json({ error: 'Could not list log files' });
+    }
+});
+
+// @route   GET /api/system/logs/file?name=&level=all|warn|error&q=&lines=
+// @desc    Last matching lines of one log file (read-only)
+router.get('/logs/file', superAdmin, (req, res) => {
+    try {
+        const { name, level, q, lines } = req.query;
+        if (!logFiles.isValidName(name)) return res.status(400).json({ error: 'Unknown log file' });
+        const out = logFiles.readLogFile(name, { level, q, lines });
+        if (!out) return res.status(404).json({ error: 'Log file not found' });
+        res.json(out);
+    } catch (err) {
+        console.error('Log file read error:', err.message);
+        res.status(500).json({ error: 'Could not read log file' });
+    }
+});
+
+// @route   GET /api/system/logs/download?name=
+// @desc    Download one whole log file
+router.get('/logs/download', superAdmin, (req, res) => {
+    const full = logFiles.resolveLogFile(req.query.name);
+    if (!full) return res.status(404).json({ error: 'Log file not found' });
+    res.download(full, req.query.name);
+});
+
 // @route   GET /api/system/diagnostics
 // @desc    Get system health, queue stats, and logs
 router.get('/diagnostics', superAdmin, async (req, res) => {
@@ -363,7 +398,7 @@ router.get('/diagnostics', superAdmin, async (req, res) => {
         // 3. Logs (Read last X lines of server log if exists)
         let logs = 'No log file found.';
         const logLinesCount = parseInt(req.query.lines) || 50;
-        const logPath = path.join(__dirname, '../logs/server.log');
+        const logPath = path.join(require('../utils/logFiles').getLogsDir(), 'server.log');
         if (fs.existsSync(logPath)) {
             const data = fs.readFileSync(logPath, 'utf8');
             const lines = data.split('\n');
