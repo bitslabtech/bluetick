@@ -16,6 +16,7 @@ const { getUserPlanLimits, checkLimit, getMonthlyMessageCount, getQuickReplyCoun
 const { getIo } = require('../socket');
 const { applyPrivacyMask } = require('../utils/privacy');
 const Contact = require('../models/Contact');
+const { findOrCreateRow } = require('../utils/findOrCreateRow');
 const ContactFlowState = require('../models/ContactFlowState');
 const { isWhatsAppApiNumber, API_TO_API_ERROR } = require('../utils/apiNumberGuard');
 
@@ -535,20 +536,19 @@ router.post('/conversations/:id/contact/groups', async (req, res) => {
 
         if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
 
-        let contact = await Contact.findOne({
-            where: { phone: conversation.phoneNumber, userId: ownerId }
-        });
-
-        if (!contact) {
-            // Auto-create contact if it doesn't exist
-            contact = await Contact.create({
+        // Auto-create the contact if it doesn't exist
+        const [contact, contactCreated] = await findOrCreateRow(Contact, {
+            where: { phone: conversation.phoneNumber, userId: ownerId },
+            defaults: {
                 name: conversation.contactName || conversation.phoneNumber,
                 phone: conversation.phoneNumber,
                 tags: tags || [],
                 userId: ownerId,
                 createdById: req.user.realId || req.user.id
-            });
-        } else {
+            }
+        });
+
+        if (!contactCreated) {
             contact.tags = tags || [];
             await contact.save();
         }
@@ -590,10 +590,10 @@ router.post('/send/template', async (req, res) => {
                 return res.status(400).json({ error: 'phoneNumber is required to start a new conversation.' });
             }
             // Try to find an existing conversation with this phone number first
-            conversation = await Conversation.findOne({ where: { phoneNumber, userId: ownerId } });
-            if (!conversation) {
-                // Create a brand-new conversation row
-                conversation = await Conversation.create({
+            let convCreated;
+            [conversation, convCreated] = await findOrCreateRow(Conversation, {
+                where: { phoneNumber, userId: ownerId },
+                defaults: {
                     userId: ownerId,
                     phoneNumber,
                     contactName: contactName || phoneNumber,
@@ -601,9 +601,9 @@ router.post('/send/template', async (req, res) => {
                     lastMessage: `Template: ${templateName}`,
                     lastMessageAt: new Date(),
                     unreadCount: 0
-                });
-                console.log(`[CHAT] Created new conversation ${conversation.id} for placeholder ${conversationId}`);
-            }
+                }
+            });
+            if (convCreated) console.log(`[CHAT] Created new conversation ${conversation.id} for placeholder ${conversationId}`);
         } else {
             conversation = await Conversation.findOne({ where: { id: conversationId, userId: ownerId } });
             if (!conversation) return res.status(404).json({ error: 'Conversation not found' });

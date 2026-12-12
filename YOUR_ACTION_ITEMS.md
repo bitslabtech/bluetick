@@ -441,6 +441,120 @@ Left as full lists on purpose (screens search/export them, and their size follow
 - Approvals that happened before this: the customer opens Settings → WhatsApp and presses
   **Re-register number**.
 
+## 33. Database optimisation — your steps, in order (Phase 0 in progress)
+Two documents in the repo root:
+- **`DATABASE_AUDIT.md`** (8 Dec): what's wrong, checked against your production export.
+- **`DB_OPTIMIZATION_PLAN.md`** (11 Dec): every menu, 22 bugs, about 45 indexes, the table splits, phases 0–6, change size and risk.
+
+The plan replaces the audit's sections 4, 6 and 7. The audit's line numbers have moved since; use the plan's.
+
+**Agreed approach (12 Dec):**
+- Work through the phases as fast as possible, one at a time: staging → check → production.
+- No week of waiting for "before" numbers: export them just before the first optimisation deploy to production (E below).
+- No production data on staging. Staging proves things work; call counts prove the gains.
+- The Phase 5 table splits are rehearsed on a spare database restored from a production backup. That restore also counts as the backup test (A4).
+
+**Status:** query statistics on (12 Dec). Phase 0 report run on production; orphan rows cleaned up and duplicate contacts merged by hand (12 Dec, C below). Versioned migrations written (F below, not deployed). No structure change in the database yet.
+
+### A. Before any database work (blocking, in this order)
+1. **Finish or commit the open work** in the tree. Phase 0 starts from a clean tree.
+2. **Promote `staging` to `master`** and let it run in production for a few days. Staging was 34 commits ahead on 11 Dec, and both databases must start from the same structure.
+3. **Backups.** In Coolify, confirm production Postgres has automatic backups: how often, how long they're kept, and that they're stored off the database server.
+4. **Restore test.** Restore last night's backup into a spare database and open the app against it once. Also learn how to take a manual backup on demand, and how long it takes.
+5. ✅ **Database access** (12 Dec): `psql` on production works; the Phase 0 report was run there.
+6. ✅ **Query statistics on** (12 Dec) in staging (`stagingdb`) and production (`whatsapp_saas`), through Coolify → Postgres → Custom PostgreSQL Configuration. Leave them on. **Don't run `pg_stat_statements_reset()`** until the "before" numbers are exported (E), except straight after promoting staging to master if that happens first.
+7. **Redis.** Confirm `REDIS_URL` is set in production and the app connects to it. Item 18 above was written when there was no Redis; you've since said it runs.
+8. **Connections.** Run `SHOW max_connections;`. It must be above 10 per API process, plus a few for the migration runner.
+9. *(Optional)* Bring both databases to the same Postgres version (staging 16.16, production 16.14).
+
+### B. Decisions needed from you
+- **Does anything besides the web app call the API?** For example the mobile app, customers' API keys or integrations. The plan keeps response shapes either way, but this sets how carefully each switch is tested.
+- **How many API processes after launch.** One process: caches stay in memory. More than one: they move to Redis.
+- **How long to keep old columns** after each table split before removing them. Suggested: one release, about a week.
+- **Freeze new database columns** while the table splits run (Phase 5), so the two don't clash.
+- **Does any customer use their own branding** (app name, colours, logo in their settings)? The plan moves these to one platform-wide setting (plan section 8).
+- ✅ **How to merge duplicates** (decided 12 Dec, see C).
+
+### C. Phase 0 report on production — ✅ run 12 Dec
+- File: `server/scripts/db-reports/phase0-production-checks.sql` (read-only, counts only). Run it again before each unique index goes in, to confirm no new duplicates.
+
+**Results (production, 12 Dec)**
+- **Duplicates:**
+  - Contacts with the same user and phone: **416 groups, 465 extra rows** (the same when only the digits are compared). Almost all belonged to the deleted accounts below; after that clean-up only 2 were left.
+  - Live conversations with the same phone: **1** (2 when only the digits are compared).
+  - Settings, add-ons and store order numbers: **none**.
+- **Orphans** (rows pointing to something that no longer exists):
+  - Contacts of deleted accounts 1,645; Settings 9; Groups 2; Labels 1; `Contacts.createdById` 2.
+  - Message history pointing to deleted contacts: `MessageLogs` 1,036 and `OutboundMessages` 1,174. **These stay**: they are delivery history. When the foreign keys go in, the contact link becomes empty (SET NULL) rather than deleting the history.
+  - Everything else: 0.
+- **Pending unreminded store orders:** 28, all in stores with cart reminders off, the oldest 189 days. This confirms plan bug 5.19.
+
+**Cleaned up by hand on production (12 Dec, after a fresh Coolify backup)**
+- Deleted the 1,645 contacts of two accounts that no longer exist, the 9 orphan Settings rows (none had WhatsApp connected), 2 Groups and 1 Label. No message history pointed to them. Re-checked afterwards: 0 orphan contacts.
+- **Duplicate contacts merged** (12 Dec, as decided below): the 2 left after the orphan clean-up, both in one account, were merged into the oldest row. Tags and labels were combined; no message logs needed repointing; the 2 extra rows were deleted. The check now finds **0** duplicate contacts.
+- Still open: the 2 contacts whose `createdById` points to a deleted team member. Clearing that link is part of the foreign-key step.
+- **Until account deletion is fixed (plan bug 5.2, Phase 1), deleting an account still leaves rows behind**, so new orphans can appear. Re-run the report before the foreign keys go in.
+
+**Your decisions (12 Dec)**
+- **Duplicate contacts:** keep the oldest row; merge the tags and labels from the others into it; point their message logs at the kept row; then delete the extras. ✅ Done 12 Dec.
+- **Duplicate conversations:** move the messages into the older conversation, then remove the newer one. Approved, **not done yet**: 1 by exact phone, 2 when only the digits are compared. You see a read-only preview before it runs.
+- **Unique indexes that go ahead now** (no duplicates left): `Contacts (userId, phone)`, `Settings (userId)`, `UserAddons (userId, addonId)` and store order numbers (already in migration `0002`). Written as migration `0003` (F below).
+- The unique index on conversations is in `0003` too, but it skips itself on production until the merge has run there. The merge migration then creates it.
+- **Staging was not cleaned** (12 Dec): its test data may still have duplicates. Every unique index therefore checks first and skips itself if duplicates exist, so staging can't fail at start-up.
+
+### D. For every production release
+- **Phases 1–4:** normal deploys with no downtime. Run the check list below after each one.
+- **Phase 5:** eight table splits, each in a **10–20 minute maintenance window**. For each window:
+  - pick a low-traffic time and tell beta users in advance;
+  - check no campaign is scheduled during the window;
+  - take a manual backup just before;
+  - after the switch, run the check list, then reopen;
+  - the old columns are removed one release later; don't skip that step.
+- **Check list:**
+  - log in as the owner and as a team member;
+  - send a message, and receive one;
+  - send a small campaign;
+  - place a store order with a test payment;
+  - open a store page on its custom domain.
+- **Rollback:** know how to redeploy the previous version in Coolify, and how long it takes.
+
+### E. "Before" numbers (right before the first optimisation deploy to production)
+- File: `server/scripts/db-reports/before-stats.sql`. Paste it into `psql` on production and save all the output to a text file. Same read-only rules as C; query texts have every value replaced by `$1`.
+- Run it again after each phase, so we can compare.
+
+### F. Versioned migrations (Phase 0 step 1) — written, not yet deployed
+**What changed in the code**
+- Database structure changes are now numbered files in `server/migrations`, run in order at start-up and recorded in a `SchemaMigrations` table. Only one server process runs them at a time.
+- **Where things are:**
+  - `server/migrations/`: the migration files, plus `expected-schema.txt`, the structure they build.
+  - `server/scripts/`: the tools you run: `migrate.js` (`npm run db:migrate`), `schemaSnapshot.js` (`npm run db:check-schema`), and `db-reports/` with the SQL for C and E.
+  - `server/utils/migrator.js`: runs the migrations at start-up. `server/utils/legacySchemaPatches.js` holds the old start-up patches.
+- `server/scripts/` was ignored by git until now, so `migrateSecrets.js` (item 9) was never in the repo or on the server. It's included from this change on.
+- `0000-baseline`: the production structure from your 8 Dec export. On an existing database it changes nothing; it's only recorded as done. On an empty database it creates everything.
+- `0001-changes-since-production`: the things staging has that production doesn't yet: the `WebhookEvents` table, four `Users` columns, longer media links, the numeric event time, two duplicate indexes removed. Staging already has all of these, so nothing happens there.
+- `0002-align-with-models`: **production, staging and a new install had each drifted apart**, because automatic sync never fixes an existing column. This migration brings both databases in line with the code:
+  - longer limits for push tokens, WhatsApp ids and the Meta Ads token;
+  - current default values;
+  - one order number per store (skipped, not failed, if duplicates exist);
+  - two unused leftover enum types removed.
+
+  No rows are rewritten except a quick length check on chat message sources. Tested on copies of both structures: it takes under a tenth of a second.
+- `0003-unique-indexes`: one Settings row per user, one purchase per user and add-on, one contact per user and phone, one live conversation per user and phone. Each index is built without locking the table, and **only if the table has no duplicates for it**. Otherwise the log shows `[MIGRATIONS] NOTICE: … not created: N duplicate group(s)` and start-up carries on. Expected on production: three created, the conversations one skipped (1 duplicate, merge not run yet).
+- With `0003`, the app no longer fails when two requests create the same contact, conversation, Settings row or add-on at the same moment: the second one now uses the row the first one made. Before, that made a duplicate.
+- **Nothing else changes yet.** `DB_SCHEMA_MODE` defaults to `sync`, so after the migrations the old start-up patches and automatic sync still run, exactly as today.
+
+**Your steps**
+1. Deploy to staging as usual. The API log should show `[MIGRATIONS] Running 4: …`, then `0000-baseline: existing database, recorded without changes`, possibly some `NOTICE: … not created` lines (see 2), then `Done`, then `Database synced.`.
+2. In the staging API container's terminal, run `npm run db:check-schema`. It should print **MATCH**. If it prints DIFFERENT, send me the output.
+   - **A unique index listed as missing** (`contacts_user_id_phone_unique`, `conversations_user_id_phone_number_unique`, `settings_user_id_unique` or `user_addons_user_id_addon_id_unique`) means staging's test data has duplicates for it. That's expected, since staging wasn't cleaned, and isn't a problem with the deploy. If it's the only difference, treat it as MATCH and go on to step 3.
+   - A skipped index won't retry by itself. It's created later, by a migration that runs after the duplicates are gone (on staging: after a clean-up, if you want one).
+3. Once it says MATCH: set `DB_SCHEMA_MODE=migrations` on staging and redeploy. The log then says `sequelize.sync() skipped`. Use the app for a day.
+4. Production: promoting staging to master runs the same four migrations there (still in `sync` mode). Expect one `NOTICE` line, for the conversations index, until the conversation merge has run. Take a Coolify backup first. Then run `npm run db:check-schema` in the production API container, and set `DB_SCHEMA_MODE=migrations` once it says MATCH.
+- From then on, every database change ships as a migration file (my job). `npm run db:migrate -- status` lists what has run.
+
+### G. One browser check
+- **NFC tap link (plan bug 5.16):** the server redirects to `/vcard/…`, but the page lives at `/vecards/…`. Tap a real card that's linked to a vCard, or open its `/n/<code>` link on the API domain, and tell me whether the vCard opens.
+
 ### Env vars introduced so far (all optional / safe defaults)
 | Env var | Default | When to set |
 |---|---|---|
@@ -460,3 +574,4 @@ Left as full lists on purpose (screens search/export them, and their size follow
 | `LOGIN_LOCKOUT_WINDOW_MIN` | `15` | minutes the failed-login counter accumulates over (#37) |
 | `LOGIN_LOCKOUT_MINUTES` | `15` | minutes an account stays locked once tripped (#37) |
 | `LOG_DIR` | unset (`<server>/logs` inside the container) | point at a mounted volume (writable by uid 1000) so logs survive redeploys (#55) |
+| `DB_SCHEMA_MODE` | `sync` | set `migrations` once `npm run db:check-schema` prints MATCH for that database (33 F) |

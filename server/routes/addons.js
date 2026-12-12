@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const AddonModel = require('../models/Addon');
 const UserAddonModel = require('../models/UserAddon');
+const { findOrCreateRow } = require('../utils/findOrCreateRow');
 const User = require('../models/User');
 const Settings = require('../models/Settings');
 const auth = require('../middleware/auth');
@@ -167,7 +168,15 @@ router.put('/my/:module_key/config', ownerOnly, async (req, res) => {
             await userAddon.save();
         } else {
             // Plan-included add-on with no row yet: store settings only ('included' never grants access)
-            userAddon = await UserAddonModel.create({ userId: req.user.id, addonId: access.addon.id, status: 'included', config: merged });
+            let created;
+            [userAddon, created] = await findOrCreateRow(UserAddonModel, {
+                where: { userId: req.user.id, addonId: access.addon.id },
+                defaults: { userId: req.user.id, addonId: access.addon.id, status: 'included', config: merged }
+            });
+            if (!created) { // saved by a simultaneous request: keep its status, store these settings
+                userAddon.config = merged;
+                await userAddon.save();
+            }
         }
         res.json({ message: 'Configuration saved successfully', config: maskConfig(userAddon.config) });
     } catch (err) {

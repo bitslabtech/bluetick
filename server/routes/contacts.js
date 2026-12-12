@@ -569,6 +569,10 @@ router.post('/', async (req, res) => {
         console.error("Create Contact Error:", err);
         if (err.name === 'SequelizeUniqueConstraintError') {
             const constraintName = err.parent?.constraint || 'unknown';
+            // The same number added by a simultaneous request (unique index from migration 0003)
+            if (constraintName === 'contacts_user_id_phone_unique') {
+                return res.status(400).json({ error: 'Contact with this phone number already exists in your list.' });
+            }
             console.log("Violated Constraint:", constraintName);
             return res.status(400).json({ error: `Database error: Unique constraint violated (${constraintName})` });
         }

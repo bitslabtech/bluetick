@@ -1,0 +1,796 @@
+# Database optimisation and restructuring plan
+
+Read-only analysis of the `staging` working tree (including uncommitted changes) on 11 December 2026. No code, schema or data was changed. This plan builds on [DATABASE_AUDIT.md](DATABASE_AUDIT.md) and replaces its sections 6 and 7 as the working plan.
+
+**Labels**
+- **[Code]** seen in the code. Everything in sections 2 to 6 is [Code] unless marked otherwise.
+- **[Prod]** seen in the production export of 8 December 2026 (structure and statistics, no rows).
+- **[Calc]** arithmetic on the usage figures you gave: 10 users, 250 inbound and 2,500 campaign messages per user per day, app open 4 hours a day, one store with 500 visits a day.
+- **[Est]** judgement.
+
+**Your decisions behind this plan**
+- One API process for now, possibly more later. Caches sit behind one switch: in memory now, Redis when you run more than one process.
+- Redis already runs in production.
+- A short planned maintenance window is acceptable.
+- Schema changes move from start-up auto-sync to versioned migration files.
+
+---
+
+## 1. Summary
+
+**What is wrong, in five lines**
+1. **Every request loads the whole account row.** The login check reads all 65 user columns (twice for team members), and five background timers (every 30 to 60 seconds) keep calling the server while any tab is open, even when it is hidden.
+2. **Each message sets off long chains of repeated reads.** One inbound message runs 25 to 40 statements, reading the same settings row up to four times. Every send recounts the month's messages, and the queries the senders depend on have no index.
+3. **Screens load far more than they show.** Every storefront page loads every product. The inbox side panel loads up to 5,000 messages to show one number. Lists come back with every column and no paging, and many totals are added up in code instead of in the database.
+4. **Data sits in the wrong shape.** Some rows hold many unrelated things: the store row has 71 columns, the user row 65. Growing lists are kept inside JSON (ticket threads, votes, labels). The same message is stored three times, and WhatsApp credentials are kept in two tables.
+5. **Background jobs work when nothing has changed.** The call sweep runs every 4 seconds. Abandoned carts are re-read forever. The quota job runs 8 counts per user every 10 minutes, and add-on expiry loads 100 KB configs every minute.
+
+**Expected result** [Calc, from the audit, still valid]: reads fall by about 86% and writes by about 28% for the same usage. Storefront product rows per page drop from the whole catalogue to at most 24. Section 12 has the detail.
+
+**Recommended order:** safety net → bug fixes → indexes → query fixes → API and screen fixes → table splits → scale-out (section 9).
+
+**How much the app changes** [Est]: phases 1 to 4 change no table shapes and few screens. The table splits in phase 5 are mostly server work if API responses keep their current shape (section 10).
+
+**Risk** [Est]: low for phases 0 to 3, medium for phase 4, medium-high for the table splits. Production is small today (about 103 MB [Prod]), so every data move takes seconds. **Restructuring before launch is much safer than after** (section 11).
+
+---
+
+## 2. Findings by menu
+
+Each row: what the screen does → when it calls the server → what the database does → what the screen actually uses → the fix. "Auth" means the per-request login check in section 3.1.
+
+### 2.1 Dashboard (`client/src/pages/Dashboard.jsx`)
+
+| Action | Call and timing | Database work | Uses | Fix |
+|---|---|---|---|---|
+| Open, change date range | `GET /api/dashboard/stats` on mount and every range change (`Dashboard.jsx:279`) | About 15 to 20 statements (`server/routes/dashboard.js:38`): `Contact.count` and `Template.count`, full User again, plan, full Settings, flow or add-on check, two scans of OutboundMessages (summary and hourly), monthly count (`ensureRow` COUNT, section 3.4), last 5 campaigns with full Template and the `targetConfig` recipient list | About 25 numbers; `hourlyDistribution` is never used | Return only the KPIs. Fold summary and hourly into one scan. Select only list columns for recent campaigns. Use the auth row instead of reloading the user. |
+| Auto status sync | `GET /api/whatsapp/status`, then stats again, when the last sync is over 24 hours old | Users, Settings, Meta calls, `user.save` (a write on a GET) | — | Run the sync in the background; don't reload stats. |
+| Chart | `GET /api/dashboard/chart` on mount and range change (`dashboard.js:182`) | Grouped SQL on OutboundMessages | — | Fine. |
+| Usage breakdown modal | `GET /api/billing/usage-breakdown` (`server/routes/billing.js:677`) | Month's campaigns, MessageLogs grouped, and two separate `ChatMessages JOIN Conversations` scans with no `createdAt` index. It reads the stale `deliveredCount`/`failedCount` (bug 5.12). | Totals | Read from the OutboundMessages ledger; one query with `FILTER`. |
+| Store tab | `GET /api/wastore` (all stores, all 71 columns), then analytics, orders and abandoned carts | Analytics loads up to 5,000 full orders and adds them up in code (`server/routes/wastore.js:3462`) | Totals and charts | SQL totals (`GROUP BY`); the store's id and name only. |
+
+### 2.2 WhatsApp › Live Chat (`client/src/pages/WhatsAppInbox.jsx`)
+
+| Action | Call and timing | Database work | Fix |
+|---|---|---|---|
+| Open | Conversations list **twice** (on mount and again from the search debounce, `WhatsAppInbox.jsx:510`), quick replies, groups, and the whole `GET /api/dashboard/stats` **just to read two flags** (`:229`) | Stats as in 2.1 | A small flags endpoint, or put the flags on `/auth/me`. Skip the debounce run on mount. |
+| Conversation list | Every search or filter change after 500 ms; after **every send** (`:922`, `:1011`, `:771`); on a socket message from an unknown chat | `server/routes/chat.js:58`: up to 300 rows, every column (notes, label JSON, last message text), `ILIKE '%…%'` search, then Contacts and ContactFlowStates (no index) just to work out "in a flow" | Update the list locally from the socket event or the send reply; page with a cursor; choose columns; work out "in a flow" with one join. |
+| Open a chat | Messages (last 30 days, up to 100), contact details, mark read | `services/chatHistory.js` without an index on `(conversationId, timestamp)` | Add the index. |
+| Contact side panel (`client/src/components/ContactInfoPanel.jsx`) | **Loads up to 5,000 full messages to show the count** (`:74`); contact details again (already loaded by the header); labels twice | `chatHistory.js:28` (no paging, up to 5,000 rows) | Return a count, or reuse the loaded messages. Load the contact once. |
+| Label toggle | `PATCH labels` and `PUT /api/contacts/:id`: two writes, each read-then-save | Label JSON copied into both Conversation and Contact | Link table (section 8). |
+| Manage labels | Rename or delete a label (`server/routes/labels.js:11`) | Walks every contact and conversation in batches, then **updates them one at a time** | A single UPDATE per table now; a link table later. |
+| Send text or media | — | About 15 statements (`chat.js:311`): plan limit checked **twice**, monthly COUNT, conversation, settings, **a full scan of Users with `regexp_replace`** on every send (`server/utils/apiNumberGuard.js`), OutboundMessages create and update, ChatMessage create, conversation save | Check the limit once; store a normalised number with an index; batch writes. |
+| Template send | Same, plus template lookup; copies the template into `ChatMessage.templateData` | — | Keep a reference plus the variables. |
+| Template picker | `GET /api/templates` (all, every column) plus `GET /api/billing` (about 8 queries) **for one number** | — | Small endpoints. |
+| Assign | `GET /api/team/for-assign` (`server/routes/team.js:449`); `parentUserId` has no index | — | Add the index. |
+| Bot toggle | `chat.js:809` deletes ContactFlowStates by `userId, contactWaId`, **columns that don't exist** (bug 5.5) | — | Fix. |
+| Delete chat | One UPDATE that blanks every message of the chat, plus a soft delete | — | Fine for now. |
+| AI draft and AI enhance | Uncached system config, full User, last 15 messages, token decrement, log | — | Cached config. |
+
+### 2.3 WhatsApp › Voice Calls (`client/src/pages/Calls.jsx`)
+
+| Action | Database work | Fix |
+|---|---|---|
+| Every calls request | `requireVoice` runs the add-on check (3 to 5 queries) on every route (`server/routes/calls.js:31`) | Cache entitlement per account for 60 seconds. |
+| Status | Full Settings, User, up to 2 templates, add-on check, possible reconcile (`server/services/CallService.js:48`) | Choose columns; cache. |
+| History | `Call.findAll` with all columns, **including the large SDP offer text** (`calls.js:190`) | Leave out `sdpOffer`. |
+| Background sweep | **Every 4 seconds**, all ringing calls with every column, plus a full Settings row per call (`CallService.js:591`, `:612`): about 21,600 queries a day even with no calls [Calc]. Production shows 494,716 index uses on a 4-row table [Prod]. | Start a timer when a call starts ringing, or sweep only while calls are ringing. |
+| Incoming call | `Conversation.create` with a `status` column that doesn't exist (`CallService.js:449`); device tokens read twice | Fix; read once. |
+| Hourly reconcile | `Settings.findAll` for every connected account, all columns and secrets (`CallService.js:122`) | Choose columns; filter in SQL. |
+
+### 2.4 WhatsApp › Bulk Broadcast (`client/src/pages/Campaigns.jsx`, `client/src/components/CampaignStep*.jsx`)
+
+| Action | Database work | Fix |
+|---|---|---|
+| Open | Whole stats endpoint for one flag | Flags endpoint. |
+| Step 1 | Settings (reads `metaQualityRating`, which lives on Users, so it is probably always blank), audience summary, billing; pasted numbers are added **one request at a time** (`CampaignStep1.jsx:196`) | Send pasted numbers through import. |
+| Step 2 | `POST /api/templates/sync` (Meta sync with per-row writes), then templates and billing | Sync on demand, not on every visit. |
+| Step 3 | Audience summary again on every recipient change (`server/routes/contacts.js:175`: 3 counts, an unnest over all contacts, groups); field coverage on every change | Cache for the length of the wizard. |
+| Send (`server/routes/messages.js:20`) | Group targets load **every contact** and filter in code (`:43`); the campaign row stores every contact id in `targetConfig` | Filter in SQL (`tags && ARRAY[...]`); a recipients table (section 8). |
+| Processing (`server/utils/campaignProcessor.js`) | **About 11 statements per recipient:** Users regex scan, monthly COUNT that grows with each send (quadratic over a campaign), OutboundMessages create and update, MessageLogs create, Contact update, conversation find (no index) and save, then **reads back the log it just created to update it** (`:567`) | Count once; one insert carrying everything; batch per 100 recipients. |
+
+### 2.5 WhatsApp › Broadcast History (`CampaignList.jsx`, `CampaignDetails.jsx`)
+
+| Action | Database work | Fix |
+|---|---|---|
+| List | **Up to 1,000 campaigns** with full template and recipient lists, plus an unused COUNT (`server/routes/messages.js:313`). Reloads every 15 seconds while one is sending, otherwise every 120 seconds; can load twice on open. | Page it, choose columns, drop the count, rely on `/stats` and socket updates. |
+| Details | Campaign, up to 1,000 logs **with the full rendered message in each** (`inboxPayload`), contacts, and **every** delivered, read or failed event row for the chart (`messages.js:233`) | Choose log columns; do the chart buckets in SQL. |
+| Live updates | `/:id/live` every 10 seconds while sending (`messages.js:169`): logs again without choosing columns | Choose columns. |
+
+### 2.6 WhatsApp › Contacts (`client/src/pages/Contacts.jsx`)
+
+| Action | Database work | Fix |
+|---|---|---|
+| Any page, search or filter change | Reloads contacts **and** groups, labels and billing (`Contacts.jsx:429`); loads twice on open | Load groups, labels and billing once. |
+| List (`server/routes/contacts.js:321`) | `ILIKE '%…%'` on three columns; label filter casts JSON to text and uses `LIKE`; COUNT on every page | Trigram index or prefix search; label link table. |
+| Add one contact | **Loads every phone number the account owns** (`contacts.js:530`) | One indexed lookup on the phone variants. |
+| Import preview | `GET /existing-phones` returns every phone (`contacts.js:147`) | Check duplicates on the server during import. |
+| Bulk tag | Loads full rows, then updates **one at a time** (`contacts.js:678`) | One UPDATE with `array_cat`. |
+| Stat cards | Count only the current 50-row page (bug 5.15) | Server totals. |
+| Groups | Rename doesn't update contacts (`server/routes/groups.js:73`); every groups GET recounts tags across all contacts | Group link table by id. |
+
+### 2.7 WhatsApp › Templates (`client/src/pages/Templates.jsx`)
+
+| Action | Database work | Fix |
+|---|---|---|
+| Open | **Meta sync on every visit** (`server/routes/templates.js:927`): full Settings, one lookup per template, then a save each; the Meta fetch has `limit=100` with **no paging**, and templates not returned are deleted (bug 5.4). Then templates, billing (8 queries for one number) and settings (for 3 flags). Call status for 2 ids. An extra socket. | Sync on demand or at most every few minutes, with paging; bulk upsert; small flags endpoint. |
+| Create, edit, delete | About 8 statements; settings re-read on each open; all 3 lists reloaded afterwards | Reload templates only. |
+| Uploads | Full Settings row to read one token (`templates.js:215`, `:279`, `:377`, `:422`) | Read the token from the WhatsApp account (cached). |
+| AI | Uncached config; balance read before the decrement, so the reported balance is stale | Cached config; `UPDATE … RETURNING`. |
+| `GET /api/templates/system` | Any signed-in user can call it; the Settings page calls it for everyone | Admin only. |
+
+### 2.8 WhatsApp › WhatsApp Settings and Settings › WhatsApp Gateway
+
+| Action | Database work | Fix |
+|---|---|---|
+| Open | Full Settings (9 JSON columns and secrets) for 2 fields | Small endpoint. |
+| Gateway tab | **`GET /api/whatsapp/status` runs on every keystroke in the token and WABA fields** (`client/src/pages/Settings.jsx:197`): full User, Settings, Meta calls, `user.save` | Run it on tab open and after saving only. |
+| Save | Rewrites every JSON column; calls Meta's profile and subscription endpoints on every save; number-owner check on unindexed columns | Save only the changed section. |
+| Profile sync | A GET that writes (`server/routes/settings.js:633`), also fired automatically when the picture fails to load | Make it a POST; don't trigger it from image errors. |
+| Connect, disconnect, repair (`server/routes/whatsappAuth.js`) | Writes credentials to **both** Users and Settings | One WhatsApp account table (section 8). |
+| Account alert dismiss (new, uncommitted) | Full User read and save to clear one JSON column (`whatsappAuth.js:681`) | Single UPDATE. |
+| Quality insights | The same rows read twice | Read once. |
+
+### 2.9 WhatsApp › Team (`client/src/pages/Team.jsx`)
+
+| Action | Database work | Fix |
+|---|---|---|
+| Open | The effect depends on the whole user object, so **every `/auth/me` refresh** re-runs `/auth/me`, the team list, the store items list and a new socket | Depend on `user.id`; drop the extra `/me`. |
+| List (`server/routes/team.js:61`) | `parentUserId OR id`; no index | Index `parentUserId`. |
+| Member stats (`team.js:226`) | Counts on `createdById` (no index); last 10 campaigns with full template | Index; choose columns. |
+| Permissions or status | Full user read and save | Single UPDATE. |
+
+### 2.10 WhatsApp › Usage & Spend (`client/src/pages/WhatsAppUsage.jsx`)
+
+| Action | Database work | Fix |
+|---|---|---|
+| Open, change range | `server/utils/waUsage.js:275`: credentials, in-memory freshness check, then on a miss a Meta sync that deletes and re-inserts the range; two overlapping `WaUsageDaily` reads; uncached rate card | Merge the two reads; cached config. |
+| By-feature counts | `COALESCE(deliveredAt, createdAt)` defeats the index | Filter on `createdAt` with a margin, or add an expression index. |
+
+### 2.11 Growth Hub › Ads Command Center (`client/src/pages/GrowthHub/GrowthHub.jsx`, `MetaAdsManager/*`)
+
+| Action | Database work | Fix |
+|---|---|---|
+| Open | CTWA status (full User, maybe Settings, Meta); ad campaigns with **every column, including ad images stored as base64 text** (`server/routes/meta-ads.js:41`, written at `:388`); dashboard grouping over all leads, re-run on every date change though it doesn't use the date | Store images in file storage; choose columns; separate the date-free part. |
+| Sync insights, Reports › Ads | **One UPDATE per campaign on every view**, plus two full reads (`meta-ads.js:410`) | Cache insights for a set time; bulk write only when stale. |
+| Campaign details | Writes all-time numbers over the 30-day cache on every open | Keep date ranges separate. |
+| Wizard | Full User on every location or interest keystroke (300 ms debounce); full flows and all templates on step 3 | Read the token from a small connection row; small lists. |
+| Leads | COUNT plus `ILIKE`; the `window_status` filter is ignored by the server | Trigram index; implement or remove the filter. |
+| Campaigns tab | New socket on every open | Reuse the app socket. |
+
+### 2.12 Growth Hub › CTWA Connect (`client/src/pages/CTWAAnalytics.jsx`)
+
+CTWA status is called **twice** on load, and the CAPI config reads the whole user row for one JSON column: 4 full user reads per open. Fix: one status call; a separate Meta-ads connection table (section 8).
+
+### 2.13 Digital veCard (`client/src/pages/VcardManager/*`, `server/routes/vcards.js`, `nfc.js`)
+
+| Action | Database work | Fix |
+|---|---|---|
+| Layout (every page) | Enquiries loaded just to count unread | Counts endpoint. |
+| Dashboard | vCards with all columns, enquiries **again**, NFC cards to count them; analytics fetches one row per view and counts in code (`vcards.js:277`) | `GROUP BY` day in SQL; counts endpoint. |
+| Enquiries and bookings | Both load all of both types, no limit, and filter in the browser (`vcards.js:332`) | Filter by type and page on the server. |
+| Preferences | Full user read; whole JSON rewritten | Own table, or a single UPDATE. |
+| **Public vCard view** (`vcards.js:67`) | **6 statements per view, no caching:** vCard with owner, **every plan** (section 3.6), view counter UPDATE, view-log INSERT, the admin's full user row and full Settings row **to read the app name** | Cache the app name and plan; count views from the log (or batch the counter); choose columns. |
+| NFC tap (`server/routes/publicNfc.js:11`) | Loads the whole vCard to read its slug, then redirects to `/vcard/<slug>` while the page route is `/vecards/:slug` (bug 5.16) | Choose the slug only; fix the path. |
+
+### 2.14 Online Store: owner pages (`client/src/pages/WaStoreManager/*`)
+
+| Page | Database work | Fix |
+|---|---|---|
+| Every page | Sidebar **and** store layout both poll unread counts every 60 seconds (`client/src/components/Sidebar.jsx:282`, `WaStoreLayout.jsx:130`): login check twice, every store with all columns, 3 counts per store with no index (`wastore.js:1691`) | One grouped count with chosen columns; socket push; one poller. |
+| 26 routes | **The login check runs twice**: once for the whole router (`wastore.js:1545`) and again on the route | Remove the per-route `auth`. |
+| Ownership check | Loads the full 71-column store row to confirm one id | `attributes: ['id']`. |
+| About 11 pages (basic details, products, categories, notifications, SEO, themes, policies, mobile menu, videos, settings, store tab) | `GET /api/wastore` for **all stores, all columns**, to find the one the layout already has | Use the layout's store. |
+| Products (`wastore.js:2747`) | All products, all columns, no paging; **everything reloaded after each save, delete, bulk action or import**; the trending toggle sends the whole product | Server paging; patch the list locally; small PATCH. |
+| Product create, update, delete (`:2765`, `:2833`, `:2908`) | Slug check in a loop (no `(storeId, slug)` index); **category re-sync after every save** (transaction, store lock, reads all products) | Sync only when categories change. |
+| Inventory "Save all" | One PUT per product in parallel, each locking the same store row; **resets each product's subcategories** (`wastore.js:2855`, bug 5.3) | Bulk inventory endpoint; fix the reset. |
+| Import (`:2644`) | One slug query per row | Load the slug set once. |
+| Categories (`server/services/storeCategoryEdits.js:361`) | Loads all products to count them; reorder and delete update **one row per position** | Grouped count; one `CASE` update. |
+| Orders (`wastore.js:3111`) | Up to 200 orders with all columns, the store again, and a **write of "last viewed"** through the full store update, repeated on **every status-filter click**; stats and search done in the browser | Count and search on the server; a small last-viewed endpoint, once per visit. |
+| Order actions | Bulk status saves and notifies one order at a time, each reading the full User (`wastore.js:3167`) | One UPDATE; read owner and credentials once. |
+| Customers (`wastore.js:1878`) | Page of 25 plus 2 extra counts; a last-viewed write | Drop the duplicate count. |
+| Analytics (`wastore.js:3435`) | Up to 5,000 full orders added up in code (`:3462`) | SQL totals. |
+| POS (`wastore.js:1168`) | Order number from `COUNT(*)`; one read and save per item with no transaction | Store counter; one transaction. |
+| Abandoned cart, coupons, SEO | Several counts; templates; readiness check reads the store twice and 500 products | Choose columns; cache. |
+| Quotations (`server/routes/wastoreQuotations.js`) | **An UPDATE (expire overdue) on every list and detail read** (`:225`) | Run expiry on a timer or with a date filter. |
+| Visual editor | `/public/:slug` (all products) 3 to 4 times; each preview frame also runs the server page query; save sends the whole store (triggers a sync) | Load products once; send changed fields only. |
+| Delete store (`wastore.js:2308`) | Deletes products, then the store fails on orders, customers, coupons and quotations (bug 5.1) | Transaction with a clear rule. |
+
+### 2.15 Online Store: public storefront
+
+**Every storefront page loads the whole store and every product, every column, with caching turned off.**
+- `GET /api/wastore/public/:slug` (`wastore.js:242`) sends `no-store`, and pages add `?t=<time>`.
+- Each call runs about 7 statements: the full store row, the owner, **every plan**, products with a COUNT and **no limit**, trending, categories.
+- `WaProducts` has no `storeId` index, so the database reads **every store's products** each time. Production shows 28,747 full scans of `WaProducts` [Prod].
+
+| Page | Shows | Loads |
+|---|---|---|
+| Home (`client/src/pages/PublicWaStore.jsx:481`) | Trending (8), collections (8 each), a paged grid | Everything, **and again after 1.5 s** when the server already embedded data (`:523`) |
+| Product (`PublicWaProduct.jsx:222`) | 1 product and suggestions | Everything, then finds the product in the browser |
+| Category, categories | One category | Everything, filtered in the browser |
+| Policy pages (`PublicWaStorePage.jsx:136`) | Text | Everything, then **throws the products away** |
+| Order success, login and account pages (`client/src/App.jsx:239`) | Header | Everything |
+| Header search (`client/src/components/WaStoreHeader.jsx:87`) | Results | Searches the full list in the browser (the reason every page loads it) |
+| Custom domain (`App.jsx:279`, `wastore.js:368`) | — | Everything, **to read only the slug**, then the page loads everything again |
+
+**Other public paths**
+- **Custom-domain first visit:** 3 full store reads, 3 product queries (2 unbounded), 2 reads of every plan, plus the view counter.
+- **View counter** (`wastore.js:354`): rewrites the 71-column store row.
+- **Placing an order** (`wastore.js:441`):
+  - Order number from a COUNT of all the store's orders inside a SERIALIZABLE transaction (`:524`). Concurrent orders can fail.
+  - Each product is locked, then read again.
+  - The coupon is read twice, and credentials up to three times.
+- **Customer order history** (`server/routes/storeCustomerAuth.js:709`): no limit, no index.
+- **SEO and feeds** (`public-seo`, sitemap, `llms.txt`, product feed): full rows, one query set per store, and a product lookup by `cast(id as text) LIKE` that can't use an index (`server/utils/storeSeoMeta.js:80`).
+
+**Target storefront API** (section 7.3) [Est]:
+- a cached store-header endpoint;
+- a paged product list with only card columns;
+- one product by slug;
+- one category;
+- server-side search;
+- homepage sections that return only what they show;
+- a custom-domain lookup that returns only the slug.
+
+### 2.16 Media Manager (`client/src/pages/MediaGallery.jsx`, `server/routes/media.js`)
+
+| Action | Database work | Fix |
+|---|---|---|
+| Open, tab, search | Usage (every plan read plus 2 separate SUMs) and the list (COUNT plus SELECT with `ILIKE` on URLs) | One SUM with `FILTER`; a stored media type. |
+| Upload (up to 30 at once) | Per file: quota (user plus plan), 2 counter increments, insert, then read back to set the type | Set the type on insert. |
+| **Delete one file** | `getFileUsages` loads **every store, product and vCard of the account with all columns** (`media.js:220`), then delete runs the **same full load again** to clean up | One query for all URLs; run it once per batch. |
+| Bulk delete of N files | 3N full loads from the client checks plus 3N on the server | Same. |
+| Quota | Upload uses a counter that never goes down; the bar uses the real SUM (bug 5.13) | Use one source. |
+
+### 2.17 Automation › FlowBot Builder and the flow engine
+
+| Action | Database work | Fix |
+|---|---|---|
+| List (`server/routes/flows.js:251`) | Every flow with its full node and edge JSON; full User and plan | Choose columns. |
+| Configurator (`client/src/pages/FlowBot/FlowConfigurator.jsx:31`) | Loads labels, groups, templates, flows or team **each time a node is selected**, with no cache; the jump node expects an array but gets an object (bug 5.17) | Load once per builder session. |
+| Delete flow (`flows.js:366`) | Blocked by flow states and logs (foreign keys) | Clear children in a transaction. |
+| Stats (`flows.js:42`) | All flows in full, plus **every run log in the range with all columns**, counted in code | `GROUP BY flowId, status` in SQL. |
+| **Each inbound message** (`server/routes/webhook.js:1054` onward) | Settings again; keyword flow found with `LOWER()` and no index, **twice**; auto-tag rules on every message with one UPDATE per match; flow state by contact (no index) | Load once per event; cache active keyword flows per account. |
+| Each flow step (`server/services/FlowRunner.js:951`) | Flow state plus contact read **for every node**; state saved with find-or-create; whole variables JSON rewritten | Keep state in memory during a run; save once when it pauses or ends. |
+| **AI reply** (`FlowRunner.js:485`) | **The whole conversation history, every column, on every AI reply**, sent to the AI in full; uncached config (`:472`); no AI token charge found on this path [Code, needs confirmation] | Last N messages, text only; cached config. |
+| Handoff (`FlowRunner.js:396`) | Writes a row into the campaigns table (bug 5.10) | Fix. |
+| Resumed runs | Never marked finished, so stats are wrong (bug 5.9) | Keep the log id in the flow state. |
+
+### 2.18 Refer & Earn (`client/src/pages/Referrals.jsx`, `server/routes/referrals.js`, `partner.js`)
+
+- The page re-runs on every `/auth/me` refresh, and calls `/auth/me` again, reading a field that isn't in the response (bug 5.18).
+- `/stats` writes a referral code on a GET, lists referred users with no index on `referredBy`, loads every reward with its JSON log, and matches them in code.
+- `/partner/dashboard` can write on a GET.
+- **Fix:** depend on `user.id`; index `referredBy` and `referrerId`; totals in SQL; create the referral code at sign-up.
+
+### 2.19 Add-ons Market (`client/src/pages/Marketplace.jsx`, `AddonDetail.jsx`, `addons/*`)
+
+| Action | Database work | Fix |
+|---|---|---|
+| Open | `/addons` and `/addons/my` one after the other, twice across the two pages | Run in parallel and share. |
+| `/addons/my` | Loads **every add-on config (AI knowledge base, up to 100 KB)**, then throws it away (`server/routes/addons.js:72`) | Leave out `config`. |
+| Every add-on check (`server/utils/addonAccess.js:51`) | 3 to 5 queries including the config blob; runs on every forms request, call status and dashboard stats | Cache entitlement for 60 seconds; leave out `config`. |
+| Forms builder | Settings for one check; each form's responses loaded **twice**; **save sends the responses back**; duplicate check loads every answer (`server/routes/forms.js:167`) | Page responses; strip them from saves; check duplicates in SQL. |
+| Public form view (`forms.js:42`) | Queries `Users.role`, which doesn't exist (bug 5.7); view counter by read-and-save (`:64`) | Fix; use `increment`. |
+| AI token history (`dashboard.js:241`) | **Ignores the range** and loads up to 365 days, every column; no index | Use the range; totals in SQL; index `(userId, createdAt)`. |
+
+### 2.20 Reports (`client/src/pages/Reports.jsx`)
+
+| Action | Database work | Fix |
+|---|---|---|
+| Open | **Up to 1,000 campaigns with templates, plus a ledger grouping, just to fill a dropdown** | id-and-name endpoint. |
+| Range change | Stats (about 14 queries, most of them only needed by Dashboard), chart, campaign reports (no limit, full template) | Reports-only KPI endpoint; choose columns. |
+| Each tab switch | AI, ads or flow stats fetched again with no cache; ads insights **write one row per campaign** | Cache per tab and range; see 2.11 and 2.17. |
+
+### 2.21 Support (`client/src/pages/Support.jsx`, `server/routes/support.js`)
+
+| Action | Database work | Fix |
+|---|---|---|
+| Open | Every published article with full text, categories, the roadmap with **every voter id**, and every ticket **with its full message thread** | List columns only; full text on open. |
+| Unread count | Polled every 60 seconds by **both** the Sidebar and the Support page | One source; socket push. |
+| Open ticket | **Polled every 15 seconds, even when the tab is hidden** | Socket push for replies. |
+| Reply | Locks the row and rewrites the whole message array (`support.js:208`); then reloads every ticket | `ticket_messages` table. |
+| Upvote (`support.js:582`) | Reads, edits and saves the voters array without a lock, so votes can be lost | `roadmap_votes` table with a unique key. |
+| Mark read, mark seen | Full row read and save | Single UPDATE. |
+
+### 2.22 Settings (every tab) and Billing
+
+| Area | Database work | Fix |
+|---|---|---|
+| Open, any tab (`Settings.jsx:231`) | Landing content and system templates **for every user**; settings **again** (already loaded by the UI context) | Load per tab; reuse the context. |
+| Save button | Sends and rewrites **every** section, secrets included, then reloads settings | Save per section. |
+| Profile | Password change reads the admin's user and Settings rows for the minimum length; profile save reads the user twice | Cached policy; `RETURNING`. |
+| Billing profile | Full user read, whole JSON rewritten | Own table (section 8). |
+| Billing tab and page | `GET /api/billing` is about 8 queries (`billing.js:573`); invoices load **every transaction and every invoice** and match them in code (`billing.js:768`) | Join and page. |
+| Invoice PDF | 2 to 3 writes per download | Fine; low volume. |
+| Integrations (`server/routes/integrations.js`) | Plan check on every route; usage runs 3 separate counts over the month plus the monthly COUNT | One query with `FILTER`. |
+| Admin-only tabs | Each tab reloads the whole system config; template sync on every open of the notifications panel | Cache; sync on demand. |
+| `invoices.js` | `GET /my` defined twice (`:75`, `:348`) | Remove the second. |
+
+---
+
+## 3. What every page pays for
+
+### 3.1 The login check (`server/middleware/auth.js:21`, `:55`)
+- **Full 65-column user row on every API request**, including 9 JSON columns. A second full row for team members.
+- Uses about 15 columns.
+- **Fix [Est]:** choose those columns, cache per user for 5 to 10 seconds, and clear the cache when status, plan, team or session changes.
+  - Cache in memory now; in Redis when you run more than one process.
+  - This is the single largest saving per request.
+
+### 3.2 Background timers in the browser
+
+| Source | Every | Queries per call |
+|---|---|---|
+| Notifications (`client/src/context/NotificationContext.jsx:80`) | 30 s | 4 to 6: full user again, plan, an OR query on a table with no index (`server/routes/notifications.js:16`) |
+| Chat unread (`Sidebar.jsx`) | 30 s, plus once per inbound message per open tab | 2 |
+| Store unread (`Sidebar.jsx`, `WaStoreLayout.jsx`) | 60 s (twice on store pages) | 6 or more |
+| Support unread (`Sidebar.jsx`, `Support.jsx`) | 60 s (twice on the Support page) | 2 |
+| `/auth/me` (`client/src/context/AuthContext.jsx`) | 15 min and **every time the tab is focused** | 3 to 5 |
+
+- None of these pause while the tab is hidden.
+- **Fix:** one "badges" payload pushed over the socket you already run; fetch once on connect; a slow fallback poll only while visible.
+
+### 3.3 The `/auth/me` cascade
+- `AuthContext.jsx:235` always sets a new user object.
+- Every effect that depends on `user` runs again: settings, versioning, Sidebar pollers, Team, Referrals and Support.
+- **Fix:** replace the object only when something changed, and depend on `user.id`.
+
+### 3.4 Monthly usage recount (`server/services/outbound/allowance.js:23`)
+- `ensureRow` counts the month's messages **on every send, every inbound message and every usage read**, even when the counter row already exists.
+- At your volume that is about 35 billion rows counted in 30 days [Calc].
+- **Fix:** read or increment first; seed with the count only when the row is missing.
+
+### 3.5 GET requests that write
+These GETs write to the database:
+- `/api/settings` (auto-heal)
+- `/settings/sync-whatsapp-profile`
+- `/whatsapp/status`
+- `/referrals/stats`
+- `/partner/dashboard`
+- `/meta-ads/insights`
+- quotation list and detail
+
+**Fix:** move the writes to POST or to background jobs.
+
+### 3.6 Plans read in full on public pages
+- `server/services/accountPlan.js:82` reads **every plan** when the user object has no `planId`.
+- These callers don't load `planId`: public vCard, public store (slug and domain), media usage, store SEO.
+- **Fix:** select `planId`; keep plans in memory (there are 6 [Prod]) and clear on admin edit.
+
+### 3.7 Uncached system config
+- `SystemConfig.getConfig()` is used on every AI call, in `/api/system/status`, the flow engine, add-on orders and admin saves.
+- **Fix:** use `getCachedConfig` everywhere except admin writes.
+
+---
+
+## 4. Background jobs (`server/utils/scheduler.js` and services)
+
+| Job | Today | Fix |
+|---|---|---|
+| Call sweep | Every 4 s, about 21,600 queries a day (section 2.3) | Timer per ringing call. |
+| Webhook inbox | Every 60 s: pending events plus 2 DELETEs; `processedAt` has no index | Index. |
+| Scheduled campaigns and add-on expiry | Every 60 s; add-on expiry loads **every matching add-on with its 100 KB config**, and re-reads the "ends soon" set every minute | Hourly; leave out `config`; filter reminders in SQL; index `(status, currentPeriodEnd)`. |
+| Add-on order reconcile | Every 10 min; the same failed orders checked up to 288 times | Back off; stop after a few tries. |
+| **Expiry and quota job** | Every 10 min: every expired user saved one at a time; **every active user in full**, plus **8 counts per user** (`scheduler.js:272`, `:402`) | Grouped counts across all users in one query per table; hourly; bulk UPDATE for expiry. |
+| Abandoned carts | Every 10 min, **every pending unreminded order on the platform**, all columns, plus one store read per order; orders from stores with the feature off are re-read forever | Filter to stores with it on; date window; cache stores per run. |
+| Tag expiry and cart reminders | Only run when a CRM account is linked and an alert template is on (`scheduler.js:261`) | Move them out of that block (bug 5.11). |
+| Hourly calling reconcile | Every connected Settings row in full | Choose columns; filter in SQL. |
+| Usage snapshot | Every 6 h; grouping that doesn't match the index order | Fine at this size; check after the indexes. |
+| Log retention (`server/services/logRetention.js`) | Batched deletes; no `createdAt` index on activity and flow logs | Index `createdAt`. |
+| Template sync | Every Templates visit; first 100 only | On demand, paged. |
+
+---
+
+## 5. Bugs found while scanning (fix first)
+
+Each was confirmed by reading the code.
+
+| # | Bug | Where | Effect |
+|---|---|---|---|
+| 5.1 | Deleting a store removes products, then fails on orders, customers, coupons or quotations | `server/routes/wastore.js:2308` | Store stays, products gone [Prod: the same keys exist] |
+| 5.2 | [Prod: confirmed 12 Dec, 1,645 contacts and 9 Settings rows of 2 deleted accounts were left; cleaned by hand] Account deletion still deletes from `ContactMessages` by a `contactId` column it doesn't have; the shared try block swallows the error, so flow-state cleanup never runs. Store customers and quotations are never deleted. | `server/services/AccountDeletion.js:97` | Personal data left behind; the store delete then fails |
+| 5.3 | Product update resets subcategories when the request doesn't send them; inventory "Save all" never sends them | `wastore.js:2855` | Subcategories wiped |
+| 5.4 | Template sync fetches only the first 100 from Meta and deletes the rest | `server/routes/templates.js:937`, `:1102` | Templates vanish and come back |
+| 5.5 | Bot toggle deletes flow state by columns that don't exist | `server/routes/chat.js:825` | Flow never resets |
+| 5.6 | Inbound limit check adds top-up messages twice | `server/routes/webhook.js:909` | Limit too generous |
+| 5.7 | Public form view queries a `Users.role` column that doesn't exist | `server/routes/forms.js:64` | An error on every view (swallowed) |
+| 5.8 | `contact.isNewRecord` is never true after create | `webhook.js:1119` | Click-to-WhatsApp welcome message and first-message tags never run |
+| 5.9 | Resumed flow runs never finish their log | `server/services/FlowRunner.js:1111` | Flow stats wrong |
+| 5.10 | Flow handoff writes to the campaigns table | `FlowRunner.js:396` | Bad rows in campaigns |
+| 5.11 | Tag expiry and cart reminders sit behind the CRM and alert check | `server/utils/scheduler.js:261` | They don't run for most setups |
+| 5.12 | Usage breakdown reads campaign counters that are never updated | `server/routes/billing.js:677` | Wrong numbers |
+| 5.13 | Media quota counter only goes up | `server/routes/media.js:507` | Quota fills up wrongly |
+| 5.14 | Call conversation is created with a column that doesn't exist | `server/services/CallService.js:449` | Ignored field; fragile |
+| 5.15 | Contacts stat cards count one page | `client/src/pages/Contacts.jsx` | Wrong totals |
+| 5.16 | NFC redirect goes to `/vcard/`, but the page lives at `/vecards/` | `server/routes/publicNfc.js:11` | Broken tap link [needs a check in the browser] |
+| 5.17 | Jump node expects an array of flows | `client/src/pages/FlowBot/FlowConfigurator.jsx` | Jump list empty |
+| 5.18 | Referrals reads `meRes.data.user`, which isn't returned | `client/src/pages/Referrals.jsx` | Wasted call; partner status not read |
+| 5.19 | Orders from stores with cart reminders off are re-read forever | `scheduler.js:521` | Growing load [Prod: 28 such orders, oldest 189 days] |
+| 5.20 | Webhook delivery-status database errors are logged, and the event is still marked done | `webhook.js:448` | Lost status updates |
+| 5.21 | Group rename doesn't update contacts | `server/routes/groups.js:73` | Contacts drop out of the group |
+| 5.22 | `GET /api/templates/system` is open to every signed-in user | `templates.js:55` | Admin templates visible to any user |
+
+---
+
+## 6. Indexes
+
+All are created with `CREATE INDEX CONCURRENTLY` in migration files, so tables stay usable while they build. Production tables are small [Prod], so each takes seconds.
+
+**Hot paths (create first)**
+
+| Table | Index | Used by |
+|---|---|---|
+| Settings | `(metaPhoneNumberId)`, `(metaBusinessAccountId)`, unique `(userId)`* | Every webhook; 85 places by user |
+| Conversations | unique `(userId, phoneNumber)` for rows not deleted*; `(userId, lastMessageAt DESC)` | Every send, report and inbound message; inbox list |
+| ChatMessages | `(conversationId, timestamp)`, replacing `(conversationId)` | History |
+| WaProducts | `(storeId, createdAt DESC)`, `(storeId, slug)` | Storefront [Prod: 28,747 full scans] |
+| WaOrders | `(storeId, status, createdAt)`, `(storeCustomerId)`, `(status, abandonedReminderSent, createdAt)` | Unread counts, lists, cart job |
+| ContactFlowStates | `(contactId)`, `(flowId)` | Every inbound message |
+| Users | `(parentUserId)`, `(referredBy)`, `(planStatus, planExpiry)`, stored normalised display number | Team, referrals, jobs, send guard |
+| Flows | `(userId)`, `(userId, lower(triggerKeyword))` | Every inbound message |
+| Templates | `(userId, name, language)`, `(userId, metaTemplateId)` | Sends, sync |
+
+**Lists and jobs**
+- `WaStores (userId)`, `Vcards (userId)`, `VcardEnquiries (userId, type)`, `MetaAdCampaigns (userId)`, `NfcCards (userId)`, `NfcOrders (userId)`, `Forms (userId)`, `FormResponses (formId)`, `Webhooks (userId)`
+- `UserAddons` unique `(userId, addonId)`* and `(status, currentPeriodEnd)`
+- `AiTokenLogs (userId, createdAt)`, `ActivityLogs (createdAt)`, `FlowExecutionLogs (userId, createdAt)`, `WebhookEvents (processedAt)`
+- `SystemNotifications (status, createdAt)`, `Tickets (userId)`, `ReferralRewards (referrerId)`, `TechPartnerEarnings (referrerId)`
+- `Messages (userId, createdAt)`, `(status, scheduledFor)`, `(createdById)`
+- `Transactions (userId, status)`, `(transactionReference)`; `Labels (userId)`; `MediaFiles (userId, mediaType)` after storing the type
+- Searches: trigram indexes (`pg_trgm`) for contact name, phone and email search and lead search; `Contacts ((ctwaSource->>'source_id'))`
+
+\* **Needs duplicates removed first.** Production report, 12 Dec:
+- `Contacts (userId, phone)`, `Settings (userId)`, `UserAddons (userId, addonId)` and `WaOrders (storeId, orderNumber)`: no duplicates; **go ahead now**. The order-number constraint is already in migration `0002`. Contacts had 416 groups; most were in deleted accounts (removed 12 Dec) and the last 2 were merged by hand on 12 Dec (oldest row kept, tags and labels combined).
+- `Conversations (userId, phoneNumber)`: 1 live duplicate (2 by digits). **Decided:** move the messages into the older conversation, remove the newer one, after a read-only preview is approved. Its unique index follows.
+
+**Drop (redundant)** [Prod]
+- `chat_messages_message_id` and `message_logs_message_id`: the unique constraints already index these columns.
+- `coupons_code`.
+- Indexes covered by a longer one: `contacts_user_id` (covered by `(userId, phone)`) and `message_logs_campaign_id` (covered by `(campaignId, updatedAt)`).
+- Drop only after `pg_stat_statements` and index statistics confirm nothing depends on them.
+
+---
+
+## 7. Fixes that need no table changes
+
+### 7.1 Patterns (apply everywhere they occur)
+
+| Pattern | Rule | Main places |
+|---|---|---|
+| Choose columns | Lists and checks name their columns; never load JSON or text columns a screen doesn't show | Login check, ownership checks, store list, campaign list, templates, flows, call history, add-ons |
+| Page on the server | Every list that grows gets a limit and a cursor | Products, conversations, campaigns, enquiries, tickets, invoices, form responses, store customer orders |
+| Totals in SQL | `COUNT`/`SUM`/`GROUP BY` with `FILTER`, never "load rows, add up in code" | Store analytics, flow stats, AI history, vCard analytics, campaign charts, quota job, integrations usage |
+| One statement instead of a loop | Bulk UPDATE / upsert / `CASE` | Labels, bulk tag, bulk order status, category reorder, import slugs, insights, template sync, scheduler expiry |
+| Load once, pass along | One context object per request or webhook event | Webhook (Settings ×4, User ×3, MessageLog ×3), send path (limit ×2), order placement |
+| Cache with clearing | Short-lived caches cleared on change; memory now, Redis later | Login user, plans, add-on access, system config, store header, keyword flows, app name |
+| Push, don't poll | Socket events for counts, ticket replies and campaign progress | Section 3.2 |
+| Small endpoints | One endpoint per screen need | Flags (inbox, campaigns), settings summary, campaign names, enquiry counts, store unread |
+| No write on GET | Writes move to POST or jobs | Section 3.5 |
+| Update locally | After an action, patch the list with the returned row instead of reloading everything | Inbox sends, products, templates, tickets, coupons |
+
+### 7.2 Message pipeline [Est: largest share of the saving]
+1. Fix `ensureRow` (section 3.4).
+2. Normalised number column for the "is this an API number" guard.
+3. Campaign sends: one MessageLogs insert carrying the rendered payload; Contact and Conversation updates batched per 100.
+4. Webhook: load the WhatsApp account, user, plan and settings once per event; one MessageLogs lookup per status.
+5. Conversation lookup on the new `(userId, phoneNumber)` index.
+6. Delivery-status database errors leave the event for retry instead of marking it done (bug 5.20).
+
+### 7.3 Storefront API
+
+| Endpoint | Returns | Cache |
+|---|---|---|
+| `GET /public/:slug/header` | Store public fields only (no policies, no products) | Redis or memory, cleared on store save; CDN 60 s |
+| `GET /public/:slug/products?cursor&category&sort` | 24 cards, card columns only | Short |
+| `GET /public/:slug/product/:slugOrShortId` | One product with details, plus up to 8 suggestions | Short |
+| `GET /public/:slug/home` | Trending and collection sections, each with its own limit | Short |
+| `GET /public/:slug/search?q` | Server-side search, 20 results | None |
+| `GET /public/domain/:host` | Slug only | Memory (already in `server/utils/slugDomainCache.js`) |
+| `GET /public/:slug/page/:key` | One policy or custom page | Cleared on save |
+
+- Remove `no-store` and `?t=`.
+- Skip the 1.5-second refetch when the server embedded the data.
+- Keep the old endpoint for one release so cached pages still work.
+- The view counter moves to `store_stats` or a Redis counter flushed every minute.
+
+---
+
+## 8. Target data structure: splitting the data into areas
+
+**Principles** (industry practice for PostgreSQL SaaS apps)
+1. **Split by how data is used, not "normalise everything".** A table should hold what is read and written together.
+2. **JSON is fine for a document** that is always read and saved whole: theme, homepage layout, vCard sections, an order snapshot. It is not fine for lists that are searched, counted or keep growing.
+3. **Hot counters and "last seen" markers live apart** from wide rows, so a view or click doesn't rewrite 71 columns.
+4. **Secrets live in their own tables**, encrypted, and are never sent to the browser.
+5. **Every owned row has a foreign key** with a delete rule. Cleanup is done by the database, not by hand-written lists.
+6. **One fact, one place.** No copies kept in step by code.
+
+**Grouping into areas.** Each area becomes one data module in the server (for example `server/data/identity`, `messaging`, `store`). Only that module touches its tables. Postgres schemas per area are an optional later step; table names stay in `public` now to keep the risk low.
+
+### 8.1 Identity and account: `Users` (65 columns) becomes
+
+| Table | Columns moved | Why |
+|---|---|---|
+| `users` | id, email, password, name, phone, company, jobTitle, status, isAdmin, timezone, lastLogin, sessionsRevokedAt, deletedAt, deletionScheduledFor, referralCode, referredBy | The only part the login check needs |
+| `team_members` | parentUserId → ownerId, teamRole, teamPermissions, teamPolicy, teamMemberDisabled(At), inviteToken | Team logic in one place |
+| `subscriptions` (one per owner) | plan → planId only, planStatus, planExpiry, hasUsedTrial, extraTopup*, teamMemberTopupExpiry, aiTokenBalance, purchasedAddons (retire) | Plan checks, expiry jobs |
+| `whatsapp_accounts` | wabaId, metaPhoneNumberId (unique), display number plus a normalised digits column, fbAccessToken (encrypted), verified name, name status, quality, tier, conversations24h, metaAccountAlert; **plus** the WhatsApp fields now in Settings | Removes the copy kept in two tables; indexed webhook lookup |
+| `meta_ads_connections` | metaAdsToken, metaAdAccountId, metaPageId, metaBusinessId, capiConfig | Ads screens only |
+| `partner_profiles` | techPartnerStatus, techPartnerBalance (NUMERIC), techPartnerNotes (as JSON), techPartnerId | Partner screens only |
+| `account_alert_state` | lastExpiryAlertDay, lastQuotaAlerts, lastInactiveReminderSent, lastSeenRoadmapAt | Job bookkeeping off the hot row |
+| `billing_profiles` | billingProfile fields as columns | Invoices |
+| `consents` | One row per consent (from `consentLog`) | Append-only legal record |
+| `user_preferences` | vcardPreferences and similar | Rarely read |
+| storage usage | storageUsed, mediaStorageUsed → computed from `MediaFiles` (cached) | Removes drifting counters |
+
+### 8.2 Workspace settings: `Settings` (29 columns) becomes
+
+| Table | Content |
+|---|---|
+| `whatsapp_accounts` | metaPhoneNumberId, metaAccessToken, metaBusinessAccountId, webhookVerifyToken (merged with 8.1) |
+| `whatsapp_profiles` | whatsappProfile |
+| `automation_settings` | whatsappAutomations, ctwaAutoReplyTemplate, callSettings |
+| `notification_settings` | notificationTemplates |
+| `payment_gateways` | paymentGateways (secrets, encrypted, server-only); the old `WaStore.paymentConfig` copy retired |
+| `smtp_settings` | smtpConfig, securityConfig |
+| Platform config | appName, colours, logo, favicon, banner, language, dateFormat (only the admin's row is used today) [Est: confirm no customer uses their own branding] |
+
+### 8.3 Online store: `WaStores` (71 columns) becomes
+
+| Table | Content |
+|---|---|
+| `stores` | id, shortId, userId, slug, name, description, logo, currency, isActive, customDomain, domainStatus, domainVerifiedAt, contact fields |
+| `store_appearance` | theme, customisations, hero, videos, homepage sections, collections, menus, top bar, grid, pagination, category display |
+| `store_pages` | **One row per page:** terms, privacy, returns, shipping, about, custom pages |
+| `store_commerce` | checkout mode and config, tax, shipping, inventory, invoice, quotation, abandoned-cart and customer-login config |
+| `store_seo` | seoConfig |
+| `store_notification_templates` | notificationTemplates |
+| `store_stats` | views (Redis counter flushed every minute) |
+| `store_view_markers` | lastViewedOrders/Customers/AbandonedCarts per user |
+| `store_counters` | next order number and quotation number per store (row lock, no COUNT) |
+| Retire | categories, categoryImages, hiddenCategories, categoryDetails, subcategories, featuredCategories names; `WaProducts.category`/`subCategories` names. The category-ID migration is done; these are the "old name fields stay until weeks after stage 3". |
+
+**Orders and customers**
+- `order_items`: one row per line, for top-product reports and stock. Keep `WaOrders.items` JSON as the invoice snapshot.
+- `customer_addresses`: replaces the `StoreCustomers.savedAddresses` list.
+
+### 8.4 Messaging
+
+| Today | Target |
+|---|---|
+| `Messages` (campaigns) with `targetConfig` holding every contact id, and `logs` | Renamed `campaigns`; recipients come from `campaign_recipients` or the ledger; `logs` retired |
+| A delivered campaign message stored in `OutboundMessages`, `MessageLogs` and `ChatMessages` | **`OutboundMessages` is the one delivery record.** `MessageLogs` merges into it (campaignId, retry fields, clicked button). `inboxPayload` is dropped: the template is stored once per campaign, the variables per recipient. A chat message is created only when the recipient replies or the team opens the chat. [Est: about −31% message rows, from the audit] |
+| Label `{id, name, colour}` copied into Contacts and Conversations | `contact_labels (contactId, labelId)`; conversations read labels through the contact |
+| Groups stored as names in `Contacts.tags` | `contact_groups (contactId, groupId)`; rename becomes a one-row change |
+| `tagExpiry` JSON | An `expiresAt` column on `contact_groups` |
+| `Conversations.assignedToName` copy | Join to `users` |
+| `ChatMessages.templateData` copy | Template id plus variables |
+
+### 8.5 Other areas
+
+| Today | Target |
+|---|---|
+| `Tickets.messages` JSON thread | `ticket_messages` rows |
+| `RoadmapItems.voters` JSON | `roadmap_votes (itemId, userId)` unique; `upvotes` counted |
+| `UserAddons.config` (up to 100 KB) | `addon_configs (userAddonId)`; entitlement rows stay small |
+| `MetaAdCampaigns.creatives` base64 images | File storage URL; `insights` in `ad_insights (campaignId, range, fetchedAt)` |
+| `Vcards.views` and a view-log row per view | Count from `VcardViewLogs` (indexed); drop the counter |
+| `SystemConfig.settings` single JSON with an invoice-number counter inside | `invoice_counters` row; config sections split by owner (storage, referral, partner, invoice) |
+| 18 money columns stored as FLOAT | `NUMERIC(12,2)` |
+| 57 reference columns with no foreign key | Foreign keys, after a read-only orphan report and clean-up |
+
+### 8.6 Foreign keys and delete rules
+- **Cascade** for pure children: products, categories, coupons, flow states, form responses, link tables.
+- **Detach or keep** (SET NULL or soft delete) for legal and billing records: orders, invoices, transactions, delivery logs. [Prod, 12 Dec: `MessageLogs.contactId` 1,036 and `OutboundMessages.contactId` 1,174 already point to deleted contacts; they are kept, and set to NULL when the foreign key is added.]
+- Account and store deletion become one transaction that relies on these rules. `server/services/AccountDeletion.js` shrinks to the parts that keep records for legal reasons.
+
+### 8.7 Growth tables
+- Retention exists for activity, API, flow and vCard logs (`server/services/logRetention.js`).
+- Add retention for `WebhookEvents` (already pruned) and decide one for `OutboundMessages` and `ChatMessages`.
+- Monthly partitioning of `OutboundMessages`, `ChatMessages` and `WebhookEvents` only once a table passes about 10 million rows [Est]. At your stated load that is roughly a year out.
+
+---
+
+## 9. Phased plan
+
+Each phase ships separately: staging first, then production. `cd server && npm test` passes before each deploy.
+
+### Phase 0: Safety net (before any change) · Risk: low
+**Progress (12 Dec):** step 2 done (query statistics on in both databases). Step 1 written on `staging`, not deployed: Umzug runner (`server/utils/migrator.js`), migrations `0000-baseline`, `0001-changes-since-production`, `0002-align-with-models`, and `npm run db:check-schema`. Step 5 done: `server/scripts/db-reports/phase0-production-checks.sql` run on production 12 Dec (results below); `before-stats.sql` ready. Steps 3 and 4 changed: the backup restore becomes the Phase 5 rehearsal database, and staging gets no production data. **Found while building step 1:** production, staging and a new install each had a different structure: automatic sync never changes an existing column's length or default. Migration 0002 brings them in line. Your steps: `YOUR_ACTION_ITEMS.md` section 33.
+
+**Phase 0 report, production, 12 Dec:**
+- Duplicates: Contacts with the same user and phone 416 groups / 465 extra rows, almost all in the deleted accounts below; the 2 left were merged by hand on 12 Dec (now 0). Live Conversations 1 (2 by digits), merge approved, not done. Settings, UserAddons and WaOrders none.
+- Orphans: Contacts of deleted accounts 1,645, Settings 9, Groups 2, Labels 1 (all deleted by hand on 12 Dec after a backup; re-checked at 0); `Contacts.createdById` 2 (open); `MessageLogs.contactId` 1,036 and `OutboundMessages.contactId` 1,174 (kept as history, see 8.6).
+- Pending unreminded orders: 28, all in stores with reminders off, oldest 189 days (confirms 5.19).
+- Merge decisions: section 6.
+
+1. **Versioned migrations** with Umzug, which uses the Sequelize connection already in place.
+   - Migration 0 is a baseline matching the production export.
+   - Production stops running `sequelize.sync({ alter })` (`server/index.js:1158`); staging keeps it until the baseline matches.
+2. **Turn on `pg_stat_statements`** in production (one restart) and record a week of "before" numbers.
+3. **Backups:** test a full backup restore to a scratch database.
+4. **Staging structure** brought to the production baseline: production lacks `WebhookEvents` and three user columns that `staging` adds [Prod].
+5. **Read-only reports:** duplicates (for the unique indexes), orphans (for the foreign keys), and the count of unreminded pending orders.
+
+### Phase 1: Bug fixes (section 5) · Risk: low to medium
+- About 22 fixes in about 15 server files and 4 client files [Est].
+- Store delete and account deletion get tests first.
+
+### Phase 2: Indexes (section 6) · Risk: low
+- 3 to 4 migration files, about 45 indexes. Unique on Contacts, Settings and UserAddons can go now (no duplicates); Conversations after its approved merge.
+- **Written (12 Dec, not deployed): `server/migrations/0003-unique-indexes.js`.** The four unique indexes: Settings `(userId)`, UserAddons `(userId, addonId)`, Contacts `(userId, phone)`, Conversations `(userId, phoneNumber) WHERE "deletedAt" IS NULL`. Each is built `CONCURRENTLY` and only if no duplicates exist; otherwise it logs a notice and skips, because staging was not cleaned. It also drops a half-built index left by a failed build. Not declared in the models, so `sync` never tries to create them on a database with duplicates. On production, the conversations index skips until the merge migration runs and creates it.
+- **App side, done with it (12 Dec, not deployed):** every place that finds a row and creates one if none was found now uses `server/utils/findOrCreateRow.js`. If a simultaneous request created the row first, the helper returns that row instead of failing. Inside a transaction it uses a savepoint. That covers 20 places: conversations and contacts in the webhook, campaigns, retries, chat, calls, the API, system messages, sign-up CRM sync and the demo form; Settings in settings, uploads and WhatsApp sign-up; add-on grants and add-on settings. Manual "add contact" (app and API) answers "already exists" instead of a server error. `landing.js` already used Sequelize's `findOrCreate`, and the contact import uses `ignoreDuplicates`, so neither changed. Checked on real Postgres: 8 simultaneous calls for one new number give one row and no error, inside a transaction too. Bug 5.8 (`isNewRecord`) is left for Phase 1.
+- **Rollback:** drop the index.
+
+### Phase 3: Query fixes with no schema change (sections 3, 4, 7.1, 7.2) · Risk: low to medium
+- About 40 to 60 server files; **no client changes**; API responses unchanged.
+- Order:
+  1. login check;
+  2. `ensureRow`;
+  3. webhook context;
+  4. send guard;
+  5. campaign processor;
+  6. jobs;
+  7. column selection;
+  8. SQL totals;
+  9. bulk writes.
+- Every step has a test asserting the response shape is unchanged.
+
+### Phase 4: API and screen traffic (sections 3.2, 3.3, 7.3) · Risk: medium
+- **Storefront endpoints:** about 10 client files and 1 server file [Est]. The old endpoint stays one release.
+- **Socket badges replace polling:** Sidebar, NotificationContext, Support, WaStoreLayout.
+- **`/auth/me` stability and `user.id` dependencies:** AuthContext plus about 8 pages.
+- **Small endpoints and local list updates:** inbox, contacts, products, templates, reports.
+- Client and server deploy together; keep the old endpoints until the new client is live.
+
+### Phase 5: Table splits (section 8) · Risk: medium to high, one split at a time
+Every split follows the same steps:
+1. **Expand.** A migration adds the new table.
+2. **Copy.** A script copies data inside the maintenance window. Production is small, so this takes seconds. A row-count and checksum report compares old and new.
+3. **Switch.** The area's data module reads and writes the new table; API responses keep the same shape.
+4. **Clean up.** After one stable release, a migration drops the old columns.
+
+**Rollback before step 4:** switch the module back. The old columns are untouched until then.
+
+| Order | Split | Why this order |
+|---|---|---|
+| 5a | `whatsapp_accounts` (from Users and Settings) | Hottest path (every webhook); removes a two-table copy |
+| 5b | Store split and retiring category names | Storefront load; category migration already done |
+| 5c | `users` / `team_members` / `subscriptions` and the smaller user tables | Smaller login check; depends on 5a |
+| 5d | Settings split | Depends on 5a |
+| 5e | Message ledger merge (MessageLogs into OutboundMessages; campaigns rename) | Biggest row saving; touches sends and webhooks, so it goes after the pipeline is stable |
+| 5f | Label and group link tables | Contacts and inbox |
+| 5g | Tickets, roadmap, add-on config, ad insights | Low traffic, low risk |
+| 5h | Order items, customer addresses, money to NUMERIC, foreign keys | Data cleanup |
+
+### Phase 6: Scale-out (when needed) · Risk: low to medium
+- Redis for shared caches, socket adapter, job locks (one process runs each job) and counters.
+- Partitioning (section 8.7).
+- A read replica only if reports start slowing down the main database [Est: not before about 100 active accounts].
+
+---
+
+## 10. How much the app has to change
+
+**Where tables are used today** (server files that import the model, excluding tests):
+
+| Model | Server files | Client files reading its fields directly |
+|---|---|---|
+| User | 65 | `parentUserId` 14, `planStatus` 6, `teamPermissions` 3, `metaPhoneNumberId` 3 |
+| Settings | 42 | `metaAccessToken` 2 |
+| Plan | 26 | — |
+| Contact | 23 | — |
+| WaStore | 16 | Every store page uses the store object (about 30 files) |
+| ChatMessage | 15 | — |
+| Conversation | 14 | — |
+| Message / WaProduct | 11 each | — |
+| MessageLog | 9 | — |
+
+**How the change is contained:** each area gets one data module that hides its tables. Routes call the module, not the tables, and the API keeps its current response shape. A split then changes the module and the routes that bypass it, and the browser sees the same JSON.
+
+| Phase | Server files | Client files | Share of codebase touched [Est] |
+|---|---|---|---|
+| 0 Safety net | ~5 (new migration setup, `index.js`) | 0 | <1% |
+| 1 Bug fixes | ~15 | ~4 | ~3% |
+| 2 Indexes | ~4 migrations, ~10 models (index declarations) | 0 | ~2% |
+| 3 Query fixes | ~40–60 | 0 | ~10% of server |
+| 4 Traffic | ~10 | ~25 | ~8% of client |
+| 5 Splits | ~90 (User and Settings users move to modules) | ~5–10 (only where a field name changes) | ~20% of server |
+| 6 Scale-out | ~10 | 0 | ~2% |
+
+**Overall [Est]:** about a quarter of the server code is touched once, and under a tenth of the client. Most screens don't change, because the API shape is kept.
+
+---
+
+## 11. Production risk
+
+| Phase | What could break | Who notices | Mitigation | Rollback |
+|---|---|---|---|---|
+| 0 | Migration baseline doesn't match production | Nobody (no change applied) | Compare with the production export; dry run on a copy | Revert config |
+| 1 | A fix changes behaviour someone relies on (deletes, sync) | Store owners, admins | Tests per bug; staging run; release notes | Revert commit |
+| 2 | Unique index fails because of duplicates; index build slows writes briefly | Nobody if the duplicates are merged first | `CONCURRENTLY`; duplicate report approved first | Drop index |
+| 3 | A query returns fewer columns than a screen uses; cache shows stale plan or status for seconds | Any user | Response-shape tests; cache cleared on change; short time limits | Revert commit; turn caches off with one switch |
+| 4 | Old cached storefront pages call removed endpoints; socket missing an event | Shoppers, dashboard users | Keep old endpoints one release; fallback poll | Redeploy previous client |
+| 5 | Copy misses rows; a route still reads the old column; payment or webhook path breaks | Everyone on that area | Maintenance window; row and checksum report; module switch with old columns kept; test messages and a test payment before reopening | Switch the module back (before clean-up) |
+| 6 | Redis outage | All (if caches depend on it) | Memory fallback; Redis only for shared state | Turn the Redis switch off |
+
+**Why now is the right time** [Prod plus Est]
+- Production is about 103 MB with tens of users, so each copy step takes seconds and a maintenance window can be a few minutes.
+- After launch, at your stated volume, message tables grow by about 2.4 million rows a month [Calc]. Copies, unique-index clean-ups and foreign-key checks then get slower and riskier every month.
+
+**Production-specific notes**
+- Production runs `master`, which is behind `staging`. Promote `staging` first, so both databases start from the same baseline.
+- The uncommitted changes in this tree (`metaAccountAlert` column, `server/services/waAccountAlerts.js`, Settings and WhatsApp changes) add a column via start-up SQL (`server/index.js`). That must become migration 1 once migrations exist.
+- Order placement, payment callbacks and the webhook must be tested end to end after each split that touches them (5a, 5b, 5e).
+
+---
+
+## 12. Expected gains
+
+| Measure | Now | After phases 1–5 | Source |
+|---|---|---|---|
+| Reads (30 days, your load) | 25.2 million | ~3.5 million (−86%) | [Calc] audit section 7 |
+| Writes (30 days) | 17.1 million | ~12.3 million (−28%) | [Calc] audit section 7 |
+| Rows counted by usage checks | ~35 billion | under 1 million | [Calc] |
+| Message rows stored per month | ~2.4 million | ~1.65 million (−31%) | [Calc] |
+| Storefront product rows per page view | Whole catalogue, every store's products scanned | 24 at most, one store's rows only | [Code] |
+| Storefront queries per page view | ~7, uncached | 1–2, mostly cached | [Est] |
+| Background queries per open hour per tab | ~1,300 (pollers) | Near 0 (socket push) | [Calc] from the intervals in 3.2 |
+| Call sweep queries per day | 21,600 | Only while a call rings | [Calc] |
+| Queries per inbound message | 25–40 | ~8–12 | [Est] |
+| Queries per campaign recipient (send plus reports) | ~45 | ~12 | [Est] |
+
+**How to measure the real effect:** record `pg_stat_statements` and the table statistics (`seq_scan`, `seq_tup_read`, `idx_scan`) for a week before phase 1. Run the same scripted workload on staging before and after each phase, and compare total calls, rows read and time per query.
+
+---
+
+## 13. Not covered, and assumptions
+
+- Admin-only menus (superadmin pages) are covered only where they share code with user menus.
+- Mobile app traffic is not counted.
+- Files no scan read in full: `retryProcessor`, `services/outbound/reconcile.js`, `outbound/backfill.js`, billing `create-order` and `verify-payment` bodies, `waUsage.syncRange`, support image uploads, `processAndStoreBuffer`.
+- Line numbers are from the working tree on 11 December 2026 and will move as code changes.
+- [Est] items are design judgements, not measurements.
+
+### Coverage checklist (sidebar → section)
+
+| Sidebar entry (`client/src/components/Sidebar.jsx`) | Section |
+|---|---|
+| Dashboard | 2.1 |
+| WhatsApp › Live Chat | 2.2 |
+| WhatsApp › Voice Calls | 2.3 |
+| WhatsApp › Bulk Broadcast | 2.4 |
+| WhatsApp › Broadcast History | 2.5 |
+| WhatsApp › Contacts | 2.6 |
+| WhatsApp › Templates | 2.7 |
+| WhatsApp › WhatsApp Settings | 2.8 |
+| WhatsApp › Team | 2.9 |
+| WhatsApp › Usage & Spend | 2.10 |
+| Growth Hub › Ads Command Center | 2.11 |
+| Growth Hub › CTWA Connect | 2.12 |
+| Digital veCard | 2.13 |
+| Online Store | 2.14, 2.15 |
+| Media Manager | 2.16 |
+| Automation › FlowBot Builder | 2.17 |
+| Refer & Earn | 2.18 |
+| Add-ons Market | 2.19 |
+| Reports | 2.20 |
+| Support | 2.21 |
+| Settings (all tabs), Billing | 2.22, 2.8 |
+| Every page (timers, login check, socket) | 3 |
+| Background jobs | 4 |
+
+### Items carried over from DATABASE_AUDIT.md
+
+| Audit item | Here |
+|---|---|
+| Missing indexes (section 4) | 6 |
+| Over-fetching and unbounded results | 2, 7.1 |
+| N+1 and write amplification | 4, 7.1, 7.2 |
+| Concurrency (pool, swallowed status errors, SERIALIZABLE order number) | 5.20, 7.2, 8.3 `store_counters` |
+| Storage (three rows per message) | 8.4 |
+| Data-integrity risks (deletes, duplicates, orphans) | 5.1, 5.2, 6, 8.6 |
+| Target structure (section 6) | 8 (replaces it) |
+| Query rewrites (section 6) | 7 |
+| Before vs after (section 7) | 12 |

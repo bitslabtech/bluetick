@@ -351,10 +351,8 @@ router.post('/exchange-token', auth, requireCapability('integrations:manage'), a
         // =====================================================================
         try {
             const Settings = require('../models/Settings');
-            let settings = await Settings.findOne({ where: { userId: user.id } });
-            if (!settings) {
-                settings = await Settings.create({ userId: user.id });
-            }
+            const { findOrCreateRow } = require('../utils/findOrCreateRow');
+            const [settings] = await findOrCreateRow(Settings, { where: { userId: user.id }, defaults: { userId: user.id } });
             // Always set the token
             settings.metaAccessToken = finalToken;
             // Only overwrite phone number ID if we actually retrieved one —
@@ -576,10 +574,8 @@ router.post('/heal-settings', auth, requireCapability('integrations:manage'), as
         if (!user) return res.status(404).json({ error: 'User not found' });
 
         const Settings = require('../models/Settings');
-        let settings = await Settings.findOne({ where: { userId: user.id } });
-        if (!settings) {
-            settings = await Settings.create({ userId: user.id });
-        }
+        const { findOrCreateRow } = require('../utils/findOrCreateRow');
+        const [settings] = await findOrCreateRow(Settings, { where: { userId: user.id }, defaults: { userId: user.id } });
 
         let healed = [];
 

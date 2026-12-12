@@ -61,6 +61,7 @@ router.post('/demo', async (req, res) => {
         const SystemConfig = require('../models/SystemConfig');
         const Contact = require('../models/Contact');
         const LandingPage = require('../models/LandingPage');
+        const { findOrCreateRow } = require('../utils/findOrCreateRow');
         
         const config = await SystemConfig.getConfig();
         const landingSettings = await LandingPage.getSettings();
@@ -134,9 +135,19 @@ router.post('/demo', async (req, res) => {
             }
 
             // 2. Since validation passed (or wasn't configured), find or create contact
-            let contact = await Contact.findOne({ where: { userId: primaryOwnerId, phone: fullPhone } });
-            
-            if (contact) {
+            const [contact, contactCreated] = await findOrCreateRow(Contact, {
+                where: { userId: primaryOwnerId, phone: fullPhone },
+                defaults: {
+                    userId: primaryOwnerId,
+                    name,
+                    phone: fullPhone,
+                    tags: [...new Set(['demo request', ...parsedCrmGroups])],
+                    labels: newLabelsToAdd,
+                    createdById: primaryOwnerId
+                }
+            });
+
+            if (!contactCreated) {
                 // Ensure tags exist
                 let currentGroups = contact.tags || [];
                 contact.tags = [...new Set([...currentGroups, 'demo request', ...parsedCrmGroups])];
@@ -148,15 +159,6 @@ router.post('/demo', async (req, res) => {
 
                 if (contact.name === 'AI Chatbot Lead') contact.name = name;
                 await contact.save();
-            } else {
-                contact = await Contact.create({
-                    userId: primaryOwnerId,
-                    name,
-                    phone: fullPhone,
-                    tags: [...new Set(['demo request', ...parsedCrmGroups])],
-                    labels: newLabelsToAdd,
-                    createdById: primaryOwnerId
-                });
             }
 
             // 3. Notify admin

@@ -4,6 +4,7 @@ const { getPlatformOwner } = require('../utils/platformAccount');
 const axios = require('axios');
 const router = express.Router();
 const Settings = require('../models/Settings');
+const { findOrCreateRow } = require('../utils/findOrCreateRow');
 const outbound = require('../services/outbound');
 const auth = require('../middleware/auth');
 const requireCapability = require('../middleware/requireCapability');
@@ -140,10 +141,7 @@ router.get('/webhook-token', (req, res) => {
 
 router.get('/', async (req, res) => {
     try {
-        let settings = await Settings.findOne({ where: { userId: req.user.id } });
-        if (!settings) {
-            settings = await Settings.create({ userId: req.user.id });
-        }
+        const [settings] = await findOrCreateRow(Settings, { where: { userId: req.user.id }, defaults: { userId: req.user.id } });
 
         // ── Auto-heal: If Settings is missing WhatsApp creds but User has them ──
         // This handles the case where exchange-token saved to User model successfully
@@ -279,8 +277,9 @@ router.post('/', requireCapability('settings:manage'), async (req, res) => {
         }
         // ---------------------------------------
 
+        let settingsCreated = false;
         if (!settings) {
-            settings = await Settings.create({
+            [settings, settingsCreated] = await findOrCreateRow(Settings, { where: { userId: req.user.id }, defaults: {
                 metaPhoneNumberId: metaPhoneNumberId ? String(metaPhoneNumberId).replace(/\s/g, '') : undefined,
                 metaAccessToken: metaAccessToken ? String(metaAccessToken).replace(/\s/g, '') : undefined,
                 metaBusinessAccountId: metaBusinessAccountId ? String(metaBusinessAccountId).replace(/\s/g, '') : undefined,
@@ -294,8 +293,10 @@ router.post('/', requireCapability('settings:manage'), async (req, res) => {
                 whatsappProfile: whatsappProfile || { description: '', about: '', address: '', email: '', websites: [], vertical: '' },
                 whatsappAutomations: whatsappAutomations || { welcomeMessage: { enabled: false, text: '' }, offHoursMessage: { enabled: false, text: '', timezone: 'UTC', schedule: [] } },
                 userId: req.user.id
-            });
-        } else {
+            } });
+        }
+        // A row a simultaneous request created just now gets this request's values too
+        if (!settingsCreated) {
             // Update fields — ignore masked values sent back from frontend
             settings.metaPhoneNumberId = metaPhoneNumberId !== undefined ? String(metaPhoneNumberId).replace(/\s/g, '') : settings.metaPhoneNumberId;
             settings.metaAccessToken = (metaAccessToken !== undefined && !isMasked(metaAccessToken)) ? String(metaAccessToken).replace(/\s/g, '') : settings.metaAccessToken;
@@ -503,10 +504,7 @@ router.post('/', requireCapability('settings:manage'), async (req, res) => {
 // PUT /api/settings — Partial update handler (e.g. for CTWA auto-reply config from GrowthHub)
 router.put('/', requireCapability('settings:manage'), async (req, res) => {
     try {
-        let settings = await Settings.findOne({ where: { userId: req.user.id } });
-        if (!settings) {
-            settings = await Settings.create({ userId: req.user.id });
-        }
+        const [settings] = await findOrCreateRow(Settings, { where: { userId: req.user.id }, defaults: { userId: req.user.id } });
 
         // Only update the fields explicitly sent in the PUT body
         const allowedFields = ['ctwaAutoReplyTemplate', 'whatsappAutomations', 'teamPolicy'];
@@ -1037,10 +1035,11 @@ router.post('/upload-logo', requireCapability('settings:manage'), storageProvide
         const publicUrl = req.file.publicUrl;
 
         // Also save the logoUrl to the user's settings immediately
-        let settings = await Settings.findOne({ where: { userId: req.user.id } });
-        if (!settings) {
-            settings = await Settings.create({ userId: req.user.id, logoUrl: publicUrl });
-        } else {
+        const [settings, created] = await findOrCreateRow(Settings, {
+            where: { userId: req.user.id },
+            defaults: { userId: req.user.id, logoUrl: publicUrl }
+        });
+        if (!created) {
             settings.logoUrl = publicUrl;
             await settings.save();
         }
@@ -1061,10 +1060,11 @@ router.post('/upload-favicon', requireCapability('settings:manage'), storageProv
         const publicUrl = req.file.publicUrl;
 
         // Also save the faviconUrl to the user's settings immediately
-        let settings = await Settings.findOne({ where: { userId: req.user.id } });
-        if (!settings) {
-            settings = await Settings.create({ userId: req.user.id, faviconUrl: publicUrl });
-        } else {
+        const [settings, created] = await findOrCreateRow(Settings, {
+            where: { userId: req.user.id },
+            defaults: { userId: req.user.id, faviconUrl: publicUrl }
+        });
+        if (!created) {
             settings.faviconUrl = publicUrl;
             await settings.save();
         }
@@ -1088,10 +1088,11 @@ router.post('/upload-register-banner', requireCapability('settings:manage'), sto
         const publicUrl = req.file.publicUrl;
 
         // Save the banner to the user's settings
-        let settings = await Settings.findOne({ where: { userId: req.user.id } });
-        if (!settings) {
-            settings = await Settings.create({ userId: req.user.id, registerBannerUrl: publicUrl });
-        } else {
+        const [settings, created] = await findOrCreateRow(Settings, {
+            where: { userId: req.user.id },
+            defaults: { userId: req.user.id, registerBannerUrl: publicUrl }
+        });
+        if (!created) {
             settings.registerBannerUrl = publicUrl;
             await settings.save();
         }
