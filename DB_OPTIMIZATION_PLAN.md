@@ -614,6 +614,7 @@ Each phase ships separately: staging first, then production. `cd server && npm t
 5. **Read-only reports:** duplicates (for the unique indexes), orphans (for the foreign keys), and the count of unreminded pending orders.
 
 ### Phase 1: Bug fixes (section 5) · Risk: low to medium
+- **Done: all 22 fixed, on production 13 Dec (master `1562136`).** Promoted without the after-Phase-0 stats run, at the owner's request.
 - About 22 fixes in about 15 server files and 4 client files [Est].
 - Store delete and account deletion get tests first.
 
