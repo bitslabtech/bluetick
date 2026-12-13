@@ -7,8 +7,19 @@
 const mockDb = { stores: [], products: [], categories: [] };
 let mockSeq = 0;
 
+// The reorder is one SQL UPDATE ... SET "position" = CASE "id" WHEN :id0 THEN 2 ... (Phase 3 batch 5):
+// the stub applies those WHEN pairs to the in-memory rows.
+const mockSetPositions = (sql, r) => {
+    for (const [, key, pos] of sql.matchAll(/WHEN :(id\d+) THEN (\d+)/g)) {
+        const c = mockDb.categories.find((x) => x.id === r[key] && x.storeId === r.storeId);
+        if (c) c.position = Number(pos);
+    }
+};
 jest.mock('../config/database', () => ({
-    sequelize: { transaction: async (fn) => fn({ LOCK: { UPDATE: 'UPDATE' } }) },
+    sequelize: {
+        transaction: async (fn) => fn({ LOCK: { UPDATE: 'UPDATE' } }),
+        query: async (sql, { replacements }) => mockSetPositions(sql, replacements),
+    },
 }));
 const mockPick = (row, attrs) => (attrs ? Object.fromEntries(attrs.map((a) => [a, row[a]])) : { ...row });
 const mockIn = (v, x) => (Array.isArray(v) ? v.includes(x) : v === x);

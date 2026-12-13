@@ -327,6 +327,21 @@ async function updateCategory(storeId, userId, id, body = {}) {
     });
 }
 
+// Give categories new positions in one UPDATE, only those whose position changes (plan 7.1,
+// Phase 3 batch 5; before 13 Dec 2026 each category was saved separately).
+//   moves: [{ id, position, was }]
+async function setPositions(storeId, moves, transaction) {
+    const changed = moves.filter((m) => (m.was || 0) !== m.position);
+    if (!changed.length) return;
+    const replacements = { storeId };
+    changed.forEach((m, k) => { replacements[`id${k}`] = m.id; });
+    await models().sequelize.query(`
+        UPDATE "WaCategories" SET "position" = CASE "id"::text ${changed.map((m, k) => `WHEN :id${k} THEN ${Number(m.position)}`).join(' ')} END,
+               "updatedAt" = NOW()
+         WHERE "storeId" = :storeId AND "id"::text IN (${changed.map((_, k) => `:id${k}`).join(', ')})`,
+        { replacements, transaction });
+}
+
 async function deleteCategory(storeId, userId, id) {
     return withStore(storeId, userId, async ({ before, transaction, WaCategory }) => {
         const row = before.byId.get(id);
@@ -335,25 +350,20 @@ async function deleteCategory(storeId, userId, id) {
         await WaCategory.destroy({ where: { id: [...dropIds], storeId }, transaction });
         // Close the gap, so positions match the order of the store's name lists
         const rest = siblingsOf(before, row.parentId).filter((r) => r.id !== id);
-        for (let i = 0; i < rest.length; i += 1) {
-            if ((rest[i].position || 0) !== i) await WaCategory.update({ position: i }, { where: { id: rest[i].id, storeId }, transaction });
-        }
+        await setPositions(storeId, rest.map((r, i) => ({ id: r.id, position: i, was: r.position })), transaction);
         return { dropIds, response: { id } };
     });
 }
 
 async function reorderCategories(storeId, userId, { parentId = null, ids } = {}) {
     if (!Array.isArray(ids) || ids.some((x) => typeof x !== 'string')) throw new CategoryEditError(400, 'ids must be a list');
-    return withStore(storeId, userId, async ({ before, transaction, WaCategory }) => {
+    return withStore(storeId, userId, async ({ before, transaction }) => {
         const siblings = siblingsOf(before, parentId || null);
         const current = new Set(siblings.map((r) => r.id));
         if (ids.length !== current.size || new Set(ids).size !== ids.length || ids.some((x) => !current.has(x))) {
             throw new CategoryEditError(409, 'The category list changed. Reload the page and try again.', 'stale_order');
         }
-        for (let i = 0; i < ids.length; i += 1) {
-            const r = before.byId.get(ids[i]);
-            if ((r.position || 0) !== i) await WaCategory.update({ position: i }, { where: { id: ids[i], storeId }, transaction });
-        }
+        await setPositions(storeId, ids.map((cid, i) => ({ id: cid, position: i, was: before.byId.get(cid).position })), transaction);
         return {};
     });
 }

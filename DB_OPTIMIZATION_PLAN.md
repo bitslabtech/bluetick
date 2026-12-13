@@ -651,10 +651,14 @@ Each phase ships separately: staging first, then production. `cd server && npm t
   - Cart reminders: each store and owner read once per run.
   - Add-on expiry: only the columns it uses (no `config` JSON, no long descriptions).
   - Call sweep: reads the database every 30 s while nothing rings (was every 4 s); a new call wakes it; no `sdpOffer`; Settings once per account per sweep.
-- **Batch 4 (staging `ca93a48` 13 Dec; checked in view-as on real staging data: campaign list/details/live, store analytics, flow and vCard stats; not on production):** steps 7 and 8, first part.
+- **Batch 4 (staging `ca93a48` 13 Dec; checked in view-as on real staging data: campaign list/details/live, store analytics, flow and vCard stats; production `47c61c0` 13 Dec ~15:50 UTC, health ok, changed pages 200):** steps 7 and 8, first part.
   - Columns: call history without `sdpOffer`; my add-ons without `config`; campaign list without `targetConfig`, the old `logs` JSON and the template body (and no unused COUNT); campaign details and live logs without `inboxPayload`.
   - SQL totals: store analytics (KPIs, statuses, days; top products read only item lists), flow stats, vCard views per day. Checked against the old code on real Postgres: identical responses in 4 time zones.
   - Left for later: flows list (the page shows node counts), templates, store list, AI token history, campaign chart buckets.
+- **Batch 5 (staging `bd91d1d` 13 Dec; checked on staging: bulk tag twice, label rename/delete on 2 contacts, no-change order status, category reorder swap and back; jobs ok; not on production):** step 9, bulk writes as single statements.
+  - Bulk tag (one UPDATE, contacts that already have the tag untouched); label rename/delete (one UPDATE per table instead of reading every contact and conversation); bulk order status (one UPDATE ... RETURNING, notifications only for orders that changed); category reorder and delete gap-closing (one CASE UPDATE, only moved rows); plan expiry (one guarded UPDATE; CRM tag follow-up only for accounts it flipped).
+  - Checked against the old code on real Postgres: same rows and same replies in 11 cases; expiry leaves an account renewed meanwhile alone.
+  - Left for later: campaign writes per 100 recipients, product import slugs, template sync.
 
 ### Phase 4: API and screen traffic (sections 3.2, 3.3, 7.3) · Risk: medium
 - **Storefront endpoints:** about 10 client files and 1 server file [Est]. The old endpoint stays one release.
