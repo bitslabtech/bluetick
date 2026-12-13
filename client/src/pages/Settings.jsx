@@ -332,7 +332,10 @@ const Settings = () => {
             // manual-payment failures stay non-fatal.
             const api = import.meta.env.VITE_API_URL;
             const landingP = axios.get(`${api}/api/landing`);
-            const tmplP = axios.get(`${api}/api/templates/system`).catch(err => { console.error("Error fetching templates:", err); return null; });
+            // Platform templates (OTP template picker on the Security tab) are superadmin-only
+            const tmplP = user?.isAdmin
+                ? axios.get(`${api}/api/templates/system`).catch(err => { console.error("Error fetching templates:", err); return null; })
+                : Promise.resolve(null);
             const settingsP = axios.get(`${api}/api/settings`);
             const mpP = user?.isAdmin
                 ? axios.get(`${api}/api/system/manual-payment-config`).catch(mpErr => { console.error("Error fetching manual payment config:", mpErr); return null; })

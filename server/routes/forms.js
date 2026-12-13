@@ -56,16 +56,13 @@ router.get('/:id', async (req, res) => {
             await form.save();
         }
 
-        // Fetch superadmin settings for branding (guarded — column may not exist yet)
+        // Platform branding from the platform owner's Settings. (Before 13 Dec 2026 this looked the owner
+        // up by a Users.role column that doesn't exist, so every view logged an error and showed 'App':
+        // plan bug 5.7.)
         let appName = 'App';
         try {
-            const User = require('../models/User');
-            const Settings = require('../models/Settings');
-            const superadmin = await User.findOne({ where: { role: 'superadmin' } });
-            if (superadmin) {
-                const settings = await Settings.findOne({ where: { userId: superadmin.id } });
-                if (settings && settings.appName) appName = settings.appName;
-            }
+            const settings = await require('../utils/platformAccount').getPlatformSettings();
+            if (settings && settings.appName) appName = settings.appName;
         } catch (brandingErr) {
             console.warn('Could not load branding settings:', brandingErr.message);
         }

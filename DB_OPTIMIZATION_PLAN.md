@@ -394,7 +394,7 @@ Each was confirmed by reading the code.
 | 5.4 | Template sync fetches only the first 100 from Meta and deletes the rest | `server/routes/templates.js:937`, `:1102` | Templates vanish and come back |
 | 5.5 | Bot toggle deletes flow state by columns that don't exist | `server/routes/chat.js:825` | Flow never resets |
 | 5.6 | Inbound limit check adds top-up messages twice | `server/routes/webhook.js:909` | Limit too generous |
-| 5.7 | Public form view queries a `Users.role` column that doesn't exist | `server/routes/forms.js:64` | An error on every view (swallowed) |
+| 5.7 | [Fixed 13 Dec: platform owner settings] Public form view queries a `Users.role` column that doesn't exist | `server/routes/forms.js:64` | An error on every view (swallowed) |
 | 5.8 | `contact.isNewRecord` is never true after create | `webhook.js:1119` | Click-to-WhatsApp welcome message and first-message tags never run |
 | 5.9 | Resumed flow runs never finish their log | `server/services/FlowRunner.js:1111` | Flow stats wrong |
 | 5.10 | Flow handoff writes to the campaigns table | `FlowRunner.js:396` | Bad rows in campaigns |
@@ -406,10 +406,10 @@ Each was confirmed by reading the code.
 | 5.16 | NFC redirect goes to `/vcard/`, but the page lives at `/vecards/` | `server/routes/publicNfc.js:11` | Broken tap link [needs a check in the browser] |
 | 5.17 | Jump node expects an array of flows | `client/src/pages/FlowBot/FlowConfigurator.jsx` | Jump list empty |
 | 5.18 | Referrals reads `meRes.data.user`, which isn't returned | `client/src/pages/Referrals.jsx` | Wasted call; partner status not read |
-| 5.19 | Orders from stores with cart reminders off are re-read forever | `scheduler.js:521` | Growing load [Prod: 28 such orders, oldest 189 days] |
+| 5.19 | [Fixed 13 Dec: `utils/abandonedCartQuery.js`, enabled stores with a template, 1 h to 7 days] Orders from stores with cart reminders off are re-read forever | `scheduler.js:521` | Growing load [Prod: 28 such orders, oldest 189 days] |
 | 5.20 | Webhook delivery-status database errors are logged, and the event is still marked done | `webhook.js:448` | Lost status updates |
 | 5.21 | Group rename doesn't update contacts | `server/routes/groups.js:73` | Contacts drop out of the group |
-| 5.22 | `GET /api/templates/system` is open to every signed-in user | `templates.js:55` | Admin templates visible to any user |
+| 5.22 | [Fixed 13 Dec: superadmin-only, `system-sync` too] `GET /api/templates/system` is open to every signed-in user | `templates.js:55` | Admin templates visible to any user |
 
 ---
 

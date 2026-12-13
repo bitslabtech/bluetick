@@ -7,6 +7,7 @@ const Template = require('../models/Template');
 const Settings = require('../models/Settings');
 const SystemNotification = require('../models/SystemNotification');
 const auth = require('../middleware/auth');
+const admin = require('../middleware/admin');
 const logActivity = require('../utils/logger');
 const { getIo } = require('../socket');
 const { getUserPlanLimits, checkLimit, getTemplateCount } = require('../utils/planLimits');
@@ -52,7 +53,8 @@ router.get('/', async (req, res) => {
 
 // GET system templates (for superadmin global configuration)
 // Fetches templates from the exact CRM account used to send system messages
-router.get('/system', async (req, res) => {
+// Superadmin only (plan bug 5.22: it was open to every signed-in user).
+router.get('/system', admin, async (req, res) => {
     try {
         const SystemConfig = require('../models/SystemConfig');
         const User = require('../models/User');
@@ -81,7 +83,7 @@ router.get('/system', async (req, res) => {
 
 // POST /templates/system-sync — Superadmin: sync CRM account template statuses from Meta on panel open.
 // Lightweight: only updates status + metaTemplateId. Does NOT delete local templates.
-router.post('/system-sync', async (req, res) => {
+router.post('/system-sync', admin, async (req, res) => {
     try {
         const SystemConfig = require('../models/SystemConfig');
 

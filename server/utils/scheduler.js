@@ -514,18 +514,11 @@ function initScheduler() {
                 const WaStore = require('../models/WaStore');
                 const axios = require('axios');
 
-                // Find all pending orders older than 1 hour that haven't been reminded yet
-                // We fetch broadly and let per-store delayHours filter further below
-                const oneHourAgo = new Date(now.getTime() - (1 * 60 * 60 * 1000));
-
-                const abandonedOrders = await WaOrder.findAll({
-                    where: {
-                        status: 'pending',
-                        abandonedReminderSent: false,
-                        customerPhone: { [Op.not]: null },
-                        createdAt: { [Op.lte]: oneHourAgo }
-                    }
-                });
+                // Only orders that can still get a reminder: stores with reminders on and a template,
+                // placed 1 hour to 7 days ago (utils/abandonedCartQuery.js, plan bug 5.19). The per-store
+                // delay is checked below.
+                const { dueAbandonedCartWhere } = require('./abandonedCartQuery');
+                const abandonedOrders = await WaOrder.findAll({ where: dueAbandonedCartWhere(now) });
 
                 for (const order of abandonedOrders) {
                     if (!order.customerPhone) continue;
