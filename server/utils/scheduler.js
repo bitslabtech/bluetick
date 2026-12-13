@@ -81,10 +81,14 @@ async function runCartRemindersAndTagExpiry() {
         const { dueAbandonedCartWhere } = require('./abandonedCartQuery');
         const abandonedOrders = await WaOrder.findAll({ where: dueAbandonedCartWhere(now) });
 
+        // Each store and its owner read once per run, not once per order (plan section 4)
+        const storeById = new Map();
+        const ownerExists = new Map();
         for (const order of abandonedOrders) {
             if (!order.customerPhone) continue;
 
-            const store = await WaStore.findByPk(order.storeId);
+            if (!storeById.has(order.storeId)) storeById.set(order.storeId, await WaStore.findByPk(order.storeId));
+            const store = storeById.get(order.storeId);
             if (!store) continue;
 
             // ── Check per-store config ────────────────────────────────
@@ -96,9 +100,13 @@ async function runCartRemindersAndTagExpiry() {
             const orderAge = now.getTime() - new Date(order.createdAt).getTime();
             if (orderAge < requiredMs) continue; // Not old enough yet per this store's setting
 
-            const user = await User.findByPk(store.userId);
-            const waCreds = user ? await require('../services/outbound/credentials').resolveCredentials(user.id) : null;
-            if (user && waCreds) {
+            if (!ownerExists.has(store.userId)) {
+                const owner = await User.findByPk(store.userId, { attributes: ['id'] });
+                ownerExists.set(store.userId, owner
+                    ? !!(await require('../services/outbound/credentials').resolveCredentials(owner.id))
+                    : false);
+            }
+            if (ownerExists.get(store.userId)) {
                 let phone = order.customerPhone.replace(/\D/g, '');
                 const storeUrl = process.env.FRONTEND_URL
                     ? `${process.env.FRONTEND_URL}/store/${store.slug}`
@@ -307,9 +315,7 @@ function initScheduler() {
             const SystemConfig = require('../models/SystemConfig');
             const Settings = require('../models/Settings');
             const { sendSystemMessage } = require('./systemMessenger');
-            const MessageLog = require('../models/MessageLog');
             const Contact = require('../models/Contact');
-            const Template = require('../models/Template');
 
             const config = await SystemConfig.getCachedConfig();
             const linkedAdminId = config?.settings?.linkedAdminUserId;
@@ -320,6 +326,7 @@ function initScheduler() {
             try {
                 const now_expire = new Date();
                 const expiredUsers = await User.findAll({
+                    attributes: ['id', 'email', 'phone', 'plan', 'planStatus'],
                     where: {
                         planExpiry: { [Op.lt]: now_expire },
                         planStatus: { [Op.in]: ['Active', 'Trial', 'Pending'] }
@@ -367,8 +374,12 @@ function initScheduler() {
             const inactiveLoginTpl = waTemplates.inactiveLoginReminder;
             if (!expiryTpl?.enabled && !quotaTpl?.enabled && !inactiveLoginTpl?.enabled) return;
 
-            // Fetch active users with phone numbers
+            // Fetch active users with phone numbers: only the columns the alerts read and write
+            // (was every column of every active user, every 10 minutes)
             const activeUsers = await User.findAll({
+                attributes: ['id', 'name', 'phone', 'plan', 'planId', 'planStatus', 'planExpiry', 'lastExpiryAlertDay',
+                    'lastQuotaAlerts', 'extraTopupMessages', 'extraTopupContacts', 'extraTopupTeamMembers',
+                    'teamMemberTopupExpiry', 'aiTokenBalance'],
                 where: { planStatus: 'Active', phone: { [Op.and]: [{ [Op.not]: null }, { [Op.ne]: '' }] } }
             });
 
@@ -376,12 +387,25 @@ function initScheduler() {
             const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
             const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0);
 
+            // Usage for every account in one grouped query per table, not 9 queries per account (plan section 4)
+            const usageByUser = quotaTpl?.enabled
+                ? await require('./quotaUsage').quotaUsageFor(activeUsers.map((u) => u.id), { startOfMonth, endOfMonth })
+                : new Map();
+            // Plans looked up once per run (a handful of plans), not once per account
+            const { resolvePlanForUser } = require('../services/accountPlan');
+            const planByKey = new Map();
+            const planFor = async (u) => {
+                const key = `${u.planId || ''}|${u.plan || ''}`;
+                if (!planByKey.has(key)) planByKey.set(key, await resolvePlanForUser(u));
+                return planByKey.get(key);
+            };
+
             for (const user of activeUsers) {
                 const userPhone = user.phone.replace(/\D/g, '');
                 if (!userPhone) continue;
-                
-                const { resolvePlanForUser } = require('../services/accountPlan');
-                const planDetails = await resolvePlanForUser(user);
+
+                const planDetails = await planFor(user);
+                const usage = usageByUser.get(String(user.id)) || {};
                 let alertsUpdated = false;
                 let userLastQuotaAlerts = user.lastQuotaAlerts || {};
 
@@ -498,51 +522,45 @@ function initScheduler() {
                     };
 
                     // Messages Quota
-                    const messagesSent = await MessageLog.count({
-                        where: {
-                            createdAt: { [Op.between]: [startOfMonth, endOfMonth] },
-                            status: { [Op.ne]: 'FAILED' }
-                        },
-                        include: [{ model: require('../models/Message'), where: { userId: user.id }, attributes: [] }]
-                    });
+                    const messagesSent = usage.messages || 0;
                     const msgLimit = planDetails.messageLimit + (user.extraTopupMessages || 0);
                     await checkThresholds(messagesSent, msgLimit, 'Monthly Messages');
 
                     // Contacts Quota
-                    const contactsCount = await Contact.count({ where: { userId: user.id } });
+                    const contactsCount = usage.contacts || 0;
                     const contactLimit = planDetails.contactLimit + (user.extraTopupContacts || 0);
                     await checkThresholds(contactsCount, contactLimit, 'Contacts');
 
                     // Templates Quota
-                    const templateCount = await Template.count({ where: { userId: user.id } });
+                    const templateCount = usage.templates || 0;
                     await checkThresholds(templateCount, planDetails.templateLimit, 'Templates');
 
                     // Quick Replies Quota
-                    const qrCount = await QuickReply.count({ where: { userId: user.id } });
+                    const qrCount = usage.quickReplies || 0;
                     await checkThresholds(qrCount, planDetails.quickReplyLimit, 'Quick Replies');
 
                     // Tags/Labels Quota
-                    const tagCount = await Label.count({ where: { userId: user.id } });
+                    const tagCount = usage.tags || 0;
                     await checkThresholds(tagCount, planDetails.tagLimit, 'Tags');
 
                     // Groups Quota
-                    const groupCount = await Group.count({ where: { userId: user.id } });
+                    const groupCount = usage.groups || 0;
                     await checkThresholds(groupCount, planDetails.groupLimit, 'Groups');
 
                     // Team Members Quota — use combined limit (plan + valid topup seats)
-                    const teamCount = await User.count({ where: { parentUserId: user.id, status: { [Op.ne]: 'deleted' } } });
+                    const teamCount = usage.teamMembers || 0;
                     const teamTopupValid = user.teamMemberTopupExpiry && new Date(user.teamMemberTopupExpiry) > new Date();
                     const teamTopupSeats = teamTopupValid ? (user.extraTopupTeamMembers || 0) : 0;
                     const effectiveTeamLimit = planDetails.teamMemberLimit + teamTopupSeats;
                     await checkThresholds(teamCount, effectiveTeamLimit, 'Team Members');
 
                     // FlowBot Flows Quota
-                    const flowCount = await Flow.count({ where: { userId: user.id } });
+                    const flowCount = usage.flows || 0;
                     await checkThresholds(flowCount, planDetails.flowLimit, 'FlowBot Flows');
 
                     // Media Storage Quota (MB)
                     // Live sum of store and vCard files, not the old counter that only went up (plan bug 5.13)
-                    const storageUsedBytes = await require('./mediaQuota').quotaBytesUsed(user.id);
+                    const storageUsedBytes = usage.storageBytes || 0;
                     const storageUsedMB = parseFloat((storageUsedBytes / (1024 * 1024)).toFixed(2));
                     await checkThresholds(storageUsedMB, planDetails.storageLimitMb, 'Storage (MB)');
 

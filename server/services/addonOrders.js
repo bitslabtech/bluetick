@@ -116,9 +116,14 @@ async function processAddonExpiry({ now = new Date() } = {}) {
     const UserAddon = require('../models/UserAddon');
     let reminded = 0, expired = 0;
 
+    // Only the columns the reminder and the notice use: not the per-user config JSON or the add-on's long
+    // descriptions, which were loaded every minute (plan section 4)
+    const UA_COLS = ['id', 'userId', 'addonId', 'currentPeriodEnd', 'reminderState', 'status'];
+    const ADDON_COLS = ['id', 'name', 'slug'];
     const soon = await UserAddon.findAll({
+        attributes: UA_COLS,
         where: { status: 'active', currentPeriodEnd: { [Op.gt]: now, [Op.lte]: new Date(now.getTime() + REMIND_BEFORE_DAYS * 86400000) } },
-        include: [{ model: Addon }]
+        include: [{ model: Addon, attributes: ADDON_COLS }]
     });
     for (const ua of soon) {
         const key = `${new Date(ua.currentPeriodEnd).toISOString()}|soon`;
@@ -133,8 +138,9 @@ async function processAddonExpiry({ now = new Date() } = {}) {
     }
 
     const ended = await UserAddon.findAll({
+        attributes: UA_COLS,
         where: { status: 'active', currentPeriodEnd: { [Op.lte]: now } },
-        include: [{ model: Addon }]
+        include: [{ model: Addon, attributes: ADDON_COLS }]
     });
     for (const ua of ended) {
         const key = `${new Date(ua.currentPeriodEnd).toISOString()}|expired`;
