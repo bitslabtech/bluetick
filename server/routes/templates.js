@@ -1,6 +1,7 @@
 const express = require('express');
 const { GRAPH_URL } = require('../config/metaGraph');
 const { getPlatformOwner } = require('../utils/platformAccount');
+const { fetchAllMetaTemplates } = require('../utils/metaTemplateList');
 const router = express.Router();
 const multer = require('multer');
 const Template = require('../models/Template');
@@ -110,24 +111,19 @@ router.post('/system-sync', admin, async (req, res) => {
 
         const { metaBusinessAccountId, metaAccessToken } = crmSettings;
 
-        // Fetch all templates from Meta (limit 200 to capture all system templates)
-        const metaRes = await fetch(
-            `${GRAPH_URL}/${metaBusinessAccountId}/message_templates?fields=id,name,status,language&limit=200`,
-            { headers: { 'Authorization': `Bearer ${metaAccessToken}` } }
-        );
-        const metaData = await metaRes.json();
-
-        if (!metaRes.ok) {
+        // Every template on Meta, all pages (plan bug 5.4)
+        let metaTemplates;
+        try {
+            metaTemplates = await fetchAllMetaTemplates({ wabaId: metaBusinessAccountId, token: metaAccessToken, fields: 'id,name,status,language' });
+        } catch (metaErr) {
             // Meta API error — return local templates without crashing
-            console.warn('[SystemSync] Meta API error:', metaData.error?.message);
+            console.warn('[SystemSync] Meta API error:', metaErr.message);
             const localTemplates = await Template.findAll({
                 where: { userId: linkedUserId },
                 order: [['createdAt', 'DESC']]
             });
-            return res.json({ synced: 0, templates: localTemplates, warning: metaData.error?.message });
+            return res.json({ synced: 0, templates: localTemplates, warning: metaErr.message });
         }
-
-        const metaTemplates = metaData.data || [];
         // Build a fast lookup: name+language → { id, status }
         const metaMap = {};
         for (const mt of metaTemplates) {
@@ -935,18 +931,9 @@ router.post('/sync', async (req, res) => {
 
         const { metaBusinessAccountId, metaAccessToken } = settings;
 
-        // Fetch templates from Meta
-        const response = await fetch(`${GRAPH_URL}/${metaBusinessAccountId}/message_templates?limit=100`, {
-            headers: { 'Authorization': `Bearer ${metaAccessToken}` }
-        });
-
-        const data = await response.json();
-
-        if (!response.ok) {
-            throw new Error(data.error?.message || 'Failed to fetch from Meta');
-        }
-
-        const metaTemplates = data.data || [];
+        // Every template on Meta, all pages (plan bug 5.4: only the first 100 were read, and the rest were
+        // then deleted locally). Throws if any page fails, so nothing is deleted on a partial list.
+        const metaTemplates = await fetchAllMetaTemplates({ wabaId: metaBusinessAccountId, token: metaAccessToken });
         const syncResults = { added: 0, updated: 0, deleted: 0 };
         const incomingMetaIds = [];
 

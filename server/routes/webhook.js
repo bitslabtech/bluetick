@@ -138,6 +138,11 @@ router.post('/:userId', (req, res, next) => {
  * inbox sweeper can call it. Throws on failure so the inbox retries instead of losing the event.
  */
 async function processWhatsAppWebhook(rawBody, paramUserId) {
+    // Delivery-status updates that could not be saved. The rest of the event still runs; then the event
+    // fails so the durable inbox retries it (status updates only move forward, inbound messages are
+    // de-duplicated, so a retry is safe). Before 13 Dec 2026 these were only logged and the event was
+    // marked done, so the status was lost (plan bug 5.20).
+    const statusErrors = [];
     try {
         // Do not log the raw body — it contains customer phone numbers and message text.
         console.log(`[WEBHOOK] Processing event (object: ${rawBody?.object}, entries: ${rawBody?.entry?.length || 0})`);
@@ -447,7 +452,10 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
 
                         // Ledger: forward-only status, pricing, failure reason (all reports read this)
                         try { await outboundStatus.applyStatus(userId, statusUpdate); }
-                        catch (ledgerErr) { console.error('[WEBHOOK] Ledger status update failed:', ledgerErr.message); }
+                        catch (ledgerErr) {
+                            console.error('[WEBHOOK] Ledger status update failed:', ledgerErr.message);
+                            statusErrors.push(`ledger: ${ledgerErr.message}`);
+                        }
 
                         // --- Update Campaign MessageLog ---
                         try {
@@ -468,6 +476,7 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                             }
                         } catch (err) {
                             console.error('[WEBHOOK ERROR] Failed to update MessageLog:', err.message);
+                            statusErrors.push(`campaign log: ${err.message}`);
                         }
 
                         // --- Update/Create Inbox ChatMessage ---
@@ -561,12 +570,14 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                                     }
                                 } catch (createErr) {
                                     console.error('[WEBHOOK OPTION-A] Failed to create ChatMessage on delivery:', createErr.message);
+                                    statusErrors.push(`inbox copy: ${createErr.message}`);
                                 }
                             } else {
                                 console.log(`[WEBHOOK] No ChatMessage found for messageId: ${metaMessageId} (status=${rawStatus}) — skipping inbox update.`);
                             }
                         } catch (err) {
                             console.error('[WEBHOOK ERROR] Failed to update ChatMessage:', err.message);
+                            statusErrors.push(`inbox message: ${err.message}`);
                         }
 
                         // --- Auto-mark Contact as 'Not on WhatsApp' on Meta error 131026 ---
@@ -912,9 +923,9 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                         try {
                             const limits = await getUserPlanLimits(userId);
                             if (limits.messageLimit !== -1) {
-                                const user = await User.findByPk(userId);
-                                // Add topup messages if they exist
-                                const totalLimit = limits.messageLimit + (user?.extraTopupMessages || 0);
+                                // messageLimit already includes purchased top-ups (getUserPlanLimits); adding them
+                                // again here made the limit too generous (plan bug 5.6)
+                                const totalLimit = limits.messageLimit;
                                 const sentThisMonth = await getMonthlyMessageCount(userId);
                                 if (sentThisMonth >= totalLimit) {
                                     isLimitHit = true;
@@ -1120,7 +1131,9 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                                         }
 
                                         // ── AUTO-TAGGING: only for brand-new contacts ──
-                                        if (contact.isNewRecord) {
+                                        // (contactCreated, not contact.isNewRecord: Sequelize clears that flag once the
+                                        // row is saved, so this never ran: plan bug 5.8)
+                                        if (contactCreated) {
                                             applyAutoTags(contact, messageBody, true, referralData).catch(() => {});
 
                                             if (referralData) {
@@ -1548,6 +1561,9 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
             }
 
 
+        if (statusErrors.length) {
+            throw new Error(`${statusErrors.length} delivery status update(s) not saved; the event will be retried: ${statusErrors.join(' | ').slice(0, 500)}`);
+        }
     } catch (error) {
         console.error('[WEBHOOK ERROR]', error);
         throw error; // surface to the durable inbox (#10) so the event is retried, never silently lost

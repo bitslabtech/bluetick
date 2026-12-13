@@ -391,11 +391,11 @@ Each was confirmed by reading the code.
 | 5.1 | [Fixed 13 Dec: `services/StoreDeletion.js`, all or nothing; owner chose to delete orders with the store] Deleting a store removes products, then fails on orders, customers, coupons or quotations | `server/routes/wastore.js:2308` | Store stays, products gone [Prod: the same keys exist] |
 | 5.2 | [Fixed 13 Dec: each step on its own and logged; stores via StoreDeletion; flow states by contact or flow] [Prod: confirmed 12 Dec, 1,645 contacts and 9 Settings rows of 2 deleted accounts were left; cleaned by hand] Account deletion still deletes from `ContactMessages` by a `contactId` column it doesn't have; the shared try block swallows the error, so flow-state cleanup never runs. Store customers and quotations are never deleted. | `server/services/AccountDeletion.js:97` | Personal data left behind; the store delete then fails |
 | 5.3 | Product update resets subcategories when the request doesn't send them; inventory "Save all" never sends them | `wastore.js:2855` | Subcategories wiped |
-| 5.4 | Template sync fetches only the first 100 from Meta and deletes the rest | `server/routes/templates.js:937`, `:1102` | Templates vanish and come back |
+| 5.4 | [Fixed 13 Dec: `utils/metaTemplateList.js` reads every page; throws on a failed page] Template sync fetches only the first 100 from Meta and deletes the rest | `server/routes/templates.js:937`, `:1102` | Templates vanish and come back |
 | 5.5 | Bot toggle deletes flow state by columns that don't exist | `server/routes/chat.js:825` | Flow never resets |
-| 5.6 | Inbound limit check adds top-up messages twice | `server/routes/webhook.js:909` | Limit too generous |
+| 5.6 | [Fixed 13 Dec] Inbound limit check adds top-up messages twice | `server/routes/webhook.js:909` | Limit too generous |
 | 5.7 | [Fixed 13 Dec: platform owner settings] Public form view queries a `Users.role` column that doesn't exist | `server/routes/forms.js:64` | An error on every view (swallowed) |
-| 5.8 | `contact.isNewRecord` is never true after create | `webhook.js:1119` | Click-to-WhatsApp welcome message and first-message tags never run |
+| 5.8 | [Fixed 13 Dec: uses `contactCreated`] `contact.isNewRecord` is never true after create | `webhook.js:1119` | Click-to-WhatsApp welcome message and first-message tags never run |
 | 5.9 | Resumed flow runs never finish their log | `server/services/FlowRunner.js:1111` | Flow stats wrong |
 | 5.10 | Flow handoff writes to the campaigns table | `FlowRunner.js:396` | Bad rows in campaigns |
 | 5.11 | Tag expiry and cart reminders sit behind the CRM and alert check | `server/utils/scheduler.js:261` | They don't run for most setups |
@@ -407,7 +407,7 @@ Each was confirmed by reading the code.
 | 5.17 | Jump node expects an array of flows | `client/src/pages/FlowBot/FlowConfigurator.jsx` | Jump list empty |
 | 5.18 | Referrals reads `meRes.data.user`, which isn't returned | `client/src/pages/Referrals.jsx` | Wasted call; partner status not read |
 | 5.19 | [Fixed 13 Dec: `utils/abandonedCartQuery.js`, enabled stores with a template, 1 h to 7 days] Orders from stores with cart reminders off are re-read forever | `scheduler.js:521` | Growing load [Prod: 28 such orders, oldest 189 days] |
-| 5.20 | Webhook delivery-status database errors are logged, and the event is still marked done | `webhook.js:448` | Lost status updates |
+| 5.20 | [Fixed 13 Dec: event retried by the webhook inbox] Webhook delivery-status database errors are logged, and the event is still marked done | `webhook.js:448` | Lost status updates |
 | 5.21 | Group rename doesn't update contacts | `server/routes/groups.js:73` | Contacts drop out of the group |
 | 5.22 | [Fixed 13 Dec: superadmin-only, `system-sync` too] `GET /api/templates/system` is open to every signed-in user | `templates.js:55` | Admin templates visible to any user |
 
