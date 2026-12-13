@@ -646,7 +646,7 @@ Each phase ships separately: staging first, then production. `cd server && npm t
   - Webhook: Settings, User and each MessageLog loaded once per event and shared; the inbound limit check uses the sender's 30 s limit cache.
   - Campaign sender: updates the log it created instead of reading it back.
   - Left for a later batch: batching campaign writes per 100 recipients, and the conversation update per send.
-- **Batch 3 (staging `121e5d0` 13 Dec; jobs ran clean at 14:33 UTC: expiry & quota 144 ms, cart 56 ms, add-on expiry 12 runs; production `6f5e45c` 13 Dec ~14:52 UTC, ready ok):** step 6, jobs.
+- **Batch 3 (staging `121e5d0` 13 Dec; jobs ran clean at 14:33 UTC: expiry & quota 144 ms, cart 56 ms, add-on expiry 12 runs; production `6f5e45c` 13 Dec ~14:52 UTC; health ok, jobs ran clean at 14:59 UTC: expiry & quota 295 ms, cart 222 ms, add-on expiry 11 runs):** step 6, jobs.
   - Expiry & quota job: usage for all accounts in one grouped query per table (`server/utils/quotaUsage.js`), plans looked up once per run, only the needed user columns. Still every 10 minutes.
   - Cart reminders: each store and owner read once per run.
   - Add-on expiry: only the columns it uses (no `config` JSON, no long descriptions).
