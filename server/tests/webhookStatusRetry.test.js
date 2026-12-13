@@ -47,8 +47,9 @@ afterEach(() => jest.restoreAllMocks());
 
 test('a status that saves normally finishes the event', async () => {
     const save = jest.fn();
-    // campaign log found and saved; no inbox copy to create (second lookup finds nothing)
-    mockLogFind.mockResolvedValueOnce({ id: 'log-1', status: 'SENT', save }).mockResolvedValueOnce(null);
+    // campaign log found and saved; the inbox copy already exists and is updated
+    mockLogFind.mockResolvedValueOnce({ id: 'log-1', status: 'SENT', save });
+    mockChatFind.mockResolvedValueOnce({ id: 'cm-1', status: 'sent', conversationId: 'c1', save: jest.fn() });
     await expect(processWhatsAppWebhook(statusEvent(), 'u1')).resolves.toBeUndefined();
     expect(save).toHaveBeenCalled();
 });
@@ -73,4 +74,15 @@ test('5.6 and 5.8 in the inbound path: top-ups counted once, new contacts detect
     expect(src).not.toMatch(/limits\.messageLimit \+ \(user\?\.extraTopupMessages/);
     expect(src).not.toMatch(/if \(contact\.isNewRecord\)/);
     expect(src).toMatch(/if \(contactCreated\) \{/);
+});
+
+test('a failed status reads its campaign log once, then reuses it for the 131049 retry', async () => {
+    const log = { id: 'log-1', status: 'SENT', save: jest.fn(), update: jest.fn() };
+    mockLogFind.mockResolvedValue(log);
+    const ev = statusEvent('failed');
+    ev.entry[0].changes[0].value.statuses[0].errors = [{ code: 131049, title: 'frequency cap' }];
+    await processWhatsAppWebhook(ev, 'u1');
+    expect(mockLogFind).toHaveBeenCalledTimes(1);
+    expect(log.save).toHaveBeenCalled();
+    expect(log.update).toHaveBeenCalledWith(expect.objectContaining({ status: 'RETRY_PENDING', retryCount: 1 }));
 });
