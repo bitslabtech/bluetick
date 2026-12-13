@@ -641,7 +641,7 @@ Each phase ships separately: staging first, then production. `cd server && npm t
 - **Batch 1 (staging `4efac9e` 13 Dec, checked: health ok, superadmin and view-as pages 200, counters read; production `6500af7` 13 Dec ~13:55 UTC, ready ok, signed-in pages 200):** steps 1 and 2.
   - Login check: 19 columns instead of 65, cached 5 s per user (`server/utils/authUserCache.js`), cleared by User model hooks (also after commit). `AUTH_USER_CACHE_MS=0` turns it off.
   - `ensureRow`: the counter row is incremented first; the month's ledger is counted only when the row is missing.
-- **Batch 2 (written 13 Dec, not deployed):** steps 3 to 5, first part.
+- **Batch 2 (staging `a356927`; production `4e2c38a` 13 Dec ~14:14 UTC; real message 14:15 UTC arrived in the inbox, reply went sent → read through the webhook):** steps 3 to 5, first part.
   - Send guard: connected API numbers kept in memory (`server/utils/apiNumberGuard.js`, reloaded every minute and on any User change) instead of a `regexp_replace` scan of Users per send.
   - Webhook: Settings, User and each MessageLog loaded once per event and shared; the inbound limit check uses the sender's 30 s limit cache.
   - Campaign sender: updates the log it created instead of reading it back.
