@@ -77,9 +77,7 @@ const MessageLog = sequelize.define('MessageLog', {
         // NOTE (#31): no explicit index on messageId here — the column's `unique: true`
         // above already creates a unique index for the webhook lookups. A second unique
         // index on the same column is a pure duplicate.
-        {
-            fields: ['campaignId']
-        },
+        // (campaignId) alone was dropped in migration 0007: (campaignId, updatedAt) covers it
         {
             fields: ['campaignId', 'updatedAt'] // live broadcast updates (GET /messages/:id/live)
         }

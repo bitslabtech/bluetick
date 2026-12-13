@@ -126,9 +126,8 @@ const Coupon = sequelize.define('Coupon', {
     }
 }, {
     timestamps: true,
-    indexes: [
-        { unique: true, fields: ['code'] }
-    ]
+    // `code` is already unique on the column; the second unique index declared here was dropped in 0007
+    indexes: []
 });
 
 module.exports = Coupon;

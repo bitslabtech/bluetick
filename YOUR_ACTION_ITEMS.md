@@ -441,7 +441,7 @@ Left as full lists on purpose (screens search/export them, and their size follow
 - Approvals that happened before this: the customer opens Settings → WhatsApp and presses
   **Re-register number**.
 
-## 33. Database optimisation — your steps, in order (Phase 0 complete 13 Dec; Phase 1 in progress)
+## 33. Database optimisation — your steps, in order (Phase 0 and Phase 1 complete on production 13 Dec)
 Two documents in the repo root:
 - **`DATABASE_AUDIT.md`** (8 Dec): what's wrong, checked against your production export.
 - **`DB_OPTIMIZATION_PLAN.md`** (11 Dec): every menu, 22 bugs, about 45 indexes, the table splits, phases 0–6, change size and risk.
@@ -599,7 +599,17 @@ The plan replaces the audit's sections 4, 6 and 7. The audit's line numbers have
 21. **5.17 Flow "Jump" step** (13 Dec, not deployed). The list of flows to jump to was always empty because the page read the API answer wrongly. It now lists the account's flows.
 22. **5.18 Referrals page** (13 Dec, not deployed). The partner status check read a field that isn't there, so it always failed quietly. Fixed; the page now picks up a status change (e.g. partner application approved) without signing in again.
 
-**Phase 1 is written: all 22 fixes.** It goes to master only after your "after Phase 0" stats run.
+**Phase 1 is on production: all 22 fixes** (master `1562136`, 13 Dec ~12:50 UTC). You chose not to wait for the "after Phase 0" stats run (under 10 beta users, low risk). No migrations, code only.
+- **After this deploy, expect:** cart reminders start for carts from the last 7 days; Click-to-WhatsApp welcome goes to new contacts from ads (where switched on); expired auto-tags are removed on the first run.
+- **Your check:** tap an assigned NFC card (or open `https://api.onedash.cloud/n/<card code>`) and confirm the vCard opens (5.16).
+
+### I. Phase 2: indexes (plan section 6) — written 13 Dec, not deployed
+Migrations 0005 (43 indexes), 0006 (4 search indexes) and 0007 (drop 7 redundant ones) run by themselves when the API starts, like 0003/0004. Each index is built without locking its table; on today's small tables each takes about a second.
+1. **Staging:** after the deploy, run `npm run db:check-schema` in the staging API container. Expect **MATCH (1558 lines)**.
+2. **Production:** take a Coolify backup first, then promote. After the deploy, run `npm run db:check-schema` in the production API container. Expect **MATCH (1558 lines)**.
+   - If it says the 4 `*_trgm` indexes are missing: the database user wasn't allowed to switch on `pg_trgm`. Nothing is broken (searches just stay unindexed). To fix, in psql as the database owner/superuser: `CREATE EXTENSION IF NOT EXISTS pg_trgm;`, then tell me and I'll add a migration that builds them.
+   - If it says `contacts_user_id` / `contacts_user_id_phone` are extra: 0007 kept them because the unique contacts index is missing; tell me.
+3. **Undo, if ever needed:** `npm run db:migrate -- down --yes` three times. It only drops or rebuilds indexes; no data changes.
 
 ### G. One browser check
 - **NFC tap link (plan bug 5.16):** the server redirects to `/vcard/…`, but the page lives at `/vecards/…`. Tap a real card that's linked to a vCard, or open its `/n/<code>` link on the API domain, and tell me whether the vCard opens.
