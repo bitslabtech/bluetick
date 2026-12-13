@@ -4,19 +4,26 @@ const Label = require('../models/Label');
 const Contact = require('../models/Contact');
 const Conversation = require('../models/Conversation');
 const auth = require('../middleware/auth');
-const { forEachBatch } = require('../utils/forEachBatch');
 const { getUserPlanLimits, checkLimit, getTagCount } = require('../utils/planLimits');
 
-// Apply `change` to every contact and conversation carrying the label, a batch at a time (#48)
-async function rewriteLabels(userId, labelId, change) {
-    for (const Model of [Contact, Conversation]) {
-        await forEachBatch(Model, { where: { userId }, attributes: ['id', 'labels'] }, async (rows) => {
-            for (const row of rows) {
-                if (row.labels && row.labels.some(l => l.id === labelId)) {
-                    await row.update({ labels: change(row.labels) });
-                }
-            }
-        });
+// Rewrite the copies of a label held on the account's contacts and conversations: one UPDATE per table
+// (plan 7.1, Phase 3). Before 13 Dec 2026 every contact and conversation of the account was read in
+// batches and the ones carrying the label were saved one at a time (#48).
+//   replacement = { id, name, color } to rename / recolour, or null to remove the label
+async function rewriteLabels(userId, labelId, replacement) {
+    const { sequelize } = require('../config/database');
+    const newLabels = replacement
+        ? `(SELECT json_agg(CASE WHEN t.e->>'id' = :labelId THEN CAST(:replacement AS json) ELSE t.e END ORDER BY t.ord)
+              FROM json_array_elements("labels") WITH ORDINALITY AS t(e, ord))`
+        : `COALESCE((SELECT json_agg(t.e ORDER BY t.ord)
+              FROM json_array_elements("labels") WITH ORDINALITY AS t(e, ord)
+             WHERE t.e->>'id' IS DISTINCT FROM :labelId), '[]'::json)`;
+    for (const table of ['Contacts', 'Conversations']) {
+        await sequelize.query(`
+            UPDATE "${table}" SET "labels" = ${newLabels}, "updatedAt" = NOW()
+             WHERE "userId" = :userId AND json_typeof("labels") = 'array'
+               AND EXISTS (SELECT 1 FROM json_array_elements("labels") AS x(e) WHERE x.e->>'id' = :labelId)`,
+            { replacements: { userId, labelId: String(labelId), replacement: replacement ? JSON.stringify(replacement) : null } });
     }
 }
 
@@ -81,7 +88,7 @@ router.put('/:id', auth, async (req, res) => {
 
         // Update the copies held on contacts and conversations
         const updated = { id: label.id, name: label.name, color: label.color };
-        await rewriteLabels(ownerId, label.id, labels => labels.map(l => l.id === label.id ? updated : l));
+        await rewriteLabels(ownerId, label.id, updated);
 
         res.json(label);
     } catch (err) {
@@ -101,7 +108,7 @@ router.delete('/:id', auth, async (req, res) => {
         await label.destroy();
 
         // Remove the copies held on contacts and conversations
-        await rewriteLabels(ownerId, labelId, labels => labels.filter(l => l.id !== labelId));
+        await rewriteLabels(ownerId, labelId, null);
 
         res.json({ msg: 'Label removed' });
     } catch (err) {
@@ -111,3 +118,4 @@ router.delete('/:id', auth, async (req, res) => {
 });
 
 module.exports = router;
+module.exports.rewriteLabels = rewriteLabels;

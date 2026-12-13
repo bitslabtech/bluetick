@@ -697,23 +697,14 @@ router.post('/bulk-tag', async (req, res) => {
             return res.status(400).json({ error: 'Invalid request' });
         }
 
-        const contacts = await Contact.findAll({
-            where: {
-                id: ids,
-                userId: req.user.id
-            }
-        });
-
-        const updates = contacts.map(contact => {
-            const currentTags = contact.tags || [];
-            if (!currentTags.includes(tag)) {
-                return contact.update({ tags: [...currentTags, tag] });
-            }
-            return Promise.resolve();
-        });
-
-        await Promise.all(updates);
-        await Promise.all(updates);
+        // One UPDATE for all the contacts, not a read plus one save per contact (plan 7.1, Phase 3).
+        // Contacts that already have the tag are left alone, as before.
+        await sequelize.query(`
+            UPDATE "Contacts" SET "tags" = array_append(COALESCE("tags", ARRAY[]::varchar[]), CAST(:tag AS varchar)),
+                   "updatedAt" = NOW()
+             WHERE "id" IN (:ids) AND "userId" = :userId
+               AND NOT (COALESCE("tags", ARRAY[]::varchar[]) @> ARRAY[CAST(:tag AS varchar)])`,
+            { replacements: { ids, userId: req.user.id, tag: String(tag) } });
 
         // Log Activity
         await logActivity(req, 'Contacts Bulk Tagged', `Added tag "${tag}" to ${ids.length} contacts`);

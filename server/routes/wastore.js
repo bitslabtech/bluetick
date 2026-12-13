@@ -3196,6 +3196,15 @@ router.patch('/:storeId/orders/bulk-status', auth, async (req, res) => {
             return res.status(400).json({ error: 'Invalid status' });
         }
 
+        // One UPDATE for every order whose status changes (plan 7.1, Phase 3), then one read of the
+        // orders for the reply. Before 13 Dec 2026 each order was saved separately.
+        const changed = await sequelize.query(`
+            UPDATE "WaOrders" SET "status" = :status, "updatedAt" = NOW()
+             WHERE "id" IN (:orderIds) AND "storeId" = :storeId AND "status" IS DISTINCT FROM :status
+            RETURNING "id"`,
+            { replacements: { status, orderIds, storeId: req.params.storeId }, type: sequelize.QueryTypes.SELECT });
+        const changedIds = new Set(changed.map(r => r.id));
+
         const orders = await WaOrder.findAll({
             where: {
                 id: { [Op.in]: orderIds },
@@ -3203,14 +3212,11 @@ router.patch('/:storeId/orders/bulk-status', auth, async (req, res) => {
             }
         });
 
-        const user = await User.findByPk(req.user.id);
+        const user = changedIds.size ? await User.findByPk(req.user.id) : null;
         const updatedOrders = [];
 
         for (const order of orders) {
-            const prevStatus = order.status;
-            if (prevStatus !== status) {
-                order.status = status;
-                await order.save();
+            if (changedIds.has(order.id)) {
 
                 // Fire notification for status change
                 const triggerMap = {

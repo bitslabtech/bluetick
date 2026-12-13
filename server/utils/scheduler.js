@@ -334,12 +334,24 @@ function initScheduler() {
                 });
 
                 if (expiredUsers.length > 0) {
+                    // One UPDATE for all of them (plan 7.1, Phase 3), still guarded by the same conditions so an
+                    // account renewed since the read is left alone. Clears the sign-in cache (User bulk hook).
+                    const [, flipped] = await User.update(
+                        { planStatus: 'Expired' },
+                        {
+                            where: {
+                                id: { [Op.in]: expiredUsers.map(u => u.id) },
+                                planExpiry: { [Op.lt]: now_expire },
+                                planStatus: { [Op.in]: ['Active', 'Trial', 'Pending'] }
+                            },
+                            returning: ['id']
+                        }
+                    );
+                    const flippedIds = new Set((flipped || []).map(u => u.id));
                     for (const expUser of expiredUsers) {
+                        if (!flippedIds.has(expUser.id)) continue;
                         const previousPlan = expUser.plan;
                         const isTrial = expUser.planStatus === 'Trial';
-
-                        expUser.planStatus = 'Expired';
-                        await expUser.save();
                         console.log(`[EXPIRY] Plan expired for user: ${expUser.email} (was ${previousPlan})`);
 
                         // CRM tag update — only if linked CRM admin is configured
