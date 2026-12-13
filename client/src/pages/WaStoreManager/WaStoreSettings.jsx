@@ -74,6 +74,7 @@ export default function WaStoreSettings() {
     const [deleting, setDeleting] = useState(false);
     const [savingDomain, setSavingDomain] = useState(false);
     const [confirmText, setConfirmText] = useState('');
+    const [deleteSummary, setDeleteSummary] = useState(null); // what deleting the store also removes
     const [customDomain, setCustomDomain] = useState('www.');
     const [showDnsInstructions, setShowDnsInstructions] = useState(false);
     const [domainStatus, setDomainStatus] = useState(null); // null | 'pending' | 'verified' | 'failed'
@@ -182,6 +183,14 @@ export default function WaStoreSettings() {
             .then(res => setGlobalPgStatus(res.data))
             .catch(() => setGlobalPgStatus({}));
     }, [storeId]);
+
+    // Danger Zone: load what the store holds, so the warning can say what goes with it
+    useEffect(() => {
+        if (activeTab !== 'danger' || !storeId) return;
+        axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/${storeId}/delete-summary`)
+            .then(res => setDeleteSummary(res.data))
+            .catch(() => setDeleteSummary(null));
+    }, [activeTab, storeId]);
 
     const handleDelete = async () => {
         if (confirmText !== store.name) {
@@ -1588,9 +1597,24 @@ export default function WaStoreSettings() {
                                     </div>
                                     <div className="p-4 md:p-6 space-y-4">
                                         <p className="text-rose-700 dark:text-rose-300/80 text-sm leading-relaxed">
-                                            Deleting your store is <strong>permanent and irreversible</strong>. All products, settings, and analytics data will be lost.
+                                            Deleting your store is <strong>permanent and irreversible</strong>. Everything in it is deleted with it: products, categories, orders, quotations, store customers, coupons and settings.
                                             To confirm, type your store name exactly as shown below.
                                         </p>
+                                        {deleteSummary && (
+                                            <p className="text-rose-700 dark:text-rose-300/80 text-sm">
+                                                This store has{' '}
+                                                <strong>
+                                                    {[
+                                                        [deleteSummary.products, 'product'],
+                                                        [deleteSummary.orders, 'order'],
+                                                        [deleteSummary.quotations, 'quotation'],
+                                                        [deleteSummary.customers, 'customer'],
+                                                        [deleteSummary.coupons, 'coupon'],
+                                                    ].map(([n, word]) => `${n} ${word}${n === 1 ? '' : 's'}`).join(', ')}
+                                                </strong>.
+                                                {deleteSummary.orders > 0 && ' Download any order records you need to keep before deleting.'}
+                                            </p>
+                                        )}
 
                                         <div className="p-3 rounded-lg bg-rose-100 dark:bg-rose-900/30 border border-rose-200 dark:border-rose-800 font-mono text-sm text-rose-800 dark:text-rose-300 select-all">
                                             {store.name}

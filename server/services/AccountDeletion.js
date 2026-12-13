@@ -15,6 +15,7 @@ const crypto = require('crypto');
 const { Op } = require('sequelize');
 const { sequelize } = require('../config/database');
 const User = require('../models/User');
+const { deleteStores } = require('./StoreDeletion');
 
 const GRACE_DAYS = 90;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -84,26 +85,31 @@ async function purgeUser(user) {
     try { await require('../models/Call').destroy({ where: { userId: uid } }); } catch (e) { /* ignore */ }
     try { await require('../models/DeviceToken').destroy({ where: { userId: uid } }); } catch (e) { /* ignore */ }
 
-    // ── Step 1: Delete child records that have no direct userId FK ──────────
-    // Must be deleted BEFORE their parent to avoid FK constraint errors.
-    try {
-        // WaStore children
-        await sequelize.query(`DELETE FROM "WaProducts" WHERE "storeId" IN (SELECT id FROM "WaStores" WHERE "userId" = :uid)`, { replacements: { uid } });
-        await sequelize.query(`DELETE FROM "WaOrders" WHERE "storeId" IN (SELECT id FROM "WaStores" WHERE "userId" = :uid)`, { replacements: { uid } });
-        await sequelize.query(`DELETE FROM "WaStoreCoupons" WHERE "storeId" IN (SELECT id FROM "WaStores" WHERE "userId" = :uid)`, { replacements: { uid } });
-        // Conversation children
-        await sequelize.query(`DELETE FROM "ChatMessages" WHERE "conversationId" IN (SELECT id FROM "Conversations" WHERE "userId" = :uid)`, { replacements: { uid } });
-        // Contact children
-        await sequelize.query(`DELETE FROM "ContactMessages" WHERE "contactId" IN (SELECT id FROM "Contacts" WHERE "userId" = :uid)`, { replacements: { uid } });
-        await sequelize.query(`DELETE FROM "ContactFlowStates" WHERE "contactId" IN (SELECT id FROM "Contacts" WHERE "userId" = :uid)`, { replacements: { uid } });
-    } catch (e) {
-        console.warn('[ADMIN DELETE] Nested cleanup warning (non-fatal):', e.message);
-    }
-    try {
-        await sequelize.query(`DELETE FROM "WaCategories" WHERE "storeId" IN (SELECT id FROM "WaStores" WHERE "userId" = :uid)`, { replacements: { uid } });
-    } catch (e) {
-        console.warn('[ACCOUNT DELETE] Store category cleanup warning (non-fatal):', e.message);
-    }
+    // Every step runs on its own: one that fails is logged with what it left behind, and the others still run.
+    // (Before 13 Dec 2026 one shared try block hid a failing query, so contacts, flows and stores of deleted
+    // accounts were left behind: plan bug 5.2.)
+    const problems = [];
+    const step = async (what, fn) => {
+        try { await fn(); } catch (e) {
+            problems.push(what);
+            console.error(`[ACCOUNT DELETE] ${what} of ${uid} not deleted: ${e.message}`);
+        }
+    };
+
+    // ── Step 1: Rows that hang off the account's rows, before their parents (foreign keys) ──
+    // Stores with everything in them: orders, quotations, store customers, coupons, products, categories.
+    await step('Stores', async () => {
+        const stores = await sequelize.query('SELECT id FROM "WaStores" WHERE "userId" = :uid',
+            { replacements: { uid }, type: sequelize.QueryTypes.SELECT });
+        await deleteStores(stores.map((r) => r.id));
+    });
+    // Chat messages (they also cascade when the conversations go)
+    await step('Chat messages', () => sequelize.query(
+        'DELETE FROM "ChatMessages" WHERE "conversationId" IN (SELECT id FROM "Conversations" WHERE "userId" = :uid)', { replacements: { uid } }));
+    // Chatbot positions: they block deleting both the contacts and the flows
+    await step('Flow states', () => sequelize.query(
+        `DELETE FROM "ContactFlowStates" WHERE "contactId" IN (SELECT id FROM "Contacts" WHERE "userId" = :uid)
+            OR "flowId" IN (SELECT id FROM "Flows" WHERE "userId" = :uid)`, { replacements: { uid } }));
 
     // ── Step 1b: Delivery logs are kept, but without message content ───────
     // MessageLogs hang off the campaign rows ("Messages"). Keep both for LOG_RETENTION_DAYS
@@ -120,37 +126,27 @@ async function purgeUser(user) {
     // ⚠️  INTENTIONALLY EXCLUDED to preserve admin dashboard reports:
     //     Transaction, AiTokenLog, MessageLog, ActivityLog
     const OPERATIONAL_MODELS_WITH_USERID = [
-        'WaStore',          // parent safe after step 1 cleaned children
         'VcardEnquiry', 'Vcard',
         'NfcOrder', 'NfcCard',
         'TechPartnerPayout', // has userId field
         'TechPartner',
         'MetaAdCampaign',
         'FlowExecutionLog', 'Flow',
-        'FormResponse', 'Form',
+        'Form', // its responses and payment sessions cascade
         // 'Message' (campaign rows) is NOT deleted here: its MessageLogs are kept, content-free,
         // for LOG_RETENTION_DAYS. See Step 1b and purgeExpiredLogs().
         'Conversation',
         'Contact',
         'ApiUsageLog', 'ApiKey', 'Webhook',
         'Group', 'Label', 'QuickReply', 'AutoTagRule',
-        'Campaign', 'Template',
+        'Template',
         'MediaFile',
-        'PaymentSession',
         'UserAddon',
-        'SystemNotification',
     ];
 
     for (const modelName of OPERATIONAL_MODELS_WITH_USERID) {
-        try {
-            const Model = require(`../models/${modelName}`);
-            if (Model && typeof Model.destroy === 'function') {
-                // force: true — permanent delete even for soft-delete models (e.g. Conversation)
-                await Model.destroy({ where: { userId: uid }, force: true });
-            }
-        } catch (e) {
-            // Model file may not exist or field name may differ — skip silently
-        }
+        // force: true — permanent delete even for soft-delete models (e.g. Conversation)
+        await step(modelName, () => require(`../models/${modelName}`).destroy({ where: { userId: uid }, force: true }));
     }
 
     // ── Step 2b: Models with non-standard FK field names ───────────────────
@@ -165,10 +161,11 @@ async function purgeUser(user) {
     } catch (e) { /* ignore */ }
 
     // Delete Settings
-    try {
-        const Settings = require('../models/Settings');
-        await Settings.destroy({ where: { userId: uid } });
-    } catch (e) { /* ignore */ }
+    await step('Settings', () => require('../models/Settings').destroy({ where: { userId: uid } }));
+    if (problems.length) {
+        console.error(`[ACCOUNT DELETE] ${uid} finished with ${problems.length} part(s) not deleted: ${problems.join(', ')}. ` +
+            'The account is still closed; delete the rest by hand.');
+    }
 
     // ── Step 3: Soft-delete the User row ──────────────────────────────────
     // We KEEP name and email — admin JOINs for Top Token Consumers,

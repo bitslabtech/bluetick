@@ -27,6 +27,7 @@ const { publicCustomerAuthConfig, normalizeCustomerAuthConfig } = require('../ut
 const { projectPublicStore, projectPublicProduct } = require('../utils/publicStoreView'); // #1 — single public-projection source
 const { syncStoreQuietly: syncCategoryIds, loadCategoryIndex, projectStoreCategories, projectProductCategories } = require('../services/storeCategories');
 const WaCategory = require('../models/WaCategory');
+const { countStoreContents, deleteStores } = require('../services/StoreDeletion');
 const dns = require('dns').promises;
 
 // ── Payment Credentials Helper ───────────────────────────────────────────────
@@ -2305,7 +2306,20 @@ router.delete('/:id/domain', auth, async (req, res) => {
     }
 });
 
-// Delete store
+// What deleting the store would remove, for the warning in Store Settings → Danger Zone
+router.get('/:id/delete-summary', async (req, res) => {
+    try {
+        const store = await WaStore.findOne({ where: { id: req.params.id, userId: req.user.id }, attributes: ['id'] });
+        if (!store) return res.status(404).json({ error: 'Store not found' });
+        res.json(await countStoreContents(store.id));
+    } catch (error) {
+        console.error('[Store Delete] Summary failed:', error.message);
+        res.status(500).json({ error: 'Failed to load store contents' });
+    }
+});
+
+// Delete store, with everything in it: orders, quotations, customers, coupons, products, categories.
+// All or nothing (services/StoreDeletion.js, plan bug 5.1).
 router.delete('/:id', async (req, res) => {
     try {
         const store = await WaStore.findOne({
@@ -2317,15 +2331,13 @@ router.delete('/:id', async (req, res) => {
         // Physical file deletion must be done explicitly from the Media Manager.
         // This prevents media library files from going missing if the same image is
         // referenced in multiple places or the user wants to re-use it later.
-
-        // Delete all products first
-        await WaProduct.destroy({ where: { storeId: store.id } });
-        await WaCategory.destroy({ where: { storeId: store.id } });
-
-        await store.destroy();
-        res.json({ success: true, message: 'Store deleted' });
+        const deleted = await deleteStores([store.id]);
+        slugDomainCache.invalidate(store.slug);
+        console.log(`[Store Delete] Store ${store.id} deleted: ${Object.entries(deleted).map(([t, n]) => `${t} ${n}`).join(', ')}`);
+        res.json({ success: true, message: 'Store deleted', deleted });
     } catch (error) {
-        res.status(500).json({ error: 'Failed to delete store' });
+        console.error('[Store Delete] Failed, nothing was deleted:', error.message);
+        res.status(500).json({ error: 'Failed to delete store. Nothing was deleted; please try again.' });
     }
 });
 

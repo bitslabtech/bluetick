@@ -388,8 +388,8 @@ Each was confirmed by reading the code.
 
 | # | Bug | Where | Effect |
 |---|---|---|---|
-| 5.1 | Deleting a store removes products, then fails on orders, customers, coupons or quotations | `server/routes/wastore.js:2308` | Store stays, products gone [Prod: the same keys exist] |
-| 5.2 | [Prod: confirmed 12 Dec, 1,645 contacts and 9 Settings rows of 2 deleted accounts were left; cleaned by hand] Account deletion still deletes from `ContactMessages` by a `contactId` column it doesn't have; the shared try block swallows the error, so flow-state cleanup never runs. Store customers and quotations are never deleted. | `server/services/AccountDeletion.js:97` | Personal data left behind; the store delete then fails |
+| 5.1 | [Fixed 13 Dec: `services/StoreDeletion.js`, all or nothing; owner chose to delete orders with the store] Deleting a store removes products, then fails on orders, customers, coupons or quotations | `server/routes/wastore.js:2308` | Store stays, products gone [Prod: the same keys exist] |
+| 5.2 | [Fixed 13 Dec: each step on its own and logged; stores via StoreDeletion; flow states by contact or flow] [Prod: confirmed 12 Dec, 1,645 contacts and 9 Settings rows of 2 deleted accounts were left; cleaned by hand] Account deletion still deletes from `ContactMessages` by a `contactId` column it doesn't have; the shared try block swallows the error, so flow-state cleanup never runs. Store customers and quotations are never deleted. | `server/services/AccountDeletion.js:97` | Personal data left behind; the store delete then fails |
 | 5.3 | Product update resets subcategories when the request doesn't send them; inventory "Save all" never sends them | `wastore.js:2855` | Subcategories wiped |
 | 5.4 | Template sync fetches only the first 100 from Meta and deletes the rest | `server/routes/templates.js:937`, `:1102` | Templates vanish and come back |
 | 5.5 | Bot toggle deletes flow state by columns that don't exist | `server/routes/chat.js:825` | Flow never resets |
