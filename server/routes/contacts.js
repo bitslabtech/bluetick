@@ -50,7 +50,7 @@ router.get('/google/callback', async (req, res) => {
             return res.redirect(`${process.env.FRONTEND_URL || ''}/contacts?import=google&error=missing_params`);
         }
 
-        const config = await SystemConfig.getConfig();
+        const config = await SystemConfig.getCachedConfig();
         const g = config.integrations?.google || {};
         console.log('[GOOGLE OAUTH] Step 2 - Config: enabled=', g.enabled, '| hasClientId=', !!g.clientId, '| hasSecret=', !!g.clientSecret, '| redirectUri=', g.redirectUri);
 
@@ -721,7 +721,7 @@ router.post('/bulk-tag', async (req, res) => {
 // Returns the Google OAuth consent URL. Credentials come from SystemConfig.
 router.get('/google/auth-url', async (req, res) => {
     try {
-        const config = await SystemConfig.getConfig();
+        const config = await SystemConfig.getCachedConfig();
         const g = config.integrations?.google || {};
 
         if (!g.enabled || !g.clientId || !g.clientSecret || !g.redirectUri) {

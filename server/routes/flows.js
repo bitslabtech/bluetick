@@ -176,7 +176,7 @@ router.post('/generate-ai', auth, async (req, res) => {
             return res.status(402).json({ error: 'Insufficient AI tokens. Please top up your balance.' });
         }
 
-        const sysConfig = await SystemConfig.getConfig();
+        const sysConfig = await SystemConfig.getCachedConfig();
         const multiplier = sysConfig?.settings?.aiTokenMultipliers?.ai_flowbot_builder ?? 5;
 
         const { runAi } = require('../utils/aiRunner');

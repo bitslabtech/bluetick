@@ -22,7 +22,8 @@ let saved;
 beforeEach(() => {
     saved = [];
     jest.spyOn(WaStore, 'findOne').mockResolvedValue(store);
-    jest.spyOn(WaProduct, 'findAll').mockResolvedValue([]);
+    // The store's SKUs and slugs, read once (Phase 3 batch 6): one product already uses the slug export-honey
+    jest.spyOn(WaProduct, 'findAll').mockImplementation(async ({ attributes } = {}) => (Array.isArray(attributes) && attributes.includes('slug') ? [{ sku: null, slug: 'export-honey' }] : []));
     // One product already uses the slug "export-honey"
     jest.spyOn(WaProduct, 'findOne').mockImplementation(async ({ where }) => (where.slug === 'export-honey' ? { id: 'p0' } : null));
     jest.spyOn(WaProduct, 'bulkCreate').mockImplementation(async (rows) => { saved.push(...rows); return rows; });

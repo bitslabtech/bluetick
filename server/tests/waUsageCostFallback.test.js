@@ -4,7 +4,8 @@ jest.mock('axios');
 jest.mock('../models/User', () => ({ findByPk: jest.fn() }));
 jest.mock('../models/Settings', () => ({ findOne: jest.fn() }));
 jest.mock('../models/WaUsageDaily', () => ({ destroy: jest.fn(), bulkCreate: jest.fn(), findAll: jest.fn() }));
-jest.mock('../models/SystemConfig', () => ({ getConfig: jest.fn() }));
+// getConfig and getCachedConfig share one stub (waUsage reads the cached copy since Phase 3 batch 6)
+jest.mock('../models/SystemConfig', () => { const read = jest.fn(); return { getConfig: read, getCachedConfig: read }; });
 jest.mock('../services/outbound/metrics', () => ({ byFeature: jest.fn(async () => ({ byFeature: [], loggedDelivered: 0 })) }));
 jest.mock('../config/database', () => ({ sequelize: { transaction: jest.fn(async (fn) => fn({ id: 'tx' })), query: jest.fn() } }));
 

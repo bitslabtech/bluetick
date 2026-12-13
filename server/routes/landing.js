@@ -339,7 +339,7 @@ router.post('/chat', async (req, res) => {
         let aiModelName = DEFAULT_PRIMARY;
         try {
             const SystemConfig = require('../models/SystemConfig');
-            const sysConfig = await SystemConfig.getConfig();
+            const sysConfig = await SystemConfig.getCachedConfig();
             aiModelName = sysConfig?.settings?.aiModel || DEFAULT_PRIMARY;
         } catch (e) { /* use default if SystemConfig not available */ }
 
@@ -510,7 +510,7 @@ Extract the phone number starting with the country code (e.g. +1234567890) and s
         let fallbackModelName = DF;
         try {
             const SystemConfig = require('../models/SystemConfig');
-            const sysConfig = await SystemConfig.getConfig();
+            const sysConfig = await SystemConfig.getCachedConfig();
             fallbackModelName = sysConfig?.settings?.aiFallbackModel || DF;
         } catch (e) {}
         const modelFallbackChain = [
@@ -565,7 +565,7 @@ Extract the phone number starting with the country code (e.g. +1234567890) and s
                 if (!primaryOwnerId) {
                     try {
                         const SystemConfig = require('../models/SystemConfig');
-                        const sysConfig = await SystemConfig.getConfig();
+                        const sysConfig = await SystemConfig.getCachedConfig();
                         primaryOwnerId = sysConfig?.settings?.linkedAdminUserId || null;
                     } catch (e) { /* ignore */ }
                 }

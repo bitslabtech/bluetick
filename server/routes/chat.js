@@ -908,7 +908,7 @@ router.post('/ai-draft', async (req, res) => {
         if (!conversationId) return res.status(400).json({ error: 'Conversation ID required' });
 
         const SystemConfig = require('../models/SystemConfig');
-        const sysConfig = await SystemConfig.getConfig();
+        const sysConfig = await SystemConfig.getCachedConfig();
         const multiplier = sysConfig?.settings?.aiTokenMultipliers?.ai_chat_drafter ?? 1;
         const BASE_COST = 10;
         const finalCost = Math.ceil(BASE_COST * multiplier);
@@ -987,7 +987,7 @@ router.post('/ai-enhance', async (req, res) => {
         if (!text) return res.status(400).json({ error: 'Text to enhance is required' });
 
         const SystemConfig = require('../models/SystemConfig');
-        const sysConfig = await SystemConfig.getConfig();
+        const sysConfig = await SystemConfig.getCachedConfig();
         const multiplier = sysConfig?.settings?.aiTokenMultipliers?.ai_chat_enhancer ?? 1;
         const BASE_COST = 5;
         const finalCost = Math.ceil(BASE_COST * multiplier);

@@ -2665,15 +2665,16 @@ router.post('/:storeId/products/import/confirm', auth, async (req, res) => {
         }
 
         // Re-validate on server (never trust frontend-only validation)
-        const existingSkus = new Set(
-            (await WaProduct.findAll({ where: { storeId: store.id }, attributes: ['sku'] }))
-                .map(p => p.sku).filter(Boolean).map(s => s.toLowerCase())
-        );
+        // SKUs and slugs already in the store, read once (plan 7.1, Phase 3 batch 6: the slug was checked
+        // with one query per try, per row)
+        const existingProducts = await WaProduct.findAll({ where: { storeId: store.id }, attributes: ['sku', 'slug'], raw: true });
+        const existingSkus = new Set(existingProducts.map(p => p.sku).filter(Boolean).map(s => s.toLowerCase()));
         const seenSkus = new Set();
 
         const toInsert = [];
         const skipped = [];
-        const usedSlugs = new Set();
+        // Slugs taken in the store plus those given to earlier rows of this file
+        const usedSlugs = new Set(existingProducts.map(p => p.slug).filter(Boolean));
 
         const storeCategories = store.categories || [];
         
@@ -2706,7 +2707,7 @@ router.post('/:storeId/products/import/confirm', auth, async (req, res) => {
             if (!baseSlug) baseSlug = 'product-' + Date.now().toString(36);
             let slug = baseSlug;
             let counter = 1;
-            while (usedSlugs.has(slug) || await WaProduct.findOne({ where: { storeId: store.id, slug } })) slug = `${baseSlug}-${counter++}`;
+            while (usedSlugs.has(slug)) slug = `${baseSlug}-${counter++}`;
             usedSlugs.add(slug);
 
             const wholesale = importWholesale(row);
@@ -3062,7 +3063,7 @@ router.post('/ai-seo', async (req, res) => {
         if (!productName) return res.status(400).json({ error: 'Product name is required' });
 
         const user = await User.findByPk(req.user.id);
-        const sysConfig = await SystemConfig.getConfig();
+        const sysConfig = await SystemConfig.getCachedConfig();
         const multiplier = sysConfig?.settings?.aiTokenMultipliers?.ai_wastore ?? 3;
         const BASE_COST = 5; 
         const finalCost = Math.ceil(BASE_COST * multiplier);

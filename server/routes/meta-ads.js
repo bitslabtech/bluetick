@@ -72,7 +72,7 @@ router.post('/ai-research', async (req, res) => {
         if (!businessDescription) return res.status(400).json({ error: 'Business description is required' });
 
         const user = await User.findByPk(req.user.id);
-        const sysConfig = await SystemConfig.getConfig();
+        const sysConfig = await SystemConfig.getCachedConfig();
         const multiplier = sysConfig?.settings?.aiTokenMultipliers?.ai_meta_ads_builder ?? 5;
         const BASE_COST = 20; 
         const finalCost = Math.ceil(BASE_COST * multiplier);
@@ -168,7 +168,7 @@ router.post('/ai-copy', async (req, res) => {
         if (!businessDescription) return res.status(400).json({ error: 'Business description is required' });
 
         const user = await User.findByPk(req.user.id);
-        const sysConfig = await SystemConfig.getConfig();
+        const sysConfig = await SystemConfig.getCachedConfig();
         const multiplier = sysConfig?.settings?.aiTokenMultipliers?.ai_meta_ads_builder ?? 5;
         const BASE_COST = 10; 
         const finalCost = Math.ceil(BASE_COST * multiplier);
@@ -266,7 +266,7 @@ router.post('/ai-image', async (req, res) => {
         if (!businessDescription) return res.status(400).json({ error: 'Business description is required' });
 
         const user = await User.findByPk(req.user.id);
-        const sysConfig = await SystemConfig.getConfig();
+        const sysConfig = await SystemConfig.getCachedConfig();
         const multiplier = sysConfig?.settings?.aiTokenMultipliers?.ai_media_generator ?? 5;
         const BASE_COST = 50; // Image generation is inherently more expensive
         const finalCost = Math.ceil(BASE_COST * multiplier);

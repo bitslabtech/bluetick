@@ -659,6 +659,13 @@ Each phase ships separately: staging first, then production. `cd server && npm t
   - Bulk tag (one UPDATE, contacts that already have the tag untouched); label rename/delete (one UPDATE per table instead of reading every contact and conversation); bulk order status (one UPDATE ... RETURNING, notifications only for orders that changed); category reorder and delete gap-closing (one CASE UPDATE, only moved rows); plan expiry (one guarded UPDATE; CRM tag follow-up only for accounts it flipped).
   - Checked against the old code on real Postgres: same rows and same replies in 11 cases; expiry leaves an account renewed meanwhile alone.
   - Left for later: campaign writes per 100 recipients, product import slugs, template sync.
+- **Batch 6 (written 13 Dec, not deployed):** sections 3.6, 3.7 and the rest of 7.1/7.2.
+  - Plans in memory (`server/utils/planCache.js`): loaded once, kept 60 s, cleared by any Plan change; callers get their own copies. `PLAN_CACHE_MS=0` turns it off.
+  - System config: 22 read-only readers (AI cost multipliers, `/api/system/status`, public settings, landing chat, Google import, rate card) use the cached copy; admin saves and the admin settings read still read fresh.
+  - Template sync reads the account's templates once instead of one lookup per Meta template; product import checks slugs in memory instead of one query per try.
+  - Campaigns: contact status changes (Active, Not on WhatsApp) written once per 100 recipients. Message logs stay immediate, because Meta's delivered/read callbacks need them within seconds.
+  - Checked against the old code on real Postgres: template sync, product import, a 6-recipient campaign, plan lookups (by id, by name, unknown) and the status endpoint all identical; a plan edit and a config save are seen at once.
+  - Left: section 3.5 (GET requests that write) moves to Phase 4, because the web app's calls change with it.
 
 ### Phase 4: API and screen traffic (sections 3.2, 3.3, 7.3) · Risk: medium
 - **Storefront endpoints:** about 10 client files and 1 server file [Est]. The old endpoint stays one release.

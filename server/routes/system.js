@@ -215,7 +215,7 @@ router.get('/ai-models', superAdmin, async (req, res) => {
 // @desc    Get public system status (Announcement, Maintenance) - Accessible to all logged in users
 router.get('/status', auth, async (req, res) => {
     try {
-        const config = await SystemConfig.getConfig();
+        const config = await SystemConfig.getCachedConfig();
         res.json({
             maintenanceMode: config.maintenanceMode,
             globalAnnouncement: config.globalAnnouncement,

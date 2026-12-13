@@ -69,7 +69,7 @@ router.get('/public', async (req, res) => {
 
         // Fetch global system config for things like menuOrder
         const SystemConfig = require('../models/SystemConfig');
-        const systemConfig = await SystemConfig.getConfig();
+        const systemConfig = await SystemConfig.getCachedConfig();
 
         // The platform owner (single deterministic source — #40)
         const adminUser = await getPlatformOwner();

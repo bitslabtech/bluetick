@@ -482,7 +482,7 @@ class FlowRunner {
                 try {
                     const { runAi, DEFAULT_PRIMARY, DEFAULT_FALLBACK, DEFAULT_RETRIES } = require('../utils/aiRunner');
                     const SystemConfig = require('../models/SystemConfig');
-                    const sysConfig = await SystemConfig.getConfig();
+                    const sysConfig = await SystemConfig.getCachedConfig();
                     const settings = sysConfig?.settings || {};
                     const axios = require('axios');
                     const apiKey = process.env.GEMINI_API_KEY;
