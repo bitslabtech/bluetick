@@ -638,7 +638,7 @@ Each phase ships separately: staging first, then production. `cd server && npm t
   8. SQL totals;
   9. bulk writes.
 - Every step has a test asserting the response shape is unchanged.
-- **Batch 1 (staging `4efac9e` 13 Dec, checked: health ok, superadmin and view-as pages 200, counters read; not on production):** steps 1 and 2.
+- **Batch 1 (staging `4efac9e` 13 Dec, checked: health ok, superadmin and view-as pages 200, counters read; production `6500af7` 13 Dec ~13:55 UTC, ready ok, signed-in pages 200):** steps 1 and 2.
   - Login check: 19 columns instead of 65, cached 5 s per user (`server/utils/authUserCache.js`), cleared by User model hooks (also after commit). `AUTH_USER_CACHE_MS=0` turns it off.
   - `ensureRow`: the counter row is incremented first; the month's ledger is counted only when the row is missing.
 
