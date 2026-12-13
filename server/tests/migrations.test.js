@@ -205,3 +205,72 @@ describe('0004-merge-duplicate-conversations', () => {
         expect(queries.find((q) => q.startsWith('DELETE'))).toBe('DELETE FROM "Conversations" WHERE id IN (:otherIds)');
     });
 });
+
+// Phase 2 indexes. Also run by hand on real Postgres: a fresh database built by all migrations matches
+// expected-schema.txt; down x3 returns exactly to the Phase 1 schema; up again gives the same result;
+// with contacts_user_id_phone_unique missing, 0007 keeps the two contacts indexes and drops the rest.
+describe('0005-0007 Phase 2 indexes', () => {
+    const m5 = require(path.join(dir, '0005-performance-indexes.js'));
+    const m6 = require(path.join(dir, '0006-search-indexes.js'));
+    const m7 = require(path.join(dir, '0007-drop-redundant-indexes.js'));
+    const expected = fs.readFileSync(path.join(dir, 'expected-schema.txt'), 'utf8');
+    const quiet = { warn: jest.fn() };
+
+    function stubSequelize({ valid = {}, failOn } = {}) {
+        const queries = [];
+        return {
+            queries,
+            QueryTypes: { SELECT: 'SELECT' },
+            query: jest.fn(async (sql, opts) => {
+                queries.push(sql);
+                if (failOn && failOn.test(sql)) throw new Error('permission denied to create extension "pg_trgm"');
+                if (/FROM pg_class/.test(sql)) {
+                    const v = valid[opts.replacements.name];
+                    return v === undefined ? [] : [{ valid: v }];
+                }
+                return [[], 0];
+            }),
+        };
+    }
+
+    test('index names are unique, fit Postgres (63 chars) and are all in expected-schema.txt', () => {
+        const names = [...m5.INDEXES, ...m6.INDEXES].map((i) => i.name);
+        expect(new Set(names).size).toBe(names.length);
+        for (const n of names) {
+            expect(n.length).toBeLessThanOrEqual(63);
+            expect(expected).toContain(`[${n}]`);
+        }
+        for (const { name } of m7.DROPS) expect(expected).not.toContain(`[${name}]`);
+    });
+
+    test('builds concurrently, with the type and condition given', async () => {
+        const s = stubSequelize();
+        const cart = m5.INDEXES.find((i) => i.name === 'wa_orders_cart_reminder_due');
+        expect(await m5.createIndexConcurrently(s, cart)).toBe('created');
+        expect(s.queries.at(-1)).toBe(`CREATE INDEX CONCURRENTLY IF NOT EXISTS "wa_orders_cart_reminder_due" ON "WaOrders" ("createdAt") WHERE status = 'pending' AND "abandonedReminderSent" = false`);
+        await m5.createIndexConcurrently(s, m6.INDEXES[0]);
+        expect(s.queries.at(-1)).toBe('CREATE INDEX CONCURRENTLY IF NOT EXISTS "contacts_name_trgm" ON "Contacts" USING gin (name gin_trgm_ops)');
+    });
+
+    test('leaves a valid index alone and rebuilds one a failed build left invalid', async () => {
+        const s = stubSequelize({ valid: { users_referred_by: true, users_parent_user_id: false } });
+        expect(await m5.createIndexConcurrently(s, { name: 'users_referred_by', table: 'Users', on: '("referredBy")' })).toBe('exists');
+        expect(await m5.createIndexConcurrently(s, { name: 'users_parent_user_id', table: 'Users', on: '("parentUserId")' })).toBe('created');
+        expect(s.queries).toContain('DROP INDEX CONCURRENTLY IF EXISTS "users_parent_user_id"');
+    });
+
+    test('0006 skips the search indexes, without failing, if pg_trgm is not allowed', async () => {
+        const s = stubSequelize({ failOn: /CREATE EXTENSION/ });
+        expect(await m6.enableTrigrams(s, quiet)).toBe(false);
+        expect(quiet.warn).toHaveBeenCalledWith(expect.stringMatching(/search indexes not created/));
+    });
+
+    test('0007 drops an index only when the index covering it is valid', async () => {
+        const valid = Object.fromEntries(m7.DROPS.map((d) => [d.coveredBy, true]));
+        valid.contacts_user_id_phone_unique = undefined; // e.g. skipped by 0003 on a database with duplicates
+        const s = stubSequelize({ valid });
+        await m7.up({ context: { sequelize: s } }, quiet);
+        const dropped = s.queries.filter((q) => q.startsWith('DROP INDEX')).map((q) => q.match(/"(.+)"/)[1]);
+        expect(dropped).toEqual(['coupons_code', 'message_logs_campaign_id', 'chat_messages_conversation_id', 'conversations_user_id', 'media_files_user_id']);
+    });
+});

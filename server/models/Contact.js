@@ -55,14 +55,9 @@ const Contact = sequelize.define('Contact', {
     }
 }, {
     timestamps: true,
-    indexes: [
-        {
-            fields: ['userId'] // Speed up contact listings
-        },
-        {
-            fields: ['userId', 'phone'] // Speed up duplicate checks
-        }
-    ]
+    // Indexes live in the migrations (0003 unique (userId, phone); 0005, 0006). The plain (userId) and
+    // (userId, phone) indexes declared here before were dropped in 0007: the unique index covers both.
+    indexes: []
 });
 
 module.exports = Contact;

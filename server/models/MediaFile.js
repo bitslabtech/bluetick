@@ -66,7 +66,7 @@ const MediaFile = sequelize.define('MediaFile', {
     //   ALTER TABLE MediaFiles ADD INDEX idx_media_url (url(512));
     //   ALTER TABLE MediaFiles ADD INDEX idx_media_user_source (userId, source);
     indexes: [
-        { fields: ['userId'] },
+        // (userId) alone was dropped in migration 0007: the two below cover it
         { fields: ['userId', 'source'] },
         { fields: ['userId', 'mediaType'] }
     ]

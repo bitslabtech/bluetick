@@ -66,7 +66,8 @@ const ChatMessage = sequelize.define('ChatMessage', {
 }, {
     timestamps: true,
     indexes: [
-        { fields: ['conversationId'] }
+        // (conversationId) was replaced by (conversationId, timestamp) in migrations 0005/0007
+        { fields: ['conversationId', 'timestamp'], name: 'chat_messages_conversation_id_timestamp' }
         // NOTE (#31): no explicit index on messageId here — the column's `unique: true`
         // above already creates a unique index that serves webhook lookups. A second
         // plain index would just duplicate it.

@@ -73,7 +73,7 @@ const Conversation = sequelize.define('Conversation', {
     // with `paranoid: false`. Account deletion uses `force: true` to remove them for good.
     paranoid: true,
     indexes: [
-        { fields: ['userId'] },
+        // (userId) was replaced by (userId, lastMessageAt DESC) in migrations 0005/0007
         { fields: ['updatedAt'] } // For sorting by recent
     ]
 });
