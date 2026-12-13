@@ -19,6 +19,7 @@ import DatePicker from "react-datepicker";
 import "react-datepicker/dist/react-datepicker.css";
 import { subDays, subMonths, subYears, startOfDay, endOfDay } from 'date-fns';
 import { formatDate as fmtDate, formatDateTime, formatShortDate as fmtShortDate } from '../utils/dateFormat';
+import useVisibleInterval from '../hooks/useVisibleInterval';
 
 const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8'];
 
@@ -76,31 +77,20 @@ const SuperAdminDashboard = () => {
         }
     };
 
-    useEffect(() => {
-        if (!user?.isAdmin) return;
-        // Skip fetch if custom mode and endDate is not yet selected
-        if (!endDate) return;
-
-        setLoading(true); // Reset loading on every filter change to clear stale chart data
-
-        const fetchData = async () => {
-            try {
-                const startStr = startDate.toISOString();
-                const endStr = endDate.toISOString();
-                const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/admin/stats?startDate=${startStr}&endDate=${endStr}`);
-                setData(res.data);
-            } catch (err) {
-                console.error("Error loading admin data:", err);
-            } finally {
-                setLoading(false);
-            }
-        };
-
-        fetchData(); // Initial load
-        const interval = setInterval(fetchData, 30000); // Auto-refresh every 30s
-
-        return () => clearInterval(interval);
-    }, [user, startDate, endDate]); // Trigger fetch on date change
+    // Stats for the chosen range, refreshed every 30 s while the tab is visible (database plan, Phase 4.1).
+    // Restarts on a new range or account; skipped in custom mode until the end date is chosen.
+    const statsKey = user?.isAdmin && startDate && endDate ? `${user.id}|${startDate.toISOString()}|${endDate.toISOString()}` : null;
+    useEffect(() => { if (statsKey) setLoading(true); }, [statsKey]); // clear stale chart data on a new range
+    useVisibleInterval(async () => {
+        try {
+            const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/admin/stats?startDate=${startDate.toISOString()}&endDate=${endDate.toISOString()}`);
+            setData(res.data);
+        } catch (err) {
+            console.error("Error loading admin data:", err);
+        } finally {
+            setLoading(false);
+        }
+    }, 30000, { enabled: !!statsKey, key: statsKey });
 
     if (!user?.isAdmin) return <Navigate to="/" />;
 

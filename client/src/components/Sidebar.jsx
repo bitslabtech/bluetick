@@ -9,6 +9,7 @@ import axios from 'axios';
 import UserDropdown from './UserDropdown';
 import { formatDate } from '../utils/dateFormat';
 import { prefetchPage, prefetchSidebarPages } from '../utils/pagePrefetch';
+import useVisibleInterval from '../hooks/useVisibleInterval';
 
 const userNavItems = [
     { icon: LayoutDashboard, label: 'Dashboard', path: '/dashboard', perm: 'menu_dashboard' },
@@ -276,23 +277,18 @@ export default function Sidebar({ isOpen, setIsOpen }) {
     const [unreadPurchases, setUnreadPurchases] = useState(0);
     const [unreadStoreOrders, setUnreadStoreOrders] = useState(0);
 
-    // Fetch unread store updates
-    useEffect(() => {
-        if (user && !user.isAdmin) {
-            const fetchStoreUnread = () => {
-                axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/unread-count`)
-                    .then(res => setUnreadStoreOrders(res.data.total || 0))
-                    .catch(() => {});
-            };
-            fetchStoreUnread();
-            const interval = setInterval(fetchStoreUnread, 60000); // 1 min poll
-            return () => clearInterval(interval);
-        }
-    }, [user]);
+    // Sidebar counts poll only while the tab is visible, and restart only when the signed-in account
+    // changes, not on every /auth/me refresh (database plan, Phase 4.1)
+    const userKey = user ? `${user.id}|${user.isAdmin ? 1 : 0}` : null;
+
+    // Fetch unread store updates (every minute)
+    useVisibleInterval(() => axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/unread-count`)
+        .then(res => setUnreadStoreOrders(res.data.total || 0))
+        .catch(() => {}), 60000, { enabled: !!user && !user.isAdmin, key: userKey });
 
     // Fetch latest version on mount
     useEffect(() => {
-        if (user) {
+        if (userKey) {
             axios.get(`${import.meta.env.VITE_API_URL}/api/versioning/latest`)
                 .then(res => {
                     setCurrentVersion(res.data);
@@ -304,59 +300,35 @@ export default function Sidebar({ isOpen, setIsOpen }) {
                 })
                 .catch(() => setCurrentVersion({ version: '1.0.0' }));
         }
-    }, [user]);
+    }, [userKey]);
 
-    // Fetch unread WhatsApp messages
+    // Fetch unread WhatsApp messages (every 30 s, and at once when the inbox says a count changed)
+    const fetchWaUnread = () => axios.get(`${import.meta.env.VITE_API_URL}/api/whatsapp/chat/unread-count`)
+        .then(res => setUnreadWhatsAppMsgs(res.data.count || 0))
+        .catch(() => {});
+    const isMember = !!user && !user.isAdmin;
+    useVisibleInterval(fetchWaUnread, 30000, { enabled: isMember, key: userKey });
     useEffect(() => {
-        if (user && !user.isAdmin) {
-            const fetchWaUnread = () => {
-                axios.get(`${import.meta.env.VITE_API_URL}/api/whatsapp/chat/unread-count`)
-                    .then(res => setUnreadWhatsAppMsgs(res.data.count || 0))
-                    .catch(() => {});
-            };
-            fetchWaUnread();
-            const interval = setInterval(fetchWaUnread, 30000); // 30 sec poll
-            
-            const handleUpdate = () => fetchWaUnread();
-            window.addEventListener('whatsapp_unread_update', handleUpdate);
-            
-            return () => {
-                clearInterval(interval);
-                window.removeEventListener('whatsapp_unread_update', handleUpdate);
-            };
-        }
-    }, [user]);
+        if (!isMember) return undefined;
+        const handleUpdate = () => fetchWaUnread();
+        window.addEventListener('whatsapp_unread_update', handleUpdate);
+        return () => window.removeEventListener('whatsapp_unread_update', handleUpdate);
+    }, [isMember, userKey]);
 
-    // Fetch unread count for admins
-    useEffect(() => {
-        if (user?.isAdmin) {
-            const fetchAdminCounts = () => {
-                axios.get(`${import.meta.env.VITE_API_URL}/api/contact/unread-count`)
-                    .then(res => setUnreadContactMsgs(res.data.count))
-                    .catch(err => console.error(err));
-                
-                axios.get(`${import.meta.env.VITE_API_URL}/api/purchases/unread-count`)
-                    .then(res => setUnreadPurchases(res.data.count))
-                    .catch(err => console.error(err));
-            };
-            fetchAdminCounts();
-            const interval = setInterval(fetchAdminCounts, 60000); // 1 min poll
-            return () => clearInterval(interval);
-        }
-    }, [user]);
+    // Fetch unread count for admins (every minute)
+    useVisibleInterval(() => {
+        axios.get(`${import.meta.env.VITE_API_URL}/api/contact/unread-count`)
+            .then(res => setUnreadContactMsgs(res.data.count))
+            .catch(err => console.error(err));
+        axios.get(`${import.meta.env.VITE_API_URL}/api/purchases/unread-count`)
+            .then(res => setUnreadPurchases(res.data.count))
+            .catch(err => console.error(err));
+    }, 60000, { enabled: !!user?.isAdmin, key: userKey });
 
-    // Fetch unread support ticket count for both users and admins (sidebar red dot)
-    useEffect(() => {
-        if (!user) return;
-        const fetchSupportUnread = () => {
-            axios.get(`${import.meta.env.VITE_API_URL}/api/support/tickets/unread-count`)
-                .then(res => setUnreadSupportTickets((res.data.count || 0) + (res.data.roadmapCount || 0)))
-                .catch(() => {}); // silently fail
-        };
-        fetchSupportUnread();
-        const interval = setInterval(fetchSupportUnread, 60000); // 1 min poll
-        return () => clearInterval(interval);
-    }, [user]);
+    // Fetch unread support ticket count for both users and admins (sidebar red dot, every minute)
+    useVisibleInterval(() => axios.get(`${import.meta.env.VITE_API_URL}/api/support/tickets/unread-count`)
+        .then(res => setUnreadSupportTickets((res.data.count || 0) + (res.data.roadmapCount || 0)))
+        .catch(() => {}), 60000, { enabled: !!user, key: userKey });
 
     const openChangelog = async () => {
         setChangelogOpen(true);

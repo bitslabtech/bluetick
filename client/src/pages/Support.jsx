@@ -9,6 +9,7 @@ import ThemeToggle from '../components/ThemeToggle';
 import NotificationBell from '../components/NotificationBell';
 import UserDropdown from '../components/UserDropdown';
 import { formatDate, formatRelative } from '../utils/dateFormat';
+import useVisibleInterval from '../hooks/useVisibleInterval';
 
 const parseInline = (text) => {
     const result = [];
@@ -167,20 +168,13 @@ const Support = () => {
     }, []);
 
     // Fetch unread counts
-    useEffect(() => {
-        if (!user) return;
-        const fetchSupportUnread = () => {
-            axios.get(`${import.meta.env.VITE_API_URL}/api/support/tickets/unread-count`)
-                .then(res => {
-                    setUnreadTicketsCount(res.data.count || 0);
-                    setUnreadRoadmapCount(res.data.roadmapCount || 0);
-                })
-                .catch(() => {});
-        };
-        fetchSupportUnread();
-        const interval = setInterval(fetchSupportUnread, 60000); // 1 min poll
-        return () => clearInterval(interval);
-    }, [user]);
+    // Support counts every minute, only while the tab is visible (database plan, Phase 4.1)
+    useVisibleInterval(() => axios.get(`${import.meta.env.VITE_API_URL}/api/support/tickets/unread-count`)
+        .then(res => {
+            setUnreadTicketsCount(res.data.count || 0);
+            setUnreadRoadmapCount(res.data.roadmapCount || 0);
+        })
+        .catch(() => {}), 60000, { enabled: !!user, key: user?.id || null });
 
     // Mark roadmap as seen when tab is active
     useEffect(() => {
@@ -877,17 +871,18 @@ const UserTicketManager = ({ tickets, refresh, initialView, initialTicketId, onV
         } catch (e) { alert("Failed to reopen ticket"); }
     };
 
-    // Poll the open ticket for new messages every 15s
-    useEffect(() => {
-        if (!selectedTicket?.id) return;
-        const interval = setInterval(async () => {
-            try {
-                const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/support/tickets/${selectedTicket.id}`);
-                setSelectedTicket(res.data);
-            } catch {}
-        }, 15000);
-        return () => clearInterval(interval);
-    }, [selectedTicket?.id]);
+    // Poll the open ticket for new messages every 15s, only while the tab is visible. The ticket was
+    // just loaded when it was opened, so the first poll waits 15 s as before.
+    const openTicketId = selectedTicket?.id;
+    const openedAtRef = useRef(0);
+    useEffect(() => { openedAtRef.current = Date.now(); }, [openTicketId]);
+    useVisibleInterval(async () => {
+        if (Date.now() - openedAtRef.current < 14000) return;
+        try {
+            const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/support/tickets/${openTicketId}`);
+            setSelectedTicket(res.data);
+        } catch {}
+    }, 15000, { enabled: !!openTicketId, key: openTicketId || null });
 
     const ticketCategories = [
         { id: 'Technical', icon: Laptop, color: 'text-blue-500', bg: 'bg-blue-50 dark:bg-blue-900/20' },

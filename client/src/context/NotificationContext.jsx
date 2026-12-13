@@ -2,6 +2,7 @@ import { createContext, useContext, useState, useEffect, useRef, useCallback } f
 import axios from "axios";
 import { useAuth } from "./AuthContext";
 import { isErrorAlert } from '../utils/adminAlerts';
+import useVisibleInterval from "../hooks/useVisibleInterval";
 
 const NotificationContext = createContext(null);
 
@@ -78,19 +79,16 @@ export const NotificationProvider = ({ children }) => {
         }
     }, [getReadIds]);
 
-    useEffect(() => {
-        if (!user) return;
-        fetchNotifications();
-        const interval = setInterval(fetchNotifications, POLL_INTERVAL_MS);
-        return () => clearInterval(interval);
-    }, [user, isAdmin, fetchNotifications]);
+    // Poll only while the tab is visible; restart only when the account changes (database plan, Phase 4.1)
+    const hasUser = !!user;
+    useVisibleInterval(fetchNotifications, POLL_INTERVAL_MS, { enabled: hasUser, key: `${user?.id}|${isAdmin ? 1 : 0}` });
 
     useEffect(() => {
-        if (!user) return;
+        if (!hasUser) return;
         const handler = () => fetchNotifications();
         window.addEventListener("notification_refresh", handler);
         return () => window.removeEventListener("notification_refresh", handler);
-    }, [user, fetchNotifications]);
+    }, [hasUser, fetchNotifications]);
 
     const markAllRead = useCallback(async () => {
         if (isAdmin) {

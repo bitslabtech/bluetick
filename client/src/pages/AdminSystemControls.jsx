@@ -21,6 +21,7 @@ import ThemeToggle from '../components/ThemeToggle';
 import AdminHeader from '../components/AdminHeader';
 import { formatDate } from '../utils/dateFormat';
 import { Link } from 'react-router-dom';
+import useVisibleInterval from '../hooks/useVisibleInterval';
 
 const AdminSystemControls = () => {
     const { user } = useAuth();
@@ -113,9 +114,11 @@ const AdminSystemControls = () => {
     useEffect(() => {
         fetchData();
         fetchVersions();
-        const interval = setInterval(fetchDiagnostics, 30000);
-        return () => clearInterval(interval);
     }, []);
+    // Diagnostics every 30 s, only while the tab is visible (database plan, Phase 4.1). The first run
+    // is skipped: fetchData above already loads them.
+    const diagStartRef = React.useRef(Date.now());
+    useVisibleInterval(() => { if (Date.now() - diagStartRef.current > 25000) fetchDiagnostics(); }, 30000);
 
     // ── Versioning Handlers ──
     const fetchVersions = async () => {

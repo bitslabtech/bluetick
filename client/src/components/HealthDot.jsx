@@ -1,7 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
+import useVisibleInterval from '../hooks/useVisibleInterval';
 
 const COLORS = {
     ok: { dot: 'bg-emerald-500', label: 'All systems OK' },
@@ -14,16 +15,10 @@ const HealthDot = () => {
     const { user } = useAuth();
     const [status, setStatus] = useState(null);
 
-    useEffect(() => {
-        if (!user?.isAdmin) return undefined;
-        let alive = true;
-        const load = () => axios.get(`${import.meta.env.VITE_API_URL}/api/admin/health?summary=1`)
-            .then((r) => { if (alive) setStatus(r.data.status); })
-            .catch(() => {});
-        load();
-        const t = setInterval(load, 60000);
-        return () => { alive = false; clearInterval(t); };
-    }, [user?.isAdmin]);
+    // Every minute, only while the tab is visible (database plan, Phase 4.1)
+    useVisibleInterval(() => axios.get(`${import.meta.env.VITE_API_URL}/api/admin/health?summary=1`)
+        .then((r) => setStatus(r.data.status))
+        .catch(() => {}), 60000, { enabled: !!user?.isAdmin });
 
     if (!user?.isAdmin || !status) return null;
     const c = COLORS[status] || COLORS.ok;
