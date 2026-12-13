@@ -466,6 +466,8 @@ The plan replaces the audit's sections 4, 6 and 7. The audit's line numbers have
 7. **Redis.** Confirm `REDIS_URL` is set in production and the app connects to it. Item 18 above was written when there was no Redis; you've since said it runs.
 8. **Connections.** Run `SHOW max_connections;`. It must be above 10 per API process, plus a few for the migration runner.
 9. *(Optional)* Bring both databases to the same Postgres version (staging 16.16, production 16.14).
+10. **Safety net for forgotten `psql` windows** (after the 13 Dec outage). In Coolify → production Postgres → Custom PostgreSQL Configuration, add `idle_in_transaction_session_timeout = '30min'`, then restart Postgres at a quiet time. Postgres then closes any session that leaves a transaction unfinished and idle for 30 minutes; its unsaved changes are undone. Normal app queries are not affected. Do the same on staging.
+    - The health page also has a new check, **Database sessions**. It warns you after 15 minutes about an unfinished transaction, and names the session when queries wait over 30 seconds for a locked table, with the command to end it.
 
 ### B. Decisions needed from you
 - **Does anything besides the web app call the API?** For example the mobile app, customers' API keys or integrations. The plan keeps response shapes either way, but this sets how carefully each switch is tested.

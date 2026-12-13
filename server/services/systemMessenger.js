@@ -6,6 +6,37 @@ const { findOrCreateRow } = require('../utils/findOrCreateRow');
 const outbound = require('./outbound');
 const { buildTemplateData } = require('../utils/inboxRecord');
 
+// The last sender and admin-alert settings that worked, kept in memory so health alerts can still go
+// out when the database is unreachable or stuck (13 Dec 2026: every alert of a 17-minute outage was held
+// back until the database freed up, because sending one reads the database first). Refreshed on every
+// normal send and by the health monitor while the database is fine. Never logged or returned.
+const alertRoute = { sender: null, settings: null, refreshedAt: null };
+function rememberSender(phoneId, token) {
+    alertRoute.sender = { phoneId, token };
+    alertRoute.refreshedAt = new Date();
+}
+function rememberAlertSettings(settings) {
+    alertRoute.settings = {
+        adminNotificationNumbers: settings.adminNotificationNumbers || [],
+        adminNotificationEvents: settings.adminNotificationEvents || {},
+    };
+}
+
+// Meta request body for one message
+function buildMetaPayload(to, type, payload) {
+    const data = { messaging_product: 'whatsapp', recipient_type: 'individual', to, type };
+    if (type === 'text') {
+        data.text = { preview_url: true, body: payload.body };
+    } else if (type === 'template') {
+        data.template = {
+            name: payload.templateName,
+            language: { code: payload.languageCode || 'en' },
+            components: payload.components || []
+        };
+    }
+    return data;
+}
+
 /**
  * Variable map: each event's ordered variable keys that get injected into
  * WhatsApp template parameters as {{1}}, {{2}}, {{3}} etc.
@@ -61,23 +92,9 @@ const sendSystemMessage = async (to, type, payload, opts = {}) => {
 
         const token = adminSettings.metaAccessToken.replace(/[^\x20-\x7E]/g, '').trim();
         const phoneId = adminSettings.metaPhoneNumberId.replace(/[^\x20-\x7E]/g, '').trim();
-        
-        let data = {
-            messaging_product: "whatsapp",
-            recipient_type: "individual",
-            to: normalizedTo,  // always digits-only to Meta API
-            type: type
-        };
+        rememberSender(phoneId, token);
 
-        if (type === 'text') {
-            data.text = { preview_url: true, body: payload.body };
-        } else if (type === 'template') {
-            data.template = {
-                name: payload.templateName,
-                language: { code: payload.languageCode || 'en' },
-                components: payload.components || []
-            };
-        }
+        const data = buildMetaPayload(normalizedTo, type, payload); // always digits-only to Meta API
 
         // Outbound gateway: platform messages are ledgered but never count in a customer's stats
         const sent = await outbound.sendMessage({
@@ -182,6 +199,44 @@ const sendSystemMessage = async (to, type, payload, opts = {}) => {
     }
 };
 
+// Which messages an admin alert sends: one per admin number, as a template (template mode) or text.
+// Returns [] when the event is switched off or no admin numbers are set.
+function planAdminAlert(settings, eventName, messageText, variables = {}, opts = {}) {
+    const eventsConfig = settings.adminNotificationEvents || {};
+    const eventConfig = eventsConfig[eventName];
+
+    // If event key doesn't exist (and isn't on by default) or is explicitly disabled, bail out
+    if (!eventConfig && !opts.defaultEnabled) return [];
+    if (eventConfig && eventConfig.enabled === false) return [];
+
+    const numbers = settings.adminNotificationNumbers || [];
+    if (!Array.isArray(numbers) || numbers.length === 0) return [];
+
+    const templateModeEnabled = eventsConfig.templateModeEnabled === true;
+    const plan = [];
+    for (const phone of numbers) {
+        const to = String(phone).replace(/\D/g, '');
+        if (!to) continue;
+        if (templateModeEnabled && eventConfig?.templateName) {
+            // Template mode: variables in declaration order become {{1}}, {{2}}...
+            const varKeys = EVENT_VARIABLE_MAP[eventName] || [];
+            const parameters = varKeys.map(key => ({ type: 'text', text: String(variables[key] || 'N/A') }));
+            plan.push({
+                to, type: 'template',
+                payload: {
+                    templateName: eventConfig.templateName,
+                    languageCode: eventConfig.languageCode || 'en',
+                    components: parameters.length > 0 ? [{ type: 'body', parameters }] : []
+                }
+            });
+        } else {
+            // Text mode (works only within the 24h session window)
+            plan.push({ to, type: 'text', payload: { body: `🚨 *Admin Alert*\n\n${messageText}` } });
+        }
+    }
+    return plan;
+}
+
 /**
  * Sends an admin alert to all configured admin phone numbers for a given event.
  *
@@ -202,62 +257,13 @@ const sendAdminAlert = async (eventName, messageText, variables = {}, opts = {})
     try {
         const config = await SystemConfig.getCachedConfig();
         const settings = config?.settings || {};
-
-        // Check global event config
-        const eventsConfig = settings.adminNotificationEvents || {};
-        const eventConfig = eventsConfig[eventName];
-
-        // If event key doesn't exist (and isn't on by default) or is explicitly disabled, bail out
-        if (!eventConfig && !opts.defaultEnabled) return false;
-        if (eventConfig && eventConfig.enabled === false) return false;
-
-        // Get the list of admin phone numbers
-        const numbers = settings.adminNotificationNumbers || [];
-        if (!Array.isArray(numbers) || numbers.length === 0) return false;
-
-        const templateModeEnabled = eventsConfig.templateModeEnabled === true;
+        rememberAlertSettings(settings);
 
         let successCount = 0;
-        for (const phone of numbers) {
-            const toPhone = String(phone).replace(/\D/g, '');
-            if (!toPhone) continue;
-
-            if (templateModeEnabled && eventConfig?.templateName) {
-                // ── Template Mode ────────────────────────────────────────────────────
-                const templateName = eventConfig.templateName;
-                const varKeys = EVENT_VARIABLE_MAP[eventName] || [];
-
-                // Build parameters in declaration order
-                const parameters = varKeys
-                    .map(key => ({ type: 'text', text: String(variables[key] || 'N/A') }));
-
-                // Variable count validation
-                if (varKeys.length > 0 && parameters.length !== varKeys.length) {
-                    console.warn(
-                        `[SystemMessenger] Variable mismatch for event "${eventName}": ` +
-                        `expected ${varKeys.length} (${varKeys.join(', ')}), got ${parameters.length} from payload.`
-                    );
-                }
-
-                const components = parameters.length > 0
-                    ? [{ type: 'body', parameters }]
-                    : [];
-
-                const result = await sendSystemMessage(toPhone, 'template', {
-                    templateName,
-                    languageCode: eventConfig.languageCode || 'en',
-                    components
-                }, { source: 'platform_alert' });
-                if (result?.success) successCount++;
-            } else {
-                // ── Text Mode ─────────────────────────────────────────────────────────
-                const result = await sendSystemMessage(toPhone, 'text', {
-                    body: `🚨 *Admin Alert*\n\n${messageText}`
-                }, { source: 'platform_alert' });
-                if (result?.success) successCount++;
-            }
+        for (const m of planAdminAlert(settings, eventName, messageText, variables, opts)) {
+            const result = await sendSystemMessage(m.to, m.type, m.payload, { source: 'platform_alert' });
+            if (result?.success) successCount++;
         }
-
         return successCount > 0;
     } catch (err) {
         console.error('[SystemMessenger] Error sending admin alert:', err.message);
@@ -265,8 +271,53 @@ const sendAdminAlert = async (eventName, messageText, variables = {}, opts = {})
     }
 };
 
+/**
+ * Sends an admin alert with the remembered sender and settings, without touching the database (through
+ * the gateway's no-ledger path; no inbox copy). For health alerts while the database is down or stuck.
+ * Returns false when nothing is remembered yet (the server has not sent or refreshed since it started).
+ */
+const sendAdminAlertDirect = async (eventName, messageText, variables = {}, opts = {}) => {
+    const { sender, settings } = alertRoute;
+    if (!sender || !settings) return false;
+    let successCount = 0;
+    for (const m of planAdminAlert(settings, eventName, messageText, variables, opts)) {
+        const sent = await outbound.sendWithoutLedger({
+            source: 'platform_alert',
+            credentials: { token: sender.token, phoneNumberId: sender.phoneId },
+            payload: buildMetaPayload(m.to, m.type, m.payload),
+        });
+        if (sent.ok) successCount++;
+        else console.error('[SystemMessenger] Direct admin alert not sent:', sent.error);
+    }
+    return successCount > 0;
+};
+
+/** Reads the sender and alert settings from the database into memory (the health monitor calls this). */
+const refreshAlertRoute = async () => {
+    const config = await SystemConfig.getCachedConfig();
+    const settings = config?.settings || {};
+    rememberAlertSettings(settings);
+    const linkedAdminId = settings.linkedAdminUserId;
+    if (!linkedAdminId) return false;
+    const adminSettings = await Settings.findOne({
+        where: { userId: linkedAdminId }, attributes: ['metaPhoneNumberId', 'metaAccessToken']
+    });
+    if (!adminSettings || !adminSettings.metaPhoneNumberId || !adminSettings.metaAccessToken) return false;
+    rememberSender(
+        adminSettings.metaPhoneNumberId.replace(/[^\x20-\x7E]/g, '').trim(),
+        adminSettings.metaAccessToken.replace(/[^\x20-\x7E]/g, '').trim()
+    );
+    return true;
+};
+
+const hasAlertRoute = () => !!(alertRoute.sender && alertRoute.settings);
+
 module.exports = {
     sendSystemMessage,
     sendAdminAlert,
+    sendAdminAlertDirect,
+    refreshAlertRoute,
+    hasAlertRoute,
+    planAdminAlert,
     EVENT_VARIABLE_MAP
 };

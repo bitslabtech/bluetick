@@ -10,6 +10,9 @@ const { CHECKS, startLoopMonitor } = require('./checks');
 const HISTORY_MINUTES = 24 * 60;
 const MAX_INCIDENTS = 100;
 const RECHECK_THROTTLE_MS = 30 * 1000;
+const NORMAL_SEND_TIMEOUT_MS = 10 * 1000;  // the usual alert path reads and writes the database
+const SAVE_TIMEOUT_MS = 5 * 1000;
+const ROUTE_REFRESH_MS = 5 * 60 * 1000;    // how often the remembered alert sender is re-read
 
 const startedAt = Date.now();
 let checks = CHECKS;
@@ -21,6 +24,8 @@ let timers = [];
 let tracker = new AlertTracker();
 let lastFullRecheck = 0;
 let notifier = defaultNotifier;
+let routeRefresher = () => require('../systemMessenger').refreshAlertRoute();
+let lastRouteRefresh = 0;
 
 function instanceInfo() {
     return {
@@ -76,6 +81,7 @@ function runCheck(id) {
         const prev = results.get(id);
         result.since = prev && prev.status === result.status ? prev.since : result.checkedAt;
         results.set(id, result);
+        if (id === 'database' && result.status !== STATUS.DOWN) maybeRefreshAlertRoute();
         if (def.alert && !blockedByDb) handleAlert(def, result);
         return result;
     })().finally(() => inflight.delete(id));
@@ -100,6 +106,16 @@ function handleAlert(def, result) {
     Promise.resolve().then(() => notifier(incident)).catch((e) => console.error('[HEALTH] Alert failed:', e.message));
 }
 
+// Keeps the alert sender and admin numbers in memory up to date while the database works, so alerts
+// can still be sent when it doesn't.
+function maybeRefreshAlertRoute() {
+    const now = Date.now();
+    if (now - lastRouteRefresh < ROUTE_REFRESH_MS) return;
+    lastRouteRefresh = now;
+    withTimeout(Promise.resolve().then(routeRefresher), SAVE_TIMEOUT_MS)
+        .catch((e) => console.warn('[HEALTH] Could not refresh the alert sender:', e.message));
+}
+
 const fmtDuration = (ms) => {
     const m = Math.round(ms / 60000);
     if (m < 1) return 'under a minute';
@@ -107,24 +123,42 @@ const fmtDuration = (ms) => {
     return `${Math.floor(m / 60)}h ${m % 60}m`;
 };
 
+// Sends the alert first, then saves it for the in-app bell, so a stuck database can't hold the alert back.
+// While the database check is down, or when the usual path (which reads and writes the database) doesn't
+// finish in time, the alert goes straight to WhatsApp with the sender remembered in memory.
 async function defaultNotifier(incident) {
-    const AdminNotification = require('../../models/AdminNotification');
-    const { sendAdminAlert } = require('../systemMessenger');
+    const messenger = require('../systemMessenger');
     const isDown = incident.type === 'down';
     const word = incident.status === STATUS.DOWN ? 'DOWN' : 'NEEDS ATTENTION';
     const text = isDown
         ? `Health: ${incident.label} ${incident.status === STATUS.DOWN ? 'is DOWN' : 'NEEDS ATTENTION'}. ${incident.message}`
         : `Health: ${incident.label} RECOVERED after ${fmtDuration(incident.durationMs || 0)}`;
-    await AdminNotification.create({
+    const [event, vars] = isDown
+        ? ['health_down', { check: incident.label, status: word, detail: incident.message }]
+        : ['health_recovered', { check: incident.label, duration: fmtDuration(incident.durationMs || 0) }];
+    const opts = { defaultEnabled: true };
+
+    const db = results.get('database');
+    const dbUsable = !(db && db.status === STATUS.DOWN);
+    let sent = false;
+    if (dbUsable) {
+        try {
+            sent = await withTimeout(messenger.sendAdminAlert(event, text, vars, opts), NORMAL_SEND_TIMEOUT_MS);
+        } catch (e) {
+            console.warn('[HEALTH] Usual alert path did not finish:', e.message);
+        }
+    }
+    if (!sent) {
+        sent = await messenger.sendAdminAlertDirect(event, text, vars, opts);
+        if (sent) console.log(`[HEALTH] Alert sent straight to WhatsApp: ${incident.label}`);
+    }
+
+    const AdminNotification = require('../../models/AdminNotification');
+    await withTimeout(AdminNotification.create({
         type: 'SYSTEM_ALERT',
         message: text.slice(0, 250),
         data: { source: 'health', ...incident },
-    }).catch((e) => console.error('[HEALTH] Could not save incident:', e.message));
-    if (isDown) {
-        await sendAdminAlert('health_down', text, { check: incident.label, status: word, detail: incident.message }, { defaultEnabled: true });
-    } else {
-        await sendAdminAlert('health_recovered', text, { check: incident.label, duration: fmtDuration(incident.durationMs || 0) }, { defaultEnabled: true });
-    }
+    }), SAVE_TIMEOUT_MS).catch((e) => console.error('[HEALTH] Could not save incident:', e.message));
 }
 
 function recordHistory() {
@@ -205,12 +239,14 @@ function getHistory(hours = 24) {
 }
 
 // Test hooks
-function _setup({ checks: c, notifier: n, tracker: tr } = {}) {
+function _setup({ checks: c, notifier: n, tracker: tr, routeRefresher: rr } = {}) {
     stop();
     if (c) checks = c;
     if (n) notifier = n;
+    routeRefresher = rr || (async () => {});
+    lastRouteRefresh = 0;
     tracker = tr || new AlertTracker();
     results.clear(); inflight.clear(); history = []; incidents = []; lastFullRecheck = 0;
 }
 
-module.exports = { start, stop, runCheck, recheck, getReport, getStatus, getResult, getHistory, recordHistory, instanceInfo, _setup };
+module.exports = { start, stop, runCheck, recheck, getReport, getStatus, getResult, getHistory, recordHistory, instanceInfo, defaultNotifier, _setup };
