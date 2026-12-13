@@ -63,7 +63,7 @@ router.post('/demo', async (req, res) => {
         const LandingPage = require('../models/LandingPage');
         const { findOrCreateRow } = require('../utils/findOrCreateRow');
         
-        const config = await SystemConfig.getConfig();
+        const config = await SystemConfig.getCachedConfig();
         const landingSettings = await LandingPage.getSettings();
         
         const linkedAdminUserId = config?.settings?.linkedAdminUserId;

@@ -134,7 +134,7 @@ async function persistMetaRates(rates) {
  */
 async function getPersistedMetaRates() {
     try {
-        const config = await SystemConfig.getConfig();
+        const config = await SystemConfig.getCachedConfig();
         return config.settings?.metaRatesCache || null;
     } catch (err) {
         console.warn('[META RATES] Could not read rates from DB:', err.message);

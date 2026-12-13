@@ -30,7 +30,6 @@ const { resolvePlan } = require('./planIds');
  */
 async function getAccountPlan(userOrId, opts = {}) {
     const User = require('../models/User');
-    const Plan = require('../models/Plan');
 
     let account = userOrId;
     if (userOrId && typeof userOrId === 'string') account = await User.findByPk(userOrId);
@@ -48,11 +47,13 @@ async function getAccountPlan(userOrId, opts = {}) {
 
     // Resolve the plan: id first (rename-safe), then name/alias as a fallback.
     let plan = null;
+    // Plans come from memory (utils/planCache.js, Phase 3 batch 6), not a database read per call.
+    const { getPlans, getPlanById } = require('../utils/planCache');
     if (subject.planId) {
-        plan = await Plan.findByPk(subject.planId);
+        plan = await getPlanById(subject.planId);
     }
     if (!plan && subject.plan) {
-        const plans = await Plan.findAll();
+        const plans = await getPlans();
         plan = resolvePlan(subject.plan, plans).plan;
     }
 
@@ -81,13 +82,13 @@ async function getAccountPlan(userOrId, opts = {}) {
  */
 async function resolvePlanForUser(userLike) {
     if (!userLike) return null;
-    const Plan = require('../models/Plan');
+    const { getPlans, getPlanById } = require('../utils/planCache');
     if (userLike.planId) {
-        const p = await Plan.findByPk(userLike.planId);
+        const p = await getPlanById(userLike.planId);
         if (p) return p;
     }
     if (userLike.plan) {
-        const plans = await Plan.findAll();
+        const plans = await getPlans();
         return resolvePlan(userLike.plan, plans).plan;
     }
     return null;

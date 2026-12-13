@@ -206,7 +206,7 @@ router.post('/:id/create-order', ownerOnly, async (req, res) => {
         }
 
         const SystemConfig = require('../models/SystemConfig');
-        const sysConfig = await SystemConfig.getConfig();
+        const sysConfig = await SystemConfig.getCachedConfig();
         const isGodMode = sysConfig?.settings?.linkedAdminUserId === req.user.id || req.user.plan === 'System CRM';
 
         // FREE add-on, or the System CRM account: activate instantly, no payment

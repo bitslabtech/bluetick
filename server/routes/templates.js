@@ -937,12 +937,19 @@ router.post('/sync', async (req, res) => {
         const syncResults = { added: 0, updated: 0, deleted: 0 };
         const incomingMetaIds = [];
 
+        // The account's templates read once, by name and language (plan 7.1, Phase 3 batch 6), instead of
+        // one lookup per template from Meta. Only templates that changed are saved, as before.
+        const keyOf = (name, language) => `${name}\u0000${language}`;
+        const existingByKey = new Map();
+        for (const t of await Template.findAll({ where: { userId: req.user.id } })) {
+            const k = keyOf(t.name, t.language);
+            if (!existingByKey.has(k)) existingByKey.set(k, t);
+        }
+
         for (const mt of metaTemplates) {
             incomingMetaIds.push(mt.id);
 
-            const existing = await Template.findOne({
-                where: { userId: req.user.id, name: mt.name, language: mt.language }
-            });
+            const existing = existingByKey.get(keyOf(mt.name, mt.language)) || null;
 
             const bodyComponent = mt.components.find(c => c.type === 'BODY');
             const contentText = bodyComponent ? bodyComponent.text : '';
@@ -1063,7 +1070,7 @@ router.post('/sync', async (req, res) => {
                     syncResults.updated++;
                 }
             } else {
-                await Template.create({
+                const created = await Template.create({
                     userId: req.user.id,
                     name: mt.name,
                     language: mt.language,
@@ -1078,6 +1085,7 @@ router.post('/sync', async (req, res) => {
                     headerContent: headerContent,
                     footer: footerText
                 });
+                existingByKey.set(keyOf(mt.name, mt.language), created);
                 syncResults.added++;
             }
         }
@@ -1133,7 +1141,7 @@ router.post('/enhance-ai', async (req, res) => {
         const user = await User.findByPk(req.user.id);
         if (!user) return res.status(404).json({ error: 'User not found' });
 
-        const sysConfig = await SystemConfig.getConfig();
+        const sysConfig = await SystemConfig.getCachedConfig();
         const multiplier = sysConfig?.settings?.aiTokenMultipliers?.ai_template_enhancer ?? 1;
         const BASE_COST = 5;
         const finalCost = Math.ceil(BASE_COST * multiplier);
@@ -1214,7 +1222,7 @@ router.post('/draft-ai', async (req, res) => {
             });
         }
 
-        const sysConfig = await SystemConfig.getConfig();
+        const sysConfig = await SystemConfig.getCachedConfig();
         const multiplier = sysConfig?.settings?.aiTokenMultipliers?.ai_template_draft ?? 1;
         const BASE_COST = 10;
         const finalCost = Math.ceil(BASE_COST * multiplier);

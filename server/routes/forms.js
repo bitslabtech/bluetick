@@ -494,7 +494,7 @@ router.post('/generate-ai', auth, requireForms, async (req, res) => {
         const user = await User.findByPk(req.user.id);
         if (!user) return res.status(404).json({ error: 'User not found' });
 
-        const sysConfig = await SystemConfig.getConfig();
+        const sysConfig = await SystemConfig.getCachedConfig();
         const multiplier = sysConfig?.settings?.aiTokenMultipliers?.ai_form_generator ?? 1;
         const BASE_COST = 10;
         const finalCost = Math.ceil(BASE_COST * multiplier);

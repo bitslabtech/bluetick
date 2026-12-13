@@ -655,10 +655,17 @@ Each phase ships separately: staging first, then production. `cd server && npm t
   - Columns: call history without `sdpOffer`; my add-ons without `config`; campaign list without `targetConfig`, the old `logs` JSON and the template body (and no unused COUNT); campaign details and live logs without `inboxPayload`.
   - SQL totals: store analytics (KPIs, statuses, days; top products read only item lists), flow stats, vCard views per day. Checked against the old code on real Postgres: identical responses in 4 time zones.
   - Left for later: flows list (the page shows node counts), templates, store list, AI token history, campaign chart buckets.
-- **Batch 5 (staging `bd91d1d` 13 Dec; checked on staging: bulk tag twice, label rename/delete on 2 contacts, no-change order status, category reorder swap and back; jobs ok; not on production):** step 9, bulk writes as single statements.
+- **Batch 5 (staging `bd91d1d` 13 Dec; checked on staging: bulk tag twice, label rename/delete on 2 contacts, no-change order status, category reorder swap and back; jobs ok; production `8ae71f6` 13 Dec ~16:52 UTC, health ok after one start-up pool wait, 14 jobs on schedule):** step 9, bulk writes as single statements.
   - Bulk tag (one UPDATE, contacts that already have the tag untouched); label rename/delete (one UPDATE per table instead of reading every contact and conversation); bulk order status (one UPDATE ... RETURNING, notifications only for orders that changed); category reorder and delete gap-closing (one CASE UPDATE, only moved rows); plan expiry (one guarded UPDATE; CRM tag follow-up only for accounts it flipped).
   - Checked against the old code on real Postgres: same rows and same replies in 11 cases; expiry leaves an account renewed meanwhile alone.
   - Left for later: campaign writes per 100 recipients, product import slugs, template sync.
+- **Batch 6 (staging `b662ddf` 13 Dec; checked on staging: status, public settings, settings, plans, invoice config 200; product import of 2 same-name rows got distinct slugs, then deleted; template sync and campaigns not testable on staging (no WhatsApp connected); not on production):** sections 3.6, 3.7 and the rest of 7.1/7.2.
+  - Plans in memory (`server/utils/planCache.js`): loaded once, kept 60 s, cleared by any Plan change; callers get their own copies. `PLAN_CACHE_MS=0` turns it off.
+  - System config: 22 read-only readers (AI cost multipliers, `/api/system/status`, public settings, landing chat, Google import, rate card) use the cached copy; admin saves and the admin settings read still read fresh.
+  - Template sync reads the account's templates once instead of one lookup per Meta template; product import checks slugs in memory instead of one query per try.
+  - Campaigns: contact status changes (Active, Not on WhatsApp) written once per 100 recipients. Message logs stay immediate, because Meta's delivered/read callbacks need them within seconds.
+  - Checked against the old code on real Postgres: template sync, product import, a 6-recipient campaign, plan lookups (by id, by name, unknown) and the status endpoint all identical; a plan edit and a config save are seen at once.
+  - Left: section 3.5 (GET requests that write) moves to Phase 4, because the web app's calls change with it.
 
 ### Phase 4: API and screen traffic (sections 3.2, 3.3, 7.3) · Risk: medium
 - **Storefront endpoints:** about 10 client files and 1 server file [Est]. The old endpoint stays one release.

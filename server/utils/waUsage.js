@@ -36,7 +36,7 @@ const titleCase = (s) => String(s || 'Other').toLowerCase().replace(/_/g, ' ').r
 // Meta won't share COST for an account. Only the card's own country is priced (Meta charges by recipient country).
 async function loadRateCard() {
     try {
-        const card = (await SystemConfig.getConfig())?.settings?.metaRatesCache;
+        const card = (await SystemConfig.getCachedConfig())?.settings?.metaRatesCache;
         if (!card?.rates) return null;
         const num = (v) => (v === null || v === undefined || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
         const r = card.rates;

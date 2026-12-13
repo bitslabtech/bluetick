@@ -160,6 +160,12 @@ const processCampaign = async (campaignId, isRecovery = false) => {
                 if (chunk.length === 0) continue;
             }
 
+            // Contact status changes collected for the whole chunk and written in two statements after it
+            // (plan 7.2, Phase 3 batch 6), instead of one UPDATE per recipient. The message logs are still
+            // written at once: Meta's delivered/read callbacks can arrive within a second and need them.
+            const markActiveIds = [];
+            const markNotOnWaIds = [];
+
             const sendPromises = chunk.map(contact => limit(async () => {
                 try {
                     let phone = contact.phone.replace(/\D/g, '');
@@ -418,15 +424,7 @@ const processCampaign = async (campaignId, isRecovery = false) => {
                         //     mark the contact as 'Not on WhatsApp' in the database so we don't try again.
                         if (!contact.isTemp && contact.id) {
                             if (metaErrorCode === 131026 || metaErrorCode === 131009 || metaErrorMsg.toLowerCase().includes('not a valid whatsapp number')) {
-                                try {
-                                    await Contact.update(
-                                        { status: 'Not on WhatsApp' },
-                                        { where: { id: contact.id } }
-                                    );
-                                    console.log(`[CAMPAIGN] Contact ${contact.id} (${phone}) marked as Not on WhatsApp.`);
-                                } catch (statusErr) {
-                                    console.error(`[CAMPAIGN] Failed to mark contact ${contact.id} as Not on WhatsApp:`, statusErr.message);
-                                }
+                                markNotOnWaIds.push(contact.id);
                             }
                         }
                     } else {
@@ -445,17 +443,7 @@ const processCampaign = async (campaignId, isRecovery = false) => {
 
                         // 1b. Flip contact status to 'Active' — Meta accepted the message,
                         //     confirming this is a valid WhatsApp number.
-                        if (!contact.isTemp && contact.id) {
-                            try {
-                                await Contact.update(
-                                    { status: 'Active' },
-                                    { where: { id: contact.id, status: { [require('sequelize').Op.ne]: 'Active' } } }
-                                );
-                            } catch (statusErr) {
-                                // Non-fatal — don't block campaign delivery
-                                console.error('[CAMPAIGN] Failed to update contact status to Active:', statusErr.message);
-                            }
-                        }
+                        if (!contact.isTemp && contact.id) markActiveIds.push(contact.id);
 
                         // 2. Sync to Inbox (Conversation & ChatMessage)
                         try {
@@ -604,6 +592,26 @@ const processCampaign = async (campaignId, isRecovery = false) => {
             }));
 
             await Promise.all(sendPromises);
+
+            // Non-fatal: a failure here never stops the campaign
+            if (markNotOnWaIds.length) {
+                try {
+                    await Contact.update({ status: 'Not on WhatsApp' }, { where: { id: markNotOnWaIds } });
+                    console.log(`[CAMPAIGN] ${markNotOnWaIds.length} contact(s) marked as Not on WhatsApp.`);
+                } catch (statusErr) {
+                    console.error('[CAMPAIGN] Failed to mark contacts as Not on WhatsApp:', statusErr.message);
+                }
+            }
+            if (markActiveIds.length) {
+                try {
+                    await Contact.update(
+                        { status: 'Active' },
+                        { where: { id: markActiveIds, status: { [require('sequelize').Op.ne]: 'Active' } } }
+                    );
+                } catch (statusErr) {
+                    console.error('[CAMPAIGN] Failed to update contact status to Active:', statusErr.message);
+                }
+            }
         }
 
         await message.update({ status: 'COMPLETED' });
