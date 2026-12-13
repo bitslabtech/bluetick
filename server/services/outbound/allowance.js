@@ -19,7 +19,9 @@ async function getMessageLimit(ownerId) {
 function clearLimitCache(ownerId) { ownerId ? limitCache.delete(ownerId) : limitCache.clear(); }
 
 // Create the counter row for a period, seeded from the ledger (so a new month row, or one rebuilt
-// after a restart, starts from the true count).
+// after a restart, starts from the true count). Only called when the row is missing: the seed COUNT
+// runs before ON CONFLICT is checked, so calling it first on every send counted the whole month's
+// messages each time (plan section 3.4).
 async function ensureRow(ownerId, period) {
     await sequelize.query(`
         INSERT INTO "OutboundUsages" ("id", "ownerId", "period", "used", "createdAt", "updatedAt")
@@ -39,18 +41,31 @@ async function reserve(ownerId, at = new Date()) {
     const tz = await getAccountTimezone(ownerId);
     const period = periodKey(at, tz);
     const limit = await getMessageLimit(ownerId);
-    await ensureRow(ownerId, period);
-    const rows = await sequelize.query(`
+    const take = () => sequelize.query(`
         UPDATE "OutboundUsages" SET "used" = "used" + 1, "updatedAt" = NOW()
          WHERE "ownerId" = :ownerId AND "period" = :period AND (:limit < 0 OR "used" < :limit)
         RETURNING "used"`,
         { replacements: { ownerId, period, limit }, type: QueryTypes.SELECT });
+    // Counter row first; seed it only if this period has none yet (first message of the month).
+    let rows = await take();
     if (!rows.length) {
-        const [cur] = await sequelize.query(`SELECT "used" FROM "OutboundUsages" WHERE "ownerId" = :ownerId AND "period" = :period`,
-            { replacements: { ownerId, period }, type: QueryTypes.SELECT });
-        return { ok: false, period, used: cur?.used ?? 0, limit };
+        let cur = await readUsed(ownerId, period);
+        if (cur === null) {
+            await ensureRow(ownerId, period);
+            rows = await take();
+            if (rows.length) return { ok: true, period, used: rows[0].used, limit };
+            cur = await readUsed(ownerId, period);
+        }
+        return { ok: false, period, used: cur ?? 0, limit };
     }
     return { ok: true, period, used: rows[0].used, limit };
+}
+
+// The period's counter, or null if its row doesn't exist yet
+async function readUsed(ownerId, period) {
+    const [row] = await sequelize.query(`SELECT "used" FROM "OutboundUsages" WHERE "ownerId" = :ownerId AND "period" = :period`,
+        { replacements: { ownerId, period }, type: QueryTypes.SELECT });
+    return row ? row.used : null;
 }
 
 async function release(ownerId, period) {
@@ -65,10 +80,12 @@ async function release(ownerId, period) {
 async function getUsed(ownerId, at = new Date()) {
     const tz = await getAccountTimezone(ownerId);
     const period = periodKey(at, tz);
-    await ensureRow(ownerId, period);
-    const [row] = await sequelize.query(`SELECT "used" FROM "OutboundUsages" WHERE "ownerId" = :ownerId AND "period" = :period`,
-        { replacements: { ownerId, period }, type: QueryTypes.SELECT });
-    return row?.used ?? 0;
+    let used = await readUsed(ownerId, period);
+    if (used === null) {
+        await ensureRow(ownerId, period);
+        used = await readUsed(ownerId, period);
+    }
+    return used ?? 0;
 }
 
 // Does the owner have room for `count` more messages right now? (pre-check for bulk sends; the

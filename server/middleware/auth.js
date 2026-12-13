@@ -16,9 +16,10 @@ module.exports = async function (req, res, next) {
         const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
         req.user = decoded.user;
 
-        // Fetch fresh db user to attach team/workspace data
-        const User = require('../models/User');
-        const dbUser = await User.findByPk(req.user.id);
+        // Fresh user row for status, session, team and plan checks: only the columns used here, kept for a
+        // few seconds and cleared on any change to the user (utils/authUserCache.js, plan section 3.1).
+        const { getAuthUser } = require('../utils/authUserCache');
+        const dbUser = await getAuthUser(req.user.id);
 
         if (dbUser) {
             // #7: Account status and per-user session revocation are enforced on EVERY
@@ -52,7 +53,7 @@ module.exports = async function (req, res, next) {
             // leftover sign-up plan/trial. Admin status stays the acting user's.
             let subjectUser = dbUser;
             if (dbUser.parentUserId) {
-                const owner = await User.findByPk(dbUser.parentUserId);
+                const owner = await getAuthUser(dbUser.parentUserId);
                 // A closed (deleted, or suspended / awaiting deletion) workspace locks its team out too.
                 if (owner && (owner.status === 'deleted' || owner.status === 'suspended')) {
                     return res.status(401).json({ error: 'This workspace has been closed.', code: 'SESSION_INVALID' });

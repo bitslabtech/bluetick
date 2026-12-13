@@ -638,6 +638,9 @@ Each phase ships separately: staging first, then production. `cd server && npm t
   8. SQL totals;
   9. bulk writes.
 - Every step has a test asserting the response shape is unchanged.
+- **Batch 1 (written 13 Dec, not deployed):** steps 1 and 2.
+  - Login check: 19 columns instead of 65, cached 5 s per user (`server/utils/authUserCache.js`), cleared by User model hooks (also after commit). `AUTH_USER_CACHE_MS=0` turns it off.
+  - `ensureRow`: the counter row is incremented first; the month's ledger is counted only when the row is missing.
 
 ### Phase 4: API and screen traffic (sections 3.2, 3.3, 7.3) · Risk: medium
 - **Storefront endpoints:** about 10 client files and 1 server file [Est]. The old endpoint stays one release.
