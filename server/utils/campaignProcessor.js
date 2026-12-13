@@ -432,8 +432,9 @@ const processCampaign = async (campaignId, isRecovery = false) => {
                     } else {
                         const sentMessageId = sent.wamid;
 
-                        // 1. Create Log (Analytics)
-                        await MessageLog.create({
+                        // 1. Create Log (Analytics). Kept so the inbox payload below updates this row
+                        // directly; before 13 Dec 2026 it was read back by messageId (plan 2.4).
+                        const sentLog = await MessageLog.create({
                             campaignId: message.id,
                             contactId: contact.isTemp ? null : contact.id,
                             phone: contact.phone,
@@ -564,7 +565,7 @@ const processCampaign = async (campaignId, isRecovery = false) => {
                             // can reconstruct the full inbox card on first delivery confirmation
                             // without needing to reload the template.
                             try {
-                                const logForCache = await MessageLog.findOne({ where: { messageId: sentMessageId } });
+                                const logForCache = sentLog;
                                 if (logForCache) {
                                     await logForCache.update({
                                         inboxPayload: JSON.stringify({

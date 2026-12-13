@@ -25,7 +25,7 @@ const { fireCapiEvent } = require('./ctwa'); // Phase 5: CAPI auto-fire
 const Flow = require('../models/Flow'); // NEW
 const ContactFlowState = require('../models/ContactFlowState'); // NEW
 const FlowRunner = require('../services/FlowRunner'); // NEW
-const { getMonthlyMessageCount, getUserPlanLimits } = require('../utils/planLimits');
+const { getMonthlyMessageCount } = require('../utils/planLimits');
 const { applyAutoTags } = require('../services/AutoTagger'); // Auto-Tagging Engine
 const { processAndStoreBuffer } = require('../utils/storageProvider');
 const path = require('path');
@@ -188,6 +188,24 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
             return; // acked already; nothing to process for an unknown user
         }
 
+        // Loaded once per event and shared by every branch below (plan 7.2 step 4). Before 13 Dec 2026
+        // the account's Settings were read up to 4 times per inbound message, the User up to 3 times and
+        // each campaign log up to 3 times per status. Nothing here writes Settings, and a shared
+        // MessageLog instance carries its own updates, so the copies stay current within the event.
+        let eventSettings = foundSettings;
+        const getEventSettings = async () => {
+            if (eventSettings === null) eventSettings = await Settings.findOne({ where: { userId } });
+            return eventSettings;
+        };
+        const logsByMessageId = new Map();
+        const findLogByMessageId = async (messageId) => {
+            if (!messageId) return null;
+            if (!logsByMessageId.has(messageId)) {
+                logsByMessageId.set(messageId, await MessageLog.findOne({ where: { messageId } }));
+            }
+            return logsByMessageId.get(messageId);
+        };
+
         for (const entry of body.entry) {
             for (const change of entry.changes) {
                 // ─── 0. HANDLE TEMPLATE STATUS UPDATES ───
@@ -235,7 +253,6 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                                 }
                             }
 
-                            const user = await User.findByPk(userId);
                             if (user) {
                                 let type = 'Info';
                                 let message = `Your template "${templateName}" status is now ${eventStatus}.`;
@@ -300,7 +317,6 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                     console.log(`[WEBHOOK] Quality Rating Update: ${prevRating} → ${newRating}`);
 
                     try {
-                        const user = await User.findByPk(userId);
                         if (user && newRating) {
                             user.metaQualityRating = newRating;
                             await user.save();
@@ -378,7 +394,6 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
 
                     // Build a user-facing notification for critical account events
                     try {
-                        const user = await User.findByPk(userId);
                         if (user) {
                             let notifType    = 'Info';
                             let notifTitle   = 'WhatsApp Account Update';
@@ -420,7 +435,7 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                 // ─── WhatsApp voice calls (customer-initiated). Needs the "calls" webhook field subscribed. ───
                 if (change.field === 'calls') {
                     try {
-                        const callSettings = foundSettings || await Settings.findOne({ where: { userId } });
+                        const callSettings = await getEventSettings();
                         if (callSettings) {
                             await require('../services/CallService').handleCallsWebhook({
                                 ownerId: userId,
@@ -459,7 +474,7 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
 
                         // --- Update Campaign MessageLog ---
                         try {
-                            const log = await MessageLog.findOne({ where: { messageId: metaMessageId } });
+                            const log = await findLogByMessageId(metaMessageId);
                             if (log && !outboundStatus.canMove(log.status, rawStatus)) {
                                 console.log(`[WEBHOOK] MessageLog ${log.id}: ignoring out-of-order ${upperStatus} (already ${log.status})`);
                             } else if (log) {
@@ -508,7 +523,7 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                                 // No ChatMessage exists yet — create it now from the cached inboxPayload.
                                 console.log(`[WEBHOOK] No ChatMessage found for ${metaMessageId} and status=delivered. Creating inbox entry (Option A).`);
                                 try {
-                                    const log = await MessageLog.findOne({ where: { messageId: metaMessageId } });
+                                    const log = await findLogByMessageId(metaMessageId);
                                     if (log) {
                                         // Find or create the Conversation
                                         const logPhone = log.phone;
@@ -588,7 +603,7 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                             // 131049 = Per-user marketing frequency cap. Schedule a retry instead of hard-failing.
                             if (errCode === 131049) {
                                 try {
-                                    const log131049 = await MessageLog.findOne({ where: { messageId: metaMessageId } });
+                                    const log131049 = await findLogByMessageId(metaMessageId);
                                     if (log131049) {
                                         const currentRetryCount = log131049.retryCount || 0;
 
@@ -824,7 +839,7 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                         });
                         if (outboundContextId && (messageType === 'button' || messageType === 'interactive')) {
                             try {
-                                const outboundLog = await MessageLog.findOne({ where: { messageId: outboundContextId } });
+                                const outboundLog = await findLogByMessageId(outboundContextId);
                                 if (outboundLog) {
                                     console.log(`[WEBHOOK] Button click detected for outbound log ${outboundLog.id}. Button: ${messageBody}`);
                                     outboundLog.status = 'CLICKED';
@@ -921,11 +936,13 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                         // ------ CHECK MONTHLY LIMITS ------
                         let isLimitHit = false;
                         try {
-                            const limits = await getUserPlanLimits(userId);
-                            if (limits.messageLimit !== -1) {
+                            // The sender's own 30-second limit cache (same number the send will be checked
+                            // against), not a fresh User + plan read per inbound message.
+                            const messageLimit = await require('../services/outbound/allowance').getMessageLimit(userId);
+                            if (messageLimit !== -1) {
                                 // messageLimit already includes purchased top-ups (getUserPlanLimits); adding them
                                 // again here made the limit too generous (plan bug 5.6)
-                                const totalLimit = limits.messageLimit;
+                                const totalLimit = messageLimit;
                                 const sentThisMonth = await getMonthlyMessageCount(userId);
                                 if (sentThisMonth >= totalLimit) {
                                     isLimitHit = true;
@@ -953,7 +970,7 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                             const isOptOut = OPT_OUT_KEYWORDS.includes(cleanBody) || cleanBody === META_OPTOUT_BUTTON;
                             const isOptIn  = OPT_IN_KEYWORDS.includes(cleanBody);
 
-                            const optSettings = foundSettings || (await Settings.findOne({ where: { userId } }));
+                            const optSettings = await getEventSettings();
                             const optOutEnabled = optSettings?.whatsappAutomations?.optOutEnabled !== false; // default true
 
                             // ── Custom multilingual opt-out keywords (e.g. "रुको", "arret") ──────────
@@ -991,8 +1008,7 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                                     if (effectiveIsOptOut) {
                                         if (outboundContextId) {
                                             try {
-                                                const MessageLog = require('../models/MessageLog');
-                                                const outboundLog = await MessageLog.findOne({ where: { messageId: outboundContextId } });
+                                                const outboundLog = await findLogByMessageId(outboundContextId);
                                                 if (outboundLog && outboundLog.campaignId) {
                                                     const Message = require('../models/Message');
                                                     await Message.increment('optOutCount', { by: 1, where: { id: outboundLog.campaignId } });
@@ -1068,7 +1084,7 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                             // ------ FLOWBOT EXECUTION LOGIC START ------
                             let flowHandled = false;
                             try {
-                                const settings = await Settings.findOne({ where: { userId } });
+                                const settings = await getEventSettings();
                                 if (!isLimitHit && settings && settings.metaAccessToken && settings.metaPhoneNumberId) {
                                     
                                     // 0. Check for EXACT trigger keyword match to auto-unpause bot
@@ -1389,7 +1405,7 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                             // ------ AUTO-REPLY LOGIC START ------
                             if (!isLimitHit && !flowHandled && isNewConversationWindow) {
                                 try {
-                                    const settings = await Settings.findOne({ where: { userId } });
+                                    const settings = await getEventSettings();
                                     if (settings && settings.metaAccessToken && settings.metaPhoneNumberId && settings.whatsappAutomations) {
                                         let replyText = null;
                                         const { welcomeMessage, offHoursMessage } = settings.whatsappAutomations;
@@ -1492,7 +1508,7 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
 
                             // ------ PLUGIN HOOK: AI CHATBOT (Ongoing Chat Run) ------
                             try {
-                                const settings = await Settings.findOne({ where: { userId } });
+                                const settings = await getEventSettings();
                                 if (!isLimitHit && !flowHandled && conversation.botStatus !== 'paused' && settings && settings.metaAccessToken && settings.metaPhoneNumberId && settings.whatsappAutomations) {
                                     
                                     // Check if user has ai_bot active
