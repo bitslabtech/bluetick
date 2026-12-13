@@ -201,7 +201,7 @@ export default function WaStoreSettings() {
         try {
             await axios.delete(`${import.meta.env.VITE_API_URL}/api/wastore/${storeId}`);
             toast.success('Store deleted successfully.');
-            navigate('/wastore');
+            navigate('/online-store');
         } catch (error) {
             toast.error(error.response?.data?.error || 'Failed to delete store');
         } finally {
