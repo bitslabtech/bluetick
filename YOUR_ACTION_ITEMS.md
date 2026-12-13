@@ -460,13 +460,13 @@ The plan replaces the audit's sections 4, 6 and 7. The audit's line numbers have
 1. **Finish or commit the open work** in the tree. Phase 0 starts from a clean tree.
 2. **Promote `staging` to `master`** and let it run in production for a few days. Staging was 34 commits ahead on 11 Dec, and both databases must start from the same structure.
 3. **Backups.** In Coolify, confirm production Postgres has automatic backups: how often, how long they're kept, and that they're stored off the database server.
-4. **Restore test.** Restore last night's backup into a spare database and open the app against it once. Also learn how to take a manual backup on demand, and how long it takes.
+4. **Restore test.** [Skipped for now by your decision, 13 Dec: under 10 beta users; it happens anyway if Phase 5 is done, which rehearses on a restored backup.] Restore last night's backup into a spare database and open the app against it once. Also learn how to take a manual backup on demand, and how long it takes.
 5. ✅ **Database access** (12 Dec): `psql` on production works; the Phase 0 report was run there.
 6. ✅ **Query statistics on** (12 Dec) in staging (`stagingdb`) and production (`whatsapp_saas`), through Coolify → Postgres → Custom PostgreSQL Configuration. Leave them on. **Don't run `pg_stat_statements_reset()`** until the "before" numbers are exported (E), except straight after promoting staging to master if that happens first.
 7. **Redis.** Confirm `REDIS_URL` is set in production and the app connects to it. Item 18 above was written when there was no Redis; you've since said it runs.
 8. **Connections.** Run `SHOW max_connections;`. It must be above 10 per API process, plus a few for the migration runner.
 9. *(Optional)* Bring both databases to the same Postgres version (staging 16.16, production 16.14).
-10. **Safety net for forgotten `psql` windows** (after the 13 Dec outage). In Coolify → production Postgres → Custom PostgreSQL Configuration, add `idle_in_transaction_session_timeout = '30min'`, then restart Postgres at a quiet time. Postgres then closes any session that leaves a transaction unfinished and idle for 30 minutes; its unsaved changes are undone. Normal app queries are not affected. Do the same on staging.
+10. **Safety net for forgotten `psql` windows** (after the 13 Dec outage). [Production: added 13 Dec in Coolify → database → General. Check it took effect: in psql run `SHOW idle_in_transaction_session_timeout;`, expect `30min`. Staging: not yet.] In Coolify → production Postgres → Custom PostgreSQL Configuration, add `idle_in_transaction_session_timeout = '30min'`, then restart Postgres at a quiet time. Postgres then closes any session that leaves a transaction unfinished and idle for 30 minutes; its unsaved changes are undone. Normal app queries are not affected. Do the same on staging.
     - The health page also has a new check, **Database sessions**. It warns you after 15 minutes about an unfinished transaction, and names the session when queries wait over 30 seconds for a locked table, with the command to end it.
 
 ### B. Decisions needed from you
