@@ -1,4 +1,4 @@
-import { createContext, useState, useEffect, useContext, useCallback } from 'react';
+import { createContext, useState, useEffect, useContext, useCallback, useRef } from 'react';
 import axios from 'axios';
 import { can as canCapability } from '../utils/capabilities';
 
@@ -43,6 +43,14 @@ export const AuthProvider = ({ children }) => {
 
     const [isTransitioning, setIsTransitioning] = useState(false);
 
+    // The user object as last set, to tell whether a /auth/me answer changed anything (database plan,
+    // Phase 4.1): an unchanged answer keeps the same object, so effects that depend on `user` do not
+    // all run again on every refresh.
+    const userRef = useRef(user);
+    useEffect(() => { userRef.current = user; }, [user]);
+    // When /auth/me last ran, so returning to the tab checks the session at most once a minute
+    const lastUserCheckRef = useRef(0);
+
     useEffect(() => {
         // Only verify session with the server if there's a cached user in localStorage.
         // Anonymous visitors skip this entirely — they have no cookie so /auth/me would
@@ -83,6 +91,9 @@ export const AuthProvider = ({ children }) => {
             })();
 
             if (!hasLocalUser) return;
+
+            // At most once a minute: quick tab switches do not each re-check the session
+            if (Date.now() - lastUserCheckRef.current < 60 * 1000) return;
 
             // Silent background check — fetchUser already handles 401 by clearing state,
             // and the global axios interceptor redirects to /login?reason=session_expired
@@ -233,11 +244,16 @@ export const AuthProvider = ({ children }) => {
     };
 
     const fetchUser = async () => {
+        lastUserCheckRef.current = Date.now();
         try {
             const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/auth/me`);
             if (res && res.data) {
-                localStorage.setItem('user', JSON.stringify(res.data));
-                setUser(res.data);
+                const fresh = JSON.stringify(res.data);
+                // Same answer as the user we hold: keep the object (no re-render cascade)
+                if (fresh !== JSON.stringify(userRef.current)) {
+                    localStorage.setItem('user', fresh);
+                    setUser(res.data);
+                }
                 if (res.data.origRole === 'Admin') {
                     setIsImpersonating(true);
                 } else {

@@ -673,6 +673,29 @@ Each phase ships separately: staging first, then production. `cd server && npm t
 - **`/auth/me` stability and `user.id` dependencies:** AuthContext plus about 8 pages.
 - **Small endpoints and local list updates:** inbox, contacts, products, templates, reports.
 - Client and server deploy together; keep the old endpoints until the new client is live.
+- **Batches (planned 13 Dec, after Phase 3 finished):** each batch goes staging → checked in the browser → production, like Phase 3. Client and server ship in the same push; a new endpoint is added before the client uses it, and an old one stays for one release.
+  - **4.1 Hidden tabs and the `/auth/me` chain** (client only · low risk).
+    - Every poller skips while the tab is hidden and refreshes once when it comes back: Sidebar (chat 30 s; store, admin counts and support 60 s), NotificationContext (30 s), WaStoreLayout and Support (60 s, duplicates of the Sidebar ones).
+    - `fetchUser` replaces the user object only when the server's answer differs; effects depend on `user?.id` / `user?.isAdmin`, not `user` (Sidebar, NotificationContext and about 8 pages).
+    - The tab-return `/auth/me` check runs at most once a minute.
+    - Check: in the browser's network list, a hidden tab sends nothing; switching tabs sends one `/auth/me` and no burst of settings, versioning or counts.
+    - **Written 13 Dec, not deployed:** `client/src/hooks/useVisibleInterval.js` (runs now, then every N ms while visible; on return runs once if due). Used by Sidebar (store, chat, admin counts, support), NotificationContext, WaStoreLayout, Support (counts and the open ticket), HealthDot, AdminHealth, AdminSystemControls, SuperAdminDashboard. `fetchUser` keeps the same object when `/auth/me` is unchanged; tab return re-checks at most once a minute. Build passes; lint adds no new problems.
+  - **4.2 Badges over the socket** (server + client · medium risk).
+    - New `GET /api/badges`: notifications, chat, store, support and admin counts in one reply.
+    - The server sends `badges_changed` to the account's room where a count changes: inbound message (webhook), new store order, ticket reply, add-on order, contact form, purchase. The 11 places that already send `notification_update` are the starting list.
+    - The client loads badges once on connect and on `badges_changed`; a 5-minute fallback poll only while visible. The 5 separate pollers and the page duplicates go.
+    - Check: two tabs, a real inbound message and a test order update the badge without polling.
+  - **4.3 GET requests that write** (server, some client · low to medium risk).
+    - `GET /api/settings` auto-heal and `/settings/sync-whatsapp-profile`: the fix-up moves to sign-in or a POST the page calls once.
+    - `/referrals/stats`, `/partner/dashboard`, `/meta-ads/insights`: writes move to POST or the scheduler; the GET only reads.
+    - WhatsApp status and quotation list/detail: checked one by one; read-only where the write is a cache refresh.
+  - **4.4 Storefront endpoints** (server + client · medium risk, split in three).
+    - 4.4a server: the section 7.3 endpoints (header, paged products, one product, home sections, search, one page), with a memory cache cleared on store save. Old `/public/:slug` unchanged.
+    - 4.4b client: storefront pages switch to them; drop `no-store` and `?t=`; skip the 1.5 s refetch when the server embedded the data.
+    - 4.4c one release later: the old endpoint goes; the view counter batches once a minute.
+    - Check: the betterbee demo store and a 500-product store load and search the same as before; crawler page text (SEO render) unchanged.
+  - **4.5 Lists patched locally** (client · low risk): inbox, contacts, products, templates and reports update the one changed row instead of reloading the whole list after a save.
+- **Open questions before 4.2 and 4.4:** whether a socket can reach every page (the store owner pages yes; the public storefront has no login); how long the storefront cache may lag after a save (plan: cleared at once on save, 60 s CDN).
 
 ### Phase 5: Table splits (section 8) · Risk: medium to high, one split at a time
 Every split follows the same steps:

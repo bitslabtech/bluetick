@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import { Navigate } from 'react-router-dom';
 import axios from 'axios';
 import {
@@ -9,6 +9,7 @@ import ThemeToggle from '../components/ThemeToggle';
 import { useAuth } from '../context/AuthContext';
 import { useUI } from '../context/UIContext';
 import { formatDateTime, formatRelative } from '../utils/dateFormat';
+import useVisibleInterval from '../hooks/useVisibleInterval';
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -223,12 +224,8 @@ const AdminHealth = () => {
         }
     }, []);
 
-    useEffect(() => {
-        if (!user?.isAdmin) return undefined;
-        load();
-        const t = setInterval(load, 30000);
-        return () => clearInterval(t);
-    }, [load, user?.isAdmin]);
+    // Every 30 s, only while the tab is visible (database plan, Phase 4.1)
+    useVisibleInterval(load, 30000, { enabled: !!user?.isAdmin });
 
     const recheck = async (id) => {
         setBusy(true);

@@ -4,6 +4,7 @@ import axios from 'axios';
 import { Package, LayoutTemplate, Settings, ArrowLeft, ExternalLink, Phone, Globe, Info, ShoppingBag, Tag, FileText, Search, BarChart2, X, Camera, Loader2, ArrowRight, Bell, ClipboardList, Image, Megaphone, Users, ShoppingCart, ChevronDown, ChevronUp, AlertCircle, Video, Wand2, ReceiptText } from 'lucide-react';
 
 import toast from 'react-hot-toast';
+import useVisibleInterval from '../../hooks/useVisibleInterval';
 
 export default function WaStoreLayout() {
     const params = useParams();
@@ -124,17 +125,10 @@ export default function WaStoreLayout() {
         fetchStore();
     }, [slug]);
 
-    useEffect(() => {
-        if (!store?.id) return;
-        const fetchStoreUnread = () => {
-            axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/unread-count?storeId=${store.id}`)
-                .then(res => setUnreadStoreCounts(res.data))
-                .catch(() => { });
-        };
-        fetchStoreUnread();
-        const interval = setInterval(fetchStoreUnread, 60000); // 1 min poll
-        return () => clearInterval(interval);
-    }, [store?.id]);
+    // Store counts every minute, only while the tab is visible (database plan, Phase 4.1)
+    useVisibleInterval(() => axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/unread-count?storeId=${store.id}`)
+        .then(res => setUnreadStoreCounts(res.data))
+        .catch(() => { }), 60000, { enabled: !!store?.id, key: store?.id || null });
 
     // ── Cover image upload handler ──
     const handleCoverFile = async (file) => {
