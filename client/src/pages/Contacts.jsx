@@ -198,6 +198,8 @@ const Contacts = () => {
     const [page, setPage] = useState(1);
     const [totalPages, setTotalPages] = useState(1);
     const [totalContacts, setTotalContacts] = useState(0);
+    // Account-wide counts for the stat cards (plan bug 5.15: they counted the current page only)
+    const [statusCounts, setStatusCounts] = useState(null);
     const limit = 50;
 
     // Label & Group Picker States for Slide-over
@@ -382,6 +384,7 @@ const Contacts = () => {
             setContacts(res.data.contacts);
             setTotalPages(res.data.totalPages);
             setTotalContacts(res.data.total);
+            if (res.data.statusCounts) setStatusCounts(res.data.statusCounts);
             setPage(res.data.currentPage);
         } catch (err) {
             if (!isLatest()) return;
@@ -842,7 +845,7 @@ const Contacts = () => {
                             </div>
                             <div>
                                 <p className="text-slate-500 dark:text-text-secondary text-[10px] sm:text-xs font-medium uppercase tracking-wider leading-tight">Total Contacts</p>
-                                <p className="text-slate-900 dark:text-white text-lg sm:text-xl font-bold mt-1 sm:mt-0">{totalContacts}</p>
+                                <p className="text-slate-900 dark:text-white text-lg sm:text-xl font-bold mt-1 sm:mt-0">{statusCounts?.total ?? totalContacts}</p>
                             </div>
                         </div>
                         <div className="bg-white dark:bg-surface-dark border border-slate-200 dark:border-white/5 rounded-xl p-3 md:p-4 flex flex-col sm:flex-row items-center sm:items-start text-center sm:text-left gap-2 sm:gap-4 shadow-sm transition-colors duration-300">
@@ -851,7 +854,7 @@ const Contacts = () => {
                             </div>
                             <div>
                                 <p className="text-slate-500 dark:text-text-secondary text-[10px] sm:text-xs font-medium uppercase tracking-wider leading-tight">Not on WhatsApp</p>
-                                <p className="text-slate-900 dark:text-white text-lg sm:text-xl font-bold mt-1 sm:mt-0">{contacts.filter(c => c.status === 'Not on WhatsApp').length}</p>
+                                <p className="text-slate-900 dark:text-white text-lg sm:text-xl font-bold mt-1 sm:mt-0">{statusCounts?.notOnWhatsApp ?? contacts.filter(c => c.status === 'Not on WhatsApp').length}</p>
                             </div>
                         </div>
                         {/* NEW: Opted Out stat card */}
@@ -865,7 +868,7 @@ const Contacts = () => {
                             </div>
                             <div>
                                 <p className="text-slate-500 dark:text-text-secondary text-[10px] sm:text-xs font-medium uppercase tracking-wider leading-tight">Opted Out</p>
-                                <p className={`text-lg sm:text-xl font-bold mt-1 sm:mt-0 ${statusFilter === 'Opted Out' ? 'text-slate-600 dark:text-slate-300' : 'text-slate-900 dark:text-white'}`}>{contacts.filter(c => c.status === 'Opted Out').length}</p>
+                                <p className={`text-lg sm:text-xl font-bold mt-1 sm:mt-0 ${statusFilter === 'Opted Out' ? 'text-slate-600 dark:text-slate-300' : 'text-slate-900 dark:text-white'}`}>{statusCounts?.optedOut ?? contacts.filter(c => c.status === 'Opted Out').length}</p>
                             </div>
                         </div>
                         <div className="bg-white dark:bg-surface-dark border border-slate-200 dark:border-white/5 rounded-xl p-3 md:p-4 flex flex-col sm:flex-row items-center sm:items-start text-center sm:text-left gap-2 sm:gap-4 shadow-sm transition-colors duration-300">

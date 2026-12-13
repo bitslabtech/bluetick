@@ -19,8 +19,9 @@ router.get('/:shortCode', async (req, res) => {
         }
 
         if (card.status === 'assigned' && card.vcard) {
-            // Redirect to public vcard
-            return res.redirect(`${process.env.FRONTEND_URL || 'http://localhost:5173'}/vcard/${card.vcard.slug}`);
+            // Redirect to the public vCard. The page lives at /vecards/:slug; this used to send taps to
+            // /vcard/, which doesn't exist, so every assigned card opened the 404 page (plan bug 5.16).
+            return res.redirect(`${process.env.FRONTEND_URL || 'http://localhost:5173'}/vecards/${encodeURIComponent(card.vcard.slug)}`);
         } else {
             // Unassigned or missing vcard mapping - redirect to linking setup portal
             return res.redirect(`${process.env.FRONTEND_URL || 'http://localhost:5173'}/nfc/setup/${shortCode.toUpperCase()}`);

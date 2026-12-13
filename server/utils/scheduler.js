@@ -60,6 +60,105 @@ async function pruneExpiredTags() {
     }
 }
 
+/**
+ * Store abandoned-cart reminders and auto-tag expiry, every 10 minutes for every account.
+ * Until 13 Dec 2026 these ran inside the expiry & quota job after its "is a linked admin set and is
+ * an alert template on" checks, so on most setups they never ran (plan bug 5.11).
+ */
+async function runCartRemindersAndTagExpiry() {
+    const now = new Date();
+    // ==========================================
+    // 3. ABANDONED CART RECOVERY (WaStore)
+    // ==========================================
+    try {
+        const WaOrder = require('../models/WaOrder');
+        const WaStore = require('../models/WaStore');
+        const axios = require('axios');
+
+        // Only orders that can still get a reminder: stores with reminders on and a template,
+        // placed 1 hour to 7 days ago (utils/abandonedCartQuery.js, plan bug 5.19). The per-store
+        // delay is checked below.
+        const { dueAbandonedCartWhere } = require('./abandonedCartQuery');
+        const abandonedOrders = await WaOrder.findAll({ where: dueAbandonedCartWhere(now) });
+
+        for (const order of abandonedOrders) {
+            if (!order.customerPhone) continue;
+
+            const store = await WaStore.findByPk(order.storeId);
+            if (!store) continue;
+
+            // ── Check per-store config ────────────────────────────────
+            const cartConfig = store.abandonedCartConfig || {};
+            if (!cartConfig.enabled) continue; // Store owner disabled it
+
+            const delayHours = Math.max(1, parseInt(cartConfig.delayHours) || 2);
+            const requiredMs = delayHours * 60 * 60 * 1000;
+            const orderAge = now.getTime() - new Date(order.createdAt).getTime();
+            if (orderAge < requiredMs) continue; // Not old enough yet per this store's setting
+
+            const user = await User.findByPk(store.userId);
+            const waCreds = user ? await require('../services/outbound/credentials').resolveCredentials(user.id) : null;
+            if (user && waCreds) {
+                let phone = order.customerPhone.replace(/\D/g, '');
+                const storeUrl = process.env.FRONTEND_URL
+                    ? `${process.env.FRONTEND_URL}/store/${store.slug}`
+                    : `http://localhost:5173/store/${store.slug}`;
+
+                try {
+                    // ── Only send if a WhatsApp template is configured ───
+                    if (!cartConfig.templateName) {
+                        console.log(`[ABANDONED CART] Skipping order ${order.orderNumber} — no template configured for store ${store.slug}`);
+                        continue;
+                    }
+
+                    const { sendWhatsAppAndLog } = require('./whatsappSender');
+                    await sendWhatsAppAndLog({
+                        userId: store.userId,
+                        source: 'store_cart',
+                        refs: { refType: 'order', refId: order.id },
+                        toPhone: phone,
+                        type: 'template',
+                        payload: {
+                            messaging_product: 'whatsapp',
+                            to: phone,
+                            type: 'template',
+                            template: {
+                                name: cartConfig.templateName,
+                                language: { code: 'en' },
+                                components: [
+                                    {
+                                        type: 'body',
+                                        parameters: [
+                                            { type: 'text', text: order.customerName || 'there' },
+                                            { type: 'text', text: store.name },
+                                            { type: 'text', text: storeUrl },
+                                        ]
+                                    }
+                                ]
+                            }
+                        },
+                        summaryBody: `Sent abandoned cart reminder: ${cartConfig.templateName}`
+                    });
+
+                    order.abandonedReminderSent = true;
+                    await order.save();
+                    const abnPrefix = store.invoiceConfig?.prefixAbandoned || 'ABN-';
+                    const abnNumber = order.orderNumber ? order.orderNumber.replace(/^(ORD|POS|ABN)-/i, abnPrefix) : order.orderNumber;
+                    console.log(`[ABANDONED CART] Sent template to ${phone} for cart ${abnNumber}`);
+                } catch (err) {
+                    console.error(`[ABANDONED CART] Failed for ${phone}:`, err.response?.data || err.message);
+                }
+            }
+        }
+    } catch (cartErr) {
+        console.error('Scheduler Abandoned Cart error:', cartErr);
+    }
+
+    // ── AUTO-TAG EXPIRY PRUNING ──────────────────────────────────────────
+    // Remove tags from contacts where their TTL (expiresInHours) has lapsed
+    await pruneExpiredTags();
+}
+
 // Initialize the scheduler
 function initScheduler() {
     console.log('Campaign Scheduler initialized. Checking every 60 seconds...');
@@ -442,7 +541,9 @@ function initScheduler() {
                     await checkThresholds(flowCount, planDetails.flowLimit, 'FlowBot Flows');
 
                     // Media Storage Quota (MB)
-                    const storageUsedMB = parseFloat(((user.mediaStorageUsed || 0) / (1024 * 1024)).toFixed(2));
+                    // Live sum of store and vCard files, not the old counter that only went up (plan bug 5.13)
+                    const storageUsedBytes = await require('./mediaQuota').quotaBytesUsed(user.id);
+                    const storageUsedMB = parseFloat((storageUsedBytes / (1024 * 1024)).toFixed(2));
                     await checkThresholds(storageUsedMB, planDetails.storageLimitMb, 'Storage (MB)');
 
                     // ── AI Tokens Quota ──────────────────────────────────────────────────
@@ -506,103 +607,9 @@ function initScheduler() {
             // (Plan expiry is now handled above, unconditionally before the linkedAdminId gate)
 
 
-            // ==========================================
-            // 3. ABANDONED CART RECOVERY (WaStore)
-            // ==========================================
-            try {
-                const WaOrder = require('../models/WaOrder');
-                const WaStore = require('../models/WaStore');
-                const axios = require('axios');
+            // Abandoned-cart reminders and tag expiry run in their own job (storeCartAndTags below):
+            // they used to sit here, behind the linked-admin and alert-template checks (plan bug 5.11).
 
-                // Find all pending orders older than 1 hour that haven't been reminded yet
-                // We fetch broadly and let per-store delayHours filter further below
-                const oneHourAgo = new Date(now.getTime() - (1 * 60 * 60 * 1000));
-
-                const abandonedOrders = await WaOrder.findAll({
-                    where: {
-                        status: 'pending',
-                        abandonedReminderSent: false,
-                        customerPhone: { [Op.not]: null },
-                        createdAt: { [Op.lte]: oneHourAgo }
-                    }
-                });
-
-                for (const order of abandonedOrders) {
-                    if (!order.customerPhone) continue;
-
-                    const store = await WaStore.findByPk(order.storeId);
-                    if (!store) continue;
-
-                    // ── Check per-store config ────────────────────────────────
-                    const cartConfig = store.abandonedCartConfig || {};
-                    if (!cartConfig.enabled) continue; // Store owner disabled it
-
-                    const delayHours = Math.max(1, parseInt(cartConfig.delayHours) || 2);
-                    const requiredMs = delayHours * 60 * 60 * 1000;
-                    const orderAge = now.getTime() - new Date(order.createdAt).getTime();
-                    if (orderAge < requiredMs) continue; // Not old enough yet per this store's setting
-
-                    const user = await User.findByPk(store.userId);
-                    const waCreds = user ? await require('../services/outbound/credentials').resolveCredentials(user.id) : null;
-                    if (user && waCreds) {
-                        let phone = order.customerPhone.replace(/\D/g, '');
-                        const storeUrl = process.env.FRONTEND_URL
-                            ? `${process.env.FRONTEND_URL}/store/${store.slug}`
-                            : `http://localhost:5173/store/${store.slug}`;
-
-                        try {
-                            // ── Only send if a WhatsApp template is configured ───
-                            if (!cartConfig.templateName) {
-                                console.log(`[ABANDONED CART] Skipping order ${order.orderNumber} — no template configured for store ${store.slug}`);
-                                continue;
-                            }
-
-                            const { sendWhatsAppAndLog } = require('./whatsappSender');
-                            await sendWhatsAppAndLog({
-                                userId: store.userId,
-                                source: 'store_cart',
-                                refs: { refType: 'order', refId: order.id },
-                                toPhone: phone,
-                                type: 'template',
-                                payload: {
-                                    messaging_product: 'whatsapp',
-                                    to: phone,
-                                    type: 'template',
-                                    template: {
-                                        name: cartConfig.templateName,
-                                        language: { code: 'en' },
-                                        components: [
-                                            {
-                                                type: 'body',
-                                                parameters: [
-                                                    { type: 'text', text: order.customerName || 'there' },
-                                                    { type: 'text', text: store.name },
-                                                    { type: 'text', text: storeUrl },
-                                                ]
-                                            }
-                                        ]
-                                    }
-                                },
-                                summaryBody: `Sent abandoned cart reminder: ${cartConfig.templateName}`
-                            });
-
-                            order.abandonedReminderSent = true;
-                            await order.save();
-                            const abnPrefix = store.invoiceConfig?.prefixAbandoned || 'ABN-';
-                            const abnNumber = order.orderNumber ? order.orderNumber.replace(/^(ORD|POS|ABN)-/i, abnPrefix) : order.orderNumber;
-                            console.log(`[ABANDONED CART] Sent template to ${phone} for cart ${abnNumber}`);
-                        } catch (err) {
-                            console.error(`[ABANDONED CART] Failed for ${phone}:`, err.response?.data || err.message);
-                        }
-                    }
-                }
-            } catch (cartErr) {
-                console.error('Scheduler Abandoned Cart error:', cartErr);
-            }
-
-            // ── AUTO-TAG EXPIRY PRUNING ──────────────────────────────────────────
-            // Remove tags from contacts where their TTL (expiresInHours) has lapsed
-            await pruneExpiredTags();
 
             // ==========================================
             // 4. INACTIVE USER LOGIN REMINDERS
@@ -684,6 +691,9 @@ function initScheduler() {
             throw err;
         }
     }); // Check every 10 mins
+
+    // ── STORE CART REMINDERS + TAG EXPIRY (every 10 mins, all accounts; plan bug 5.11) ──
+    every('storeCartAndTags', 'Cart reminders & tag expiry', 10 * 60 * 1000, runCartRemindersAndTagExpiry);
 
     // ==========================================
     // 🚨 TRIAL EXPIRY ADMIN NOTIFICATIONS (Runs every 12 hours)
@@ -789,4 +799,4 @@ function initScheduler() {
         reconcile.run().catch(rethrow('[OUTBOUND] Reconcile error:')));
 }
 
-module.exports = { initScheduler };
+module.exports = { initScheduler, runCartRemindersAndTagExpiry };

@@ -13,7 +13,7 @@ router.use(auth);
 // Sources that count toward the plan storage quota (must match DB ENUM exactly)
 const QUOTA_SOURCES = ['wastore', 'vcard'];
 // Frontend sends 'restricted' as the access mode, but DB only knows wastore/vcard
-const RESTRICTED_SOURCES = ['wastore', 'vcard'];
+const { RESTRICTED_SOURCES, quotaBytesUsed } = require('../utils/mediaQuota');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GET /api/media/usage — Returns two separate usage stats:
@@ -31,12 +31,7 @@ router.get('/usage', async (req, res) => {
         const userPlan = await resolvePlanForUser(user);
 
         // Sum sizeBytes from MediaFile for quota-tracked sources (wastore + vcard)
-        const restrictedResult = await MediaFile.findOne({
-            where: { userId: req.user.id, source: { [Op.in]: RESTRICTED_SOURCES } },
-            attributes: [[fn('SUM', col('sizeBytes')), 'total']],
-            raw: true
-        });
-        const restrictedBytes = Number(restrictedResult?.total || 0);
+        const restrictedBytes = await quotaBytesUsed(req.user.id);
 
         // Sum sizeBytes for general uploads (gallery)
         const generalResult = await MediaFile.findOne({

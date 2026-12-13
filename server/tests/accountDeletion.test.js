@@ -27,7 +27,19 @@ jest.mock('../models/Invoice', () => ({
 }));
 jest.mock('../models/Ticket', () => ({ destroy: async ({ where }) => { mockTicketsDestroyed.push(where.userId); } }));
 
-jest.mock('../config/database', () => ({ sequelize: { query: async (sql) => { mockQueries.push(sql); } } }));
+const mockFailing = new Set(); // SQL prefixes that throw, to test that one failing step doesn't stop the rest
+jest.mock('../config/database', () => ({
+    sequelize: {
+        QueryTypes: { SELECT: 'SELECT' },
+        transaction: async (fn) => fn('tx'),
+        query: async (sql) => {
+            mockQueries.push(sql);
+            for (const p of mockFailing) if (sql.startsWith(p)) throw new Error('boom');
+            if (sql.startsWith('SELECT id FROM "WaStores"')) return [{ id: 'store-1' }, { id: 'store-2' }];
+            return [[], { rowCount: 0 }];
+        },
+    },
+}));
 jest.mock('../models/User', () => ({
     findAll: async ({ where }) => mockUsers.filter((u) => {
         const { Op } = require('sequelize');
@@ -52,6 +64,7 @@ const user = (over = {}) => ({
 
 beforeEach(() => {
     for (const a of [mockUsers, mockQueries, mockDeletedFiles, mockMedia, mockTxns, mockInvoices, mockTicketsDestroyed]) a.length = 0;
+    mockFailing.clear();
 });
 
 test('request schedules deletion 90 days out; cancel clears it', async () => {
@@ -193,4 +206,39 @@ test('a released account is still anonymised after 8 years; an anonymised one is
     expect(await AccountDeletion.anonymiseExpiredAccounts()).toBe(1);
     expect(released).toMatchObject({ name: 'Deleted user', email: 'deleted-r1@deleted.invalid' });
     expect(done.save).not.toHaveBeenCalled();
+});
+
+// Plan bug 5.2: a query against a column that doesn't exist hid every later step, so contacts, flows and
+// stores of deleted accounts stayed behind (1,645 contacts on production, cleaned by hand on 12 Dec 2026).
+describe('purge removes everything the account owns', () => {
+    // Models this file doesn't mock can't load here, so their steps log an error: expected in this test.
+    let err;
+    beforeEach(() => { err = jest.spyOn(console, 'error').mockImplementation(() => {}); });
+    afterEach(() => err.mockRestore());
+
+    test('stores go with all their rows, children before the store row', async () => {
+        await AccountDeletion.purgeUser(user({ id: 'shop' }));
+        const del = mockQueries.filter((q) => q.startsWith('DELETE FROM "W') || q.startsWith('DELETE FROM "StoreCustomers"'));
+        expect(del.map((q) => q.match(/DELETE FROM "(\w+)"/)[1])).toEqual(
+            ['WaOrders', 'WaQuotations', 'StoreCustomers', 'WaStoreCoupons', 'WaProducts', 'WaCategories', 'WaStores']);
+    });
+
+    test('no query against tables or columns that do not exist; flow states go before contacts and flows', async () => {
+        await AccountDeletion.purgeUser(user({ id: 'bot' }));
+        expect(mockQueries.some((q) => /ContactMessages/.test(q))).toBe(false);
+        const states = mockQueries.find((q) => q.startsWith('DELETE FROM "ContactFlowStates"'));
+        expect(states).toMatch(/"contactId" IN \(SELECT id FROM "Contacts"/);
+        expect(states).toMatch(/OR "flowId" IN \(SELECT id FROM "Flows"/);
+    });
+
+    test('a failing step is logged by name and the other steps still run', async () => {
+        mockFailing.add('DELETE FROM "ChatMessages"');
+        const u = user({ id: 'half' });
+        await AccountDeletion.purgeUser(u);
+        expect(mockQueries.some((q) => q.startsWith('DELETE FROM "ContactFlowStates"'))).toBe(true);
+        expect(mockQueries.some((q) => q.startsWith('DELETE FROM "WaStores"'))).toBe(true);
+        expect(err.mock.calls.map((c) => c[0]).join('\n')).toMatch(/Chat messages of half not deleted: boom/);
+        expect(err.mock.calls.map((c) => c[0]).join('\n')).toMatch(/half finished with \d+ part\(s\) not deleted: Chat messages, /);
+        expect(u.status).toBe('deleted');
+    });
 });

@@ -30,6 +30,24 @@ class FlowRunner {
             return;
         }
 
+        // A resumed run (the contact answered a paused step) carries on the run's open log, so it is
+        // finished as completed when the flow ends. Each resume used to start with no log, so runs that
+        // paused once stayed "triggered" for ever (plan bug 5.9).
+        if (startingNodeId && !this.currentLogId && contactId) {
+            try {
+                const open = await FlowExecutionLog.findOne({
+                    where: { flowId: flow.id, contactId, status: 'triggered' },
+                    order: [['createdAt', 'DESC']]
+                });
+                if (open) {
+                    this.currentLogId = open.id;
+                    this.nodesExecuted = open.nodesExecuted || 0;
+                }
+            } catch (logErr) {
+                console.error('[FLOW RUNNER] Failed to find the execution log to resume:', logErr.message);
+            }
+        }
+
         // Log execution start for fresh triggers (not resumes)
         if (!startingNodeId && !this.currentLogId) {
             try {
@@ -388,20 +406,15 @@ class FlowRunner {
                     if (assignedTo && assignedTo !== 'unassigned') {
                         conversation.assignedTo = assignedTo;
                     }
+                    // The handoff note goes into the conversation's notes (shown in the inbox side panel).
+                    // It used to be written to Messages, the campaigns table, as a bogus campaign (plan bug 5.10).
+                    if (internalNote) {
+                        const line = `Bot handoff: ${String(internalNote).trim()}`;
+                        conversation.notes = conversation.notes ? `${conversation.notes}\n\n${line}` : line;
+                    }
                     await conversation.save();
 
                     // Notify frontend socket about the assignment/handoff
-                    if (internalNote) {
-                        const Message = require('../models/Message');
-                        await Message.create({
-                            conversationId: conversation.id,
-                            direction: 'internal',
-                            type: 'text',
-                            body: `[System Note]: ${internalNote}`,
-                            status: 'read',
-                            timestamp: new Date()
-                        });
-                    }
                     
                     const { getIo } = require('../socket');
                     getIo().to(this.userId).emit('conversation_status_update', {
@@ -836,6 +849,8 @@ class FlowRunner {
             }
         } else {
             console.log('[FLOW RUNNER] Flow paused, waiting for user input.');
+            // Keep the step count so far on the open log; the resumed run adds to it (plan bug 5.9)
+            await this._saveProgress();
         }
     }
 
@@ -1105,6 +1120,16 @@ class FlowRunner {
             console.error('[FLOW RUNNER] Network dispatch failed:', err);
         }
     }
+    /** Record the steps run so far on the open execution log (when the flow pauses). */
+    async _saveProgress() {
+        if (!this.currentLogId) return;
+        try {
+            await FlowExecutionLog.update({ nodesExecuted: this.nodesExecuted }, { where: { id: this.currentLogId, status: 'triggered' } });
+        } catch (err) {
+            console.error('[FLOW RUNNER] Failed to save execution progress:', err.message);
+        }
+    }
+
     /**
      * Finalize the execution log with status and node count.
      * @param {'completed'|'dropped'} status

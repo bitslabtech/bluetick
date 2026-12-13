@@ -469,7 +469,8 @@ async function handleIncoming({ ownerId, settings, call: c, contactName }) {
 
     const [conv] = await findOrCreateRow(Conversation, {
         where: { phoneNumber: phone, userId: ownerId },
-        defaults: { userId: ownerId, phoneNumber: phone, contactName: contactName || phone, status: 'open', unreadCount: 0 },
+        // (no "status": Conversations has no such column; it was silently dropped, plan bug 5.14)
+        defaults: { userId: ownerId, phoneNumber: phone, contactName: contactName || phone, unreadCount: 0 },
     });
 
     const record = (status, endReason) => Call.create({

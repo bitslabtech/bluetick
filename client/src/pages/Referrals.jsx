@@ -55,7 +55,9 @@ const Referrals = () => {
                     // Fetch status just in case it updated
                     try {
                         const meRes = await axios.get(`${import.meta.env.VITE_API_URL}/api/auth/me`);
-                        setPartnerData({ status: meRes.data.user.techPartnerStatus });
+                        // /api/auth/me returns the user itself, not { user } (plan bug 5.18: this always threw)
+                        const me = meRes.data?.user || meRes.data;
+                        if (me?.techPartnerStatus) setPartnerData({ status: me.techPartnerStatus });
                     } catch (e) { }
                 }
             } catch (err) {

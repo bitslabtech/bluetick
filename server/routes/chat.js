@@ -2,6 +2,7 @@ const express = require('express');
 const { buildTemplateData } = require('../utils/inboxRecord');
 const router = express.Router();
 const { Op } = require('sequelize');
+const { phoneVariants } = require('../utils/normalizePhone');
 const Conversation = require('../models/Conversation');
 const ChatMessage = require('../models/ChatMessage');
 const { loadHistory } = require('../services/chatHistory');
@@ -754,13 +755,18 @@ router.patch('/conversations/:id/bot-status', async (req, res) => {
             
             // If taking over (pausing bot), clear any active FlowBuilder context
             if (req.body.botStatus === 'paused') {
+                // ContactFlowStates are keyed by contactId only. This used to delete by userId and
+                // contactWaId, columns that don't exist, so the flow never reset (plan bug 5.5).
                 try {
-                    await ContactFlowState.destroy({
-                        where: {
-                            userId: ownerId,
-                            contactWaId: conversation.phoneNumber
-                        }
+                    const contacts = await Contact.findAll({
+                        where: { userId: ownerId, phone: { [Op.in]: phoneVariants(conversation.phoneNumber) } },
+                        attributes: ['id']
                     });
+                    if (contacts.length) {
+                        await ContactFlowState.destroy({ where: { contactId: { [Op.in]: contacts.map(c => c.id) } } });
+                        try { getIo().to(ownerId).emit('conversation_flow_state', { conversationId: conversation.id, inFlow: false }); }
+                        catch (_e) { /* socket optional */ }
+                    }
                 } catch (flowErr) {
                     console.error('[CHAT] Error clearing flow state on takeover:', flowErr.message);
                 }

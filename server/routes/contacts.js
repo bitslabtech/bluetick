@@ -365,11 +365,22 @@ router.get('/', async (req, res) => {
             offset: offset
         });
 
+        // Account-wide counts for the stat cards (whatever the filter). The page used to count the
+        // contacts on the current page only, so "Not on WhatsApp" and "Opted Out" were wrong (plan bug 5.15).
+        const [statusRows] = await sequelize.query(
+            `SELECT COUNT(*)::int AS total,
+                    (COUNT(*) FILTER (WHERE "status" = 'Not on WhatsApp'))::int AS "notOnWhatsApp",
+                    (COUNT(*) FILTER (WHERE "status" = 'Opted Out'))::int AS "optedOut"
+               FROM "${Contact.getTableName()}" WHERE "userId" = :userId`,
+            { replacements: { userId: req.user.id } }
+        );
+
         res.json({
             contacts: applyPrivacyMask(rows, req.user),
             total: count,
             totalPages: Math.ceil(count / limitNum),
-            currentPage: pageNum
+            currentPage: pageNum,
+            statusCounts: statusRows[0] || { total: 0, notOnWhatsApp: 0, optedOut: 0 }
         });
     } catch (err) {
         res.status(500).json({ error: err.message });
