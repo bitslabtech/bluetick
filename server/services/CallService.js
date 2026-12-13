@@ -510,6 +510,7 @@ async function handleIncoming({ ownerId, settings, call: c, contactName }) {
         contactName: conv.contactName || contactName, status: 'ringing', sdpOffer: sdp,
         ringStage: stage, ringTargets: targets, stage2At: stage === 2 ? new Date() : null,
     });
+    wakeSweep();
     emit(`team_${ownerId}`, 'call_update', publicCall(row));
     await ring(row, targets);
 }
@@ -591,11 +592,17 @@ async function advanceToStageTwo(call, settings) {
 
 /** Runs every few seconds: stage-2 fallback and the no-answer timeout. Safe to run on many instances. */
 async function sweep() {
-    const ringing = await Call.findAll({ where: { status: 'ringing' } });
+    // Not the SDP offer (large text the sweep never reads); each account's Settings read once per sweep
+    const ringing = await Call.findAll({ where: { status: 'ringing' }, attributes: { exclude: ['sdpOffer'] } });
+    lastSweepFoundRinging = ringing.length > 0;
+    const settingsByUser = new Map();
     for (const call of ringing) {
         try {
             const ageSec = (Date.now() - new Date(call.startedAt).getTime()) / 1000;
-            const settings = await Settings.findOne({ where: { userId: call.userId } });
+            if (!settingsByUser.has(call.userId)) {
+                settingsByUser.set(call.userId, await Settings.findOne({ where: { userId: call.userId } }));
+            }
+            const settings = settingsByUser.get(call.userId);
             if (!settings) continue;
             if (ageSec >= RING_TIMEOUT_SEC) {
                 await finish(call, 'missed', 'no_answer', { settings, rejectAtMeta: true, autoMessage: 'missedCallMessage' });
@@ -608,10 +615,26 @@ async function sweep() {
     }
 }
 
+// The timer ticks every 4 s, but while no call is ringing it reads the database only every 30 s
+// (plan section 4: it was every 4 s, about 21,600 queries a day with no calls at all). A call that
+// starts ringing in this process wakes it at once. One that starts on another instance is picked up
+// within 30 s; that instance's own sweep handles it at the 4 s pace meanwhile.
+const SWEEP_TICK_MS = 4000;
+const IDLE_SWEEP_MS = 30 * 1000;
+let lastSweepFoundRinging = true; // first tick always reads (calls left ringing by a restart)
+let lastSweepAt = 0;
+function wakeSweep() { lastSweepFoundRinging = true; }
+async function sweepTick(now = Date.now()) {
+    if (!lastSweepFoundRinging && now - lastSweepAt < IDLE_SWEEP_MS) return false;
+    lastSweepAt = now;
+    await sweep();
+    return true;
+}
+
 let sweepTimer = null;
 function startSweep() {
     if (sweepTimer) return;
-    sweepTimer = setInterval(() => sweep().catch((e) => console.error('[CALL] sweep failed:', e.message)), 4000);
+    sweepTimer = setInterval(() => sweepTick().catch((e) => console.error('[CALL] sweep failed:', e.message)), SWEEP_TICK_MS);
     sweepTimer.unref?.();
     log('call sweep started');
 }
@@ -629,6 +652,8 @@ module.exports = {
     decline,
     hangup,
     sweep,
+    sweepTick,
+    wakeSweep,
     startSweep,
     publicCall,
     logCallEvent,

@@ -641,11 +641,16 @@ Each phase ships separately: staging first, then production. `cd server && npm t
 - **Batch 1 (staging `4efac9e` 13 Dec, checked: health ok, superadmin and view-as pages 200, counters read; production `6500af7` 13 Dec ~13:55 UTC, ready ok, signed-in pages 200):** steps 1 and 2.
   - Login check: 19 columns instead of 65, cached 5 s per user (`server/utils/authUserCache.js`), cleared by User model hooks (also after commit). `AUTH_USER_CACHE_MS=0` turns it off.
   - `ensureRow`: the counter row is incremented first; the month's ledger is counted only when the row is missing.
-- **Batch 2 (written 13 Dec, not deployed):** steps 3 to 5, first part.
+- **Batch 2 (staging `a356927`; production `4e2c38a` 13 Dec ~14:14 UTC; real message 14:15 UTC arrived in the inbox, reply went sent → read through the webhook):** steps 3 to 5, first part.
   - Send guard: connected API numbers kept in memory (`server/utils/apiNumberGuard.js`, reloaded every minute and on any User change) instead of a `regexp_replace` scan of Users per send.
   - Webhook: Settings, User and each MessageLog loaded once per event and shared; the inbound limit check uses the sender's 30 s limit cache.
   - Campaign sender: updates the log it created instead of reading it back.
   - Left for a later batch: batching campaign writes per 100 recipients, and the conversation update per send.
+- **Batch 3 (staging `121e5d0` 13 Dec; jobs ran clean at 14:33 UTC: expiry & quota 144 ms, cart 56 ms, add-on expiry 12 runs; not on production):** step 6, jobs.
+  - Expiry & quota job: usage for all accounts in one grouped query per table (`server/utils/quotaUsage.js`), plans looked up once per run, only the needed user columns. Still every 10 minutes.
+  - Cart reminders: each store and owner read once per run.
+  - Add-on expiry: only the columns it uses (no `config` JSON, no long descriptions).
+  - Call sweep: reads the database every 30 s while nothing rings (was every 4 s); a new call wakes it; no `sdpOffer`; Settings once per account per sweep.
 
 ### Phase 4: API and screen traffic (sections 3.2, 3.3, 7.3) · Risk: medium
 - **Storefront endpoints:** about 10 client files and 1 server file [Est]. The old endpoint stays one release.
