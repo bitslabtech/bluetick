@@ -518,11 +518,17 @@ The plan replaces the audit's sections 4, 6 and 7. The audit's line numbers have
   - open a store page on its custom domain.
 - **Rollback:** know how to redeploy the previous version in Coolify, and how long it takes.
 
-### E. "Before" numbers (right before the first optimisation deploy to production)
+### E. "Before" numbers — ✅ baseline taken 13 Dec 03:13 UTC (before promoting `e45a2da`)
 - File: `server/scripts/db-reports/before-stats.sql`. Paste it into `psql` on production and save all the output to a text file. Same read-only rules as C; query texts have every value replaced by `$1`.
-- Run it again after each phase, so we can compare.
+- **Baseline saved:** `server/scripts/db-reports/results/before-stats-2026-12-13-baseline.txt`, about 21 hours of counting. Database 108 MB; 649 distinct queries, 126,227 calls, 58.4 s in total.
+  - Slowest: the usage-report summary queries (3 versions, 129 runs each, 28–65 ms each, about 20 s in total) → Phase 3.
+  - Most rows read by whole-table scans: `MessageLogs` 403M, `Contacts` 341M, `ChatMessages` 256M, `Conversations` 163M → Phase 2 indexes.
+  - Most frequent: call polling 19,112 calls; `Users` read by whole-table scan 1.56M times.
+  - About 330 of the calls per start-up are `sequelize.sync` reading the structure; they stop once production runs `DB_SCHEMA_MODE=migrations`.
+  - `ChatMessages` has only 18,863 rows, so the column change in `0002` takes about a second on production.
+- **Run it again after each phase** and paste the output into the session [Database stats tracker: compare each phase](#local_d274409c-0645-4e71-b212-c532cc07acdf), which compares it with the baseline. Don't run `pg_stat_statements_reset()` in between.
 
-### F. Versioned migrations (Phase 0 step 1) — written, not yet deployed
+### F. Versioned migrations (Phase 0 step 1) — on staging (`e45a2da`), not yet in production
 **What changed in the code**
 - Database structure changes are now numbered files in `server/migrations`, run in order at start-up and recorded in a `SchemaMigrations` table. Only one server process runs them at a time.
 - **Where things are:**
@@ -544,12 +550,13 @@ The plan replaces the audit's sections 4, 6 and 7. The audit's line numbers have
 - **Nothing else changes yet.** `DB_SCHEMA_MODE` defaults to `sync`, so after the migrations the old start-up patches and automatic sync still run, exactly as today.
 
 **Your steps**
-1. Deploy to staging as usual. The API log should show `[MIGRATIONS] Running 4: …`, then `0000-baseline: existing database, recorded without changes`, possibly some `NOTICE: … not created` lines (see 2), then `Done`, then `Database synced.`.
-2. In the staging API container's terminal, run `npm run db:check-schema`. It should print **MATCH**. If it prints DIFFERENT, send me the output.
+1. ✅ (12 Dec) Deploy to staging as usual. The API log should show `[MIGRATIONS] Running 4: …`, then `0000-baseline: existing database, recorded without changes`, possibly some `NOTICE: … not created` lines (see 2), then `Done`, then `Database synced.`.
+2. ✅ (12 Dec) **MATCH** (1518 items): all four unique indexes were created on staging too. In the staging API container's terminal, run `npm run db:check-schema`. It should print **MATCH**. If it prints DIFFERENT, send me the output.
    - **A unique index listed as missing** (`contacts_user_id_phone_unique`, `conversations_user_id_phone_number_unique`, `settings_user_id_unique` or `user_addons_user_id_addon_id_unique`) means staging's test data has duplicates for it. That's expected, since staging wasn't cleaned, and isn't a problem with the deploy. If it's the only difference, treat it as MATCH and go on to step 3.
    - A skipped index won't retry by itself. It's created later, by a migration that runs after the duplicates are gone (on staging: after a clean-up, if you want one).
-3. Once it says MATCH: set `DB_SCHEMA_MODE=migrations` on staging and redeploy. The log then says `sequelize.sync() skipped`. Use the app for a day.
-4. Production: promoting staging to master runs the same four migrations there (still in `sync` mode). Expect one `NOTICE` line, for the conversations index, until the conversation merge has run. Take a Coolify backup first. Then run `npm run db:check-schema` in the production API container, and set `DB_SCHEMA_MODE=migrations` once it says MATCH.
+3. **← next.** Once it says MATCH: set `DB_SCHEMA_MODE=migrations` on staging and redeploy. The log then says `sequelize.sync() skipped`. Use the app for a day.
+4. **Restore point before promoting:** production Coolify backup **13 Dec 2026, 03:21 UTC** (7.84 MB, compressed; finished in 7 s), taken after the stats baseline and before `e45a2da` reached production. If anything breaks after the promotion, restore this one. Data written after 03:21 UTC would be lost by a restore, so first try redeploying the previous version.
+   Production: promoting staging to master runs the same four migrations there (still in `sync` mode). Expect one `NOTICE` line, for the conversations index, until the conversation merge has run. Take a Coolify backup first. Then run `npm run db:check-schema` in the production API container, and set `DB_SCHEMA_MODE=migrations` once it says MATCH.
 - From then on, every database change ships as a migration file (my job). `npm run db:migrate -- status` lists what has run.
 
 ### G. One browser check
