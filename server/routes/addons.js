@@ -73,7 +73,8 @@ router.get('/', async (req, res) => {
 router.get('/my', async (req, res) => {
     try {
         const ownerId = req.user.id;
-        const rows = await UserAddonModel.findAll({ where: { userId: ownerId }, include: [{ model: AddonModel }] });
+        // Not the per-account config (AI knowledge base, up to 100 KB): the list never returns it
+        const rows = await UserAddonModel.findAll({ where: { userId: ownerId }, attributes: { exclude: ['config'] }, include: [{ model: AddonModel }] });
         const now = new Date();
         const out = [];
         const liveIds = new Set();

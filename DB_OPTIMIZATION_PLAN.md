@@ -646,11 +646,15 @@ Each phase ships separately: staging first, then production. `cd server && npm t
   - Webhook: Settings, User and each MessageLog loaded once per event and shared; the inbound limit check uses the sender's 30 s limit cache.
   - Campaign sender: updates the log it created instead of reading it back.
   - Left for a later batch: batching campaign writes per 100 recipients, and the conversation update per send.
-- **Batch 3 (staging `121e5d0` 13 Dec; jobs ran clean at 14:33 UTC: expiry & quota 144 ms, cart 56 ms, add-on expiry 12 runs; not on production):** step 6, jobs.
+- **Batch 3 (staging `121e5d0` 13 Dec; jobs ran clean at 14:33 UTC: expiry & quota 144 ms, cart 56 ms, add-on expiry 12 runs; production `6f5e45c` 13 Dec ~14:52 UTC; health ok, jobs ran clean at 14:59 UTC: expiry & quota 295 ms, cart 222 ms, add-on expiry 11 runs):** step 6, jobs.
   - Expiry & quota job: usage for all accounts in one grouped query per table (`server/utils/quotaUsage.js`), plans looked up once per run, only the needed user columns. Still every 10 minutes.
   - Cart reminders: each store and owner read once per run.
   - Add-on expiry: only the columns it uses (no `config` JSON, no long descriptions).
   - Call sweep: reads the database every 30 s while nothing rings (was every 4 s); a new call wakes it; no `sdpOffer`; Settings once per account per sweep.
+- **Batch 4 (staging `ca93a48` 13 Dec; checked in view-as on real staging data: campaign list/details/live, store analytics, flow and vCard stats; not on production):** steps 7 and 8, first part.
+  - Columns: call history without `sdpOffer`; my add-ons without `config`; campaign list without `targetConfig`, the old `logs` JSON and the template body (and no unused COUNT); campaign details and live logs without `inboxPayload`.
+  - SQL totals: store analytics (KPIs, statuses, days; top products read only item lists), flow stats, vCard views per day. Checked against the old code on real Postgres: identical responses in 4 time zones.
+  - Left for later: flows list (the page shows node counts), templates, store list, AI token history, campaign chart buckets.
 
 ### Phase 4: API and screen traffic (sections 3.2, 3.3, 7.3) · Risk: medium
 - **Storefront endpoints:** about 10 client files and 1 server file [Est]. The old endpoint stays one release.

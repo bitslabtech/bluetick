@@ -53,37 +53,36 @@ router.get('/stats', auth, async (req, res) => {
         else start.setDate(now.getDate() - 30); // default 30d
         start.setHours(0, 0, 0, 0);
 
-        // Get all flows for user
+        // Totals in SQL (plan section 2, Phase 3). Before 13 Dec 2026 every flow (with its full node and
+        // edge JSON) and every run log in the range (all columns) were loaded and counted in code.
+        // Same figures; days are UTC calendar days, as toISOString gave.
         const allFlows = await Flow.findAll({
             where: { userId },
-            order: [['createdAt', 'DESC']]
-        });
-
-        // Get all execution logs in range
-        const logs = await FlowExecutionLog.findAll({
-            where: {
-                userId,
-                createdAt: { [Op.between]: [start, now] }
-            },
+            attributes: ['id', 'name', 'triggerKeyword', 'isAny', 'isActive', 'createdAt',
+                [sequelize.literal(`CASE WHEN json_typeof("nodes") = 'array' THEN json_array_length("nodes") ELSE 0 END`), 'nodeCount']],
+            order: [['createdAt', 'DESC']],
             raw: true
         });
+        const span = { userId, start, now };
+        const inRange = `"userId" = :userId AND "createdAt" BETWEEN :start AND :now`;
+        const perFlowRows = await sequelize.query(`
+            SELECT "flowId", COUNT(*)::int AS "triggered",
+                   COUNT(*) FILTER (WHERE "status" = 'completed')::int AS "completed",
+                   COUNT(*) FILTER (WHERE "status" = 'dropped')::int AS "dropped",
+                   COUNT(DISTINCT "contactId")::int AS "uniqueContacts",
+                   COALESCE(SUM(COALESCE("nodesExecuted", 0)), 0)::int AS "nodesSum",
+                   MAX("createdAt") AS "lastTriggered"
+              FROM "FlowExecutionLogs" WHERE ${inRange} GROUP BY "flowId"`,
+            { replacements: span, type: sequelize.QueryTypes.SELECT });
+        const perFlow = Object.fromEntries(perFlowRows.map(r => [r.flowId, r]));
 
         // Build per-flow stats
         const flowStats = allFlows.map(flow => {
-            const flowLogs = logs.filter(l => l.flowId === flow.id);
-            const triggered = flowLogs.length;
-            const completed = flowLogs.filter(l => l.status === 'completed').length;
-            const dropped = flowLogs.filter(l => l.status === 'dropped').length;
-            const uniqueContacts = new Set(flowLogs.filter(l => l.contactId).map(l => l.contactId)).size;
+            const st = perFlow[flow.id] || {};
+            const triggered = st.triggered || 0;
+            const completed = st.completed || 0;
             const completionRate = triggered > 0 ? Math.round((completed / triggered) * 100) : 0;
-            const avgNodes = triggered > 0
-                ? Math.round(flowLogs.reduce((s, l) => s + (l.nodesExecuted || 0), 0) / triggered)
-                : 0;
-
-            // Last triggered timestamp
-            const lastTriggered = flowLogs.length > 0
-                ? flowLogs.reduce((latest, l) => new Date(l.createdAt) > new Date(latest) ? l.createdAt : latest, flowLogs[0].createdAt)
-                : null;
+            const avgNodes = triggered > 0 ? Math.round((st.nodesSum || 0) / triggered) : 0;
 
             return {
                 id: flow.id,
@@ -91,24 +90,28 @@ router.get('/stats', auth, async (req, res) => {
                 triggerKeyword: flow.triggerKeyword,
                 isAny: flow.isAny,
                 isActive: flow.isActive,
-                nodeCount: (flow.nodes || []).length,
+                nodeCount: Number(flow.nodeCount) || 0,
                 createdAt: flow.createdAt,
                 // Analytics
                 triggered,
                 completed,
-                dropped,
-                uniqueContacts,
+                dropped: st.dropped || 0,
+                uniqueContacts: st.uniqueContacts || 0,
                 completionRate,
                 avgNodes,
-                lastTriggered
+                lastTriggered: st.lastTriggered || null
             };
         });
 
-        // Aggregate summary
-        const totalTriggers = logs.length;
-        const totalCompleted = logs.filter(l => l.status === 'completed').length;
-        const totalDropped = logs.filter(l => l.status === 'dropped').length;
-        const totalUniqueContacts = new Set(logs.filter(l => l.contactId).map(l => l.contactId)).size;
+        // Aggregate summary (every run log of the account in the range, as before)
+        const [tot] = await sequelize.query(`
+            SELECT COUNT(*)::int AS "totalTriggers",
+                   COUNT(*) FILTER (WHERE "status" = 'completed')::int AS "totalCompleted",
+                   COUNT(*) FILTER (WHERE "status" = 'dropped')::int AS "totalDropped",
+                   COUNT(DISTINCT "contactId")::int AS "totalUniqueContacts"
+              FROM "FlowExecutionLogs" WHERE ${inRange}`,
+            { replacements: span, type: sequelize.QueryTypes.SELECT });
+        const { totalTriggers, totalCompleted, totalDropped, totalUniqueContacts } = tot;
         const overallCompletionRate = totalTriggers > 0 ? Math.round((totalCompleted / totalTriggers) * 100) : 0;
         const activeFlowsCount = allFlows.filter(f => f.isActive).length;
 
@@ -126,11 +129,15 @@ router.get('/stats', auth, async (req, res) => {
                 completed: 0
             };
         }
-        for (const log of logs) {
-            const key = new Date(log.createdAt).toISOString().split('T')[0];
-            if (dailyMap[key]) {
-                dailyMap[key].triggers++;
-                if (log.status === 'completed') dailyMap[key].completed++;
+        const dayRows = await sequelize.query(`
+            SELECT to_char("createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS "day", COUNT(*)::int AS "triggers",
+                   COUNT(*) FILTER (WHERE "status" = 'completed')::int AS "completed"
+              FROM "FlowExecutionLogs" WHERE ${inRange} GROUP BY 1`,
+            { replacements: span, type: sequelize.QueryTypes.SELECT });
+        for (const r of dayRows) {
+            if (dailyMap[r.day]) {
+                dailyMap[r.day].triggers += r.triggers;
+                dailyMap[r.day].completed += r.completed;
             }
         }
         const dailyData = Object.values(dailyMap);

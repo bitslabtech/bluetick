@@ -200,6 +200,7 @@ router.get('/:id/live', async (req, res) => {
             }),
             MessageLog.findAll({
                 where: { campaignId: message.id, updatedAt: { [Op.gt]: since } },
+                attributes: { exclude: ['inboxPayload'] }, // the rendered inbox card: never shown here
                 order: [['createdAt', 'DESC']],
                 limit: LIVE_MAX_ROWS + 1
             })
@@ -236,6 +237,7 @@ router.get('/:id', async (req, res) => {
         const requestStartedAt = Date.now(); // the page's first "since" for live updates
         const message = await Message.findOne({
             where: { id: req.params.id, userId: req.user.id },
+            attributes: { exclude: ['logs'] }, // old JSON column; the response's logs come from MessageLogs below
             include: [{ model: Template }]
         });
         if (!message) return res.status(404).json({ error: 'Campaign not found' });
@@ -252,6 +254,7 @@ router.get('/:id', async (req, res) => {
 
         const { count: totalLogs, rows: logs } = await MessageLog.findAndCountAll({
             where: { campaignId: message.id },
+            attributes: { exclude: ['inboxPayload'] }, // the rendered inbox card (large): the page never shows it
             order: [['createdAt', 'DESC']],
             limit,
             offset
@@ -318,10 +321,13 @@ router.get('/', async (req, res) => {
         const limit = parseInt(req.query.limit) || 1000;
         const offset = (page - 1) * limit;
 
-        const { count, rows: messages } = await Message.findAndCountAll({
+        // The list shows the name, template name, status, dates and counts: not the recipient list
+        // (targetConfig), the old logs JSON or the template body. No total COUNT: nothing used it.
+        const messages = await Message.findAll({
             where: { userId: req.user.id },
+            attributes: { exclude: ['targetConfig', 'logs'] },
             include: [
-                { model: Template }
+                { model: Template, attributes: ['id', 'name', 'language', 'category'] }
             ],
             order: [['createdAt', 'DESC']],
             limit,
