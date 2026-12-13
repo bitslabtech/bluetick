@@ -659,7 +659,7 @@ Each phase ships separately: staging first, then production. `cd server && npm t
   - Bulk tag (one UPDATE, contacts that already have the tag untouched); label rename/delete (one UPDATE per table instead of reading every contact and conversation); bulk order status (one UPDATE ... RETURNING, notifications only for orders that changed); category reorder and delete gap-closing (one CASE UPDATE, only moved rows); plan expiry (one guarded UPDATE; CRM tag follow-up only for accounts it flipped).
   - Checked against the old code on real Postgres: same rows and same replies in 11 cases; expiry leaves an account renewed meanwhile alone.
   - Left for later: campaign writes per 100 recipients, product import slugs, template sync.
-- **Batch 6 (written 13 Dec, not deployed):** sections 3.6, 3.7 and the rest of 7.1/7.2.
+- **Batch 6 (staging `b662ddf` 13 Dec; checked on staging: status, public settings, settings, plans, invoice config 200; product import of 2 same-name rows got distinct slugs, then deleted; template sync and campaigns not testable on staging (no WhatsApp connected); not on production):** sections 3.6, 3.7 and the rest of 7.1/7.2.
   - Plans in memory (`server/utils/planCache.js`): loaded once, kept 60 s, cleared by any Plan change; callers get their own copies. `PLAN_CACHE_MS=0` turns it off.
   - System config: 22 read-only readers (AI cost multipliers, `/api/system/status`, public settings, landing chat, Google import, rate card) use the cached copy; admin saves and the admin settings read still read fresh.
   - Template sync reads the account's templates once instead of one lookup per Meta template; product import checks slugs in memory instead of one query per try.
