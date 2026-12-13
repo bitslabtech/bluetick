@@ -651,6 +651,10 @@ Each phase ships separately: staging first, then production. `cd server && npm t
   - Cart reminders: each store and owner read once per run.
   - Add-on expiry: only the columns it uses (no `config` JSON, no long descriptions).
   - Call sweep: reads the database every 30 s while nothing rings (was every 4 s); a new call wakes it; no `sdpOffer`; Settings once per account per sweep.
+- **Batch 4 (written 13 Dec, not deployed):** steps 7 and 8, first part.
+  - Columns: call history without `sdpOffer`; my add-ons without `config`; campaign list without `targetConfig`, the old `logs` JSON and the template body (and no unused COUNT); campaign details and live logs without `inboxPayload`.
+  - SQL totals: store analytics (KPIs, statuses, days; top products read only item lists), flow stats, vCard views per day. Checked against the old code on real Postgres: identical responses in 4 time zones.
+  - Left for later: flows list (the page shows node counts), templates, store list, AI token history, campaign chart buckets.
 
 ### Phase 4: API and screen traffic (sections 3.2, 3.3, 7.3) · Risk: medium
 - **Storefront endpoints:** about 10 client files and 1 server file [Est]. The old endpoint stays one release.

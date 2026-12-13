@@ -3473,30 +3473,41 @@ router.get('/:storeId/analytics', auth, async (req, res) => {
             createdAt: { [Op.between]: [from, to] }
         };
 
-        // --- KPI Summary ---
-        // UX-4 FIX: Hard limit of 5000 orders per analytics call to prevent OOM.
-        const allOrders = await WaOrder.findAll({ where: whereClause, limit: 5000, order: [['createdAt', 'ASC']] });
-        const totalOrders = allOrders.length;
-        // DATA-3 FIX: Only count non-cancelled orders toward revenue (cancelled orders were
-        // never fulfilled, so counting them inflates revenue figures).
-        const revenueOrders = allOrders.filter(o => o.status !== 'cancelled');
-        // #14 — Use order.total (what customer actually paid incl. tax), not subtotal
-        const totalRevenue = revenueOrders.reduce((sum, o) => sum + parseFloat(o.total || o.subtotal || 0), 0);
-        const avgOrderValue = revenueOrders.length > 0 ? totalRevenue / revenueOrders.length : 0;
+        // --- KPI summary, status counts and daily trend: totals in SQL (plan section 2, Phase 3) ---
+        // Before 13 Dec 2026 up to 5,000 full orders were loaded and added up in code. Same rules:
+        // revenue counts what the customer paid (total, else subtotal; DATA-3: cancelled excluded,
+        // #14: total incl. tax); days are UTC calendar days, as toISOString gave.
+        const range = { storeId: store.id, from, to };
+        const [kpi] = await sequelize.query(`
+            SELECT COUNT(*)::int AS "totalOrders",
+                   COUNT(*) FILTER (WHERE "status" <> 'cancelled')::int AS "revenueOrders",
+                   COALESCE(SUM(COALESCE("total", "subtotal", 0)) FILTER (WHERE "status" <> 'cancelled'), 0)::text AS "totalRevenue"
+              FROM "WaOrders"
+             WHERE "storeId" = :storeId AND "createdAt" BETWEEN :from AND :to`,
+            { replacements: range, type: sequelize.QueryTypes.SELECT });
+        const totalOrders = kpi.totalOrders;
+        const totalRevenue = parseFloat(kpi.totalRevenue);
+        const avgOrderValue = kpi.revenueOrders > 0 ? totalRevenue / kpi.revenueOrders : 0;
 
         // Status counts
         const statusCounts = { pending: 0, confirmed: 0, processing: 0, shipped: 0, delivered: 0, cancelled: 0 };
-        allOrders.forEach(o => { if (statusCounts[o.status] !== undefined) statusCounts[o.status]++; });
+        const statusRows = await sequelize.query(`
+            SELECT "status"::text AS "status", COUNT(*)::int AS "n" FROM "WaOrders"
+             WHERE "storeId" = :storeId AND "createdAt" BETWEEN :from AND :to
+             GROUP BY "status"`,
+            { replacements: range, type: sequelize.QueryTypes.SELECT });
+        statusRows.forEach(r => { if (statusCounts[r.status] !== undefined) statusCounts[r.status] = r.n; });
 
-        // --- Daily Trend (orders count + revenue per day) ---
+        // --- Daily Trend (orders count + revenue per day, cancelled excluded) ---
+        const dayRows = await sequelize.query(`
+            SELECT to_char("createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS "date",
+                   COUNT(*)::int AS "orders", SUM(COALESCE("total", "subtotal", 0))::text AS "revenue"
+              FROM "WaOrders"
+             WHERE "storeId" = :storeId AND "createdAt" BETWEEN :from AND :to AND "status" <> 'cancelled'
+             GROUP BY 1`,
+            { replacements: range, type: sequelize.QueryTypes.SELECT });
         const dailyMap = {};
-        revenueOrders.forEach(order => {
-            const day = new Date(order.createdAt).toISOString().slice(0, 10);
-            if (!dailyMap[day]) dailyMap[day] = { date: day, orders: 0, revenue: 0 };
-            dailyMap[day].orders++;
-            // #14 — daily revenue also uses total; cancelled excluded (DATA-3)
-            dailyMap[day].revenue = parseFloat((dailyMap[day].revenue + parseFloat(order.total || order.subtotal || 0)).toFixed(2));
-        });
+        dayRows.forEach(r => { dailyMap[r.date] = { date: r.date, orders: r.orders, revenue: parseFloat(parseFloat(r.revenue).toFixed(2)) }; });
 
         // Fill in missing dates in range
         const dailyTrend = [];
@@ -3506,6 +3517,11 @@ router.get('/:storeId/analytics', auth, async (req, res) => {
             dailyTrend.push(dailyMap[key] || { date: key, orders: 0, revenue: 0 });
             cursor.setDate(cursor.getDate() + 1);
         }
+
+        // Top products read the item lists only (not the whole order), still capped at 5,000 orders (UX-4)
+        const allOrders = await WaOrder.findAll({
+            where: whereClause, attributes: ['items'], limit: 5000, order: [['createdAt', 'ASC']], raw: true
+        });
 
         // --- Top Products (aggregate items JSON) ---
         const productCounts = {};

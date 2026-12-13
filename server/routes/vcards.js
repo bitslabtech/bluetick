@@ -288,21 +288,30 @@ router.get('/data/analytics', async (req, res) => {
         startDate.setDate(startDate.getDate() - (days - 1));
         startDate.setHours(0, 0, 0, 0); // start of the oldest day
 
-        // Fetch view logs in date range for this user's cards
-        const viewLogs = await VcardViewLog.findAll({
-            where: {
-                userId: req.user.id,
-                viewedAt: { [Op.between]: [startDate, endOfYesterday] }
-            },
-            attributes: ['viewedAt']
-        });
+        // Views per day counted in SQL, not one row per view loaded and counted in code (plan section 2,
+        // Phase 3). Days are this server's calendar days, as before: the day boundaries (local midnights)
+        // are worked out here and SQL counts the views between them, so no time-zone name is needed
+        // (Node can report names Postgres does not know, e.g. Asia/Calcutta).
+        const { sequelize } = require('../config/database');
+        const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const bounds = [];
+        for (let i = 0; i <= days; i++) {
+            const b = new Date(startDate);
+            b.setDate(b.getDate() + i); // local midnight of each day, then the day after the last one
+            bounds.push(b);
+        }
+        const bucketRows = await sequelize.query(`
+            SELECT width_bucket("viewedAt", ARRAY[:bounds]::timestamptz[]) AS "bucket", COUNT(*)::int AS "n"
+              FROM "VcardViewLogs"
+             WHERE "userId" = :userId AND "viewedAt" BETWEEN :startDate AND :endOfYesterday
+             GROUP BY 1`,
+            { replacements: { bounds, userId: req.user.id, startDate, endOfYesterday }, type: sequelize.QueryTypes.SELECT });
 
-        // Build a map of date -> count
+        // Build a map of date -> count (bucket i = from bounds[i-1] to before bounds[i])
         const countMap = {};
-        viewLogs.forEach(log => {
-            const d = new Date(log.viewedAt);
-            const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-            countMap[key] = (countMap[key] || 0) + 1;
+        bucketRows.forEach(r => {
+            const b = bounds[r.bucket - 1];
+            if (b) countMap[dayKey(b)] = (countMap[dayKey(b)] || 0) + r.n;
         });
 
         // Generate full date series (all days, zero-filled)

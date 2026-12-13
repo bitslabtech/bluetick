@@ -200,7 +200,8 @@ router.get('/', requireVoice, async (req, res) => {
             where[Op.or] = [{ conversationId: { [Op.in]: mine.map((c) => c.id) } }, { answeredBy: req.user.realId }];
         }
 
-        const rows = await Call.findAll({ where, order: [['createdAt', 'DESC']], limit });
+        // Not the SDP offer: large text the history never shows (GET /:id still returns it while ringing)
+        const rows = await Call.findAll({ where, attributes: { exclude: ['sdpOffer'] }, order: [['createdAt', 'DESC']], limit });
         res.json({ calls: rows.map(CallService.publicCall), hasMore: rows.length === limit });
     } catch (e) {
         console.error('[CALLS] history:', e.message);
