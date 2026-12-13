@@ -8,7 +8,10 @@
     "test": "jest --runInBand",
     "test:ci": "jest --ci --runInBand",
     "check:outbound": "jest tests/outboundGateway.test.js",
-    "lint:undef": "eslint ."
+    "lint:undef": "eslint .",
+    "db:migrate": "node scripts/migrate.js",
+    "db:snapshot": "node scripts/schemaSnapshot.js",
+    "db:check-schema": "node scripts/schemaSnapshot.js --check"
   },
   "keywords": [],
   "author": "",
@@ -47,6 +50,7 @@
     "sharp": "^0.35.5",
     "socket.io": "^4.8.3",
     "stripe": "^21.0.1",
+    "umzug": "^3.8.3",
     "winston": "^3.19.0",
     "winston-daily-rotate-file": "^5.0.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"

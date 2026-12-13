@@ -2,6 +2,7 @@ const axios = require('axios');
 const SystemConfig = require('../models/SystemConfig');
 const User = require('../models/User');
 const Settings = require('../models/Settings');
+const { findOrCreateRow } = require('../utils/findOrCreateRow');
 const outbound = require('./outbound');
 const { buildTemplateData } = require('../utils/inboxRecord');
 
@@ -118,11 +119,14 @@ const sendSystemMessage = async (to, type, payload, opts = {}) => {
                 });
                 const contactName = contact?.name || normalizedTo;
 
-                conversation = await Conversation.create({
-                    userId: linkedAdminId,
-                    phoneNumber: normalizedTo,
-                    contactName: contactName,
-                    unreadCount: 0
+                [conversation] = await findOrCreateRow(Conversation, {
+                    where: { userId: linkedAdminId, phoneNumber: normalizedTo },
+                    defaults: {
+                        userId: linkedAdminId,
+                        phoneNumber: normalizedTo,
+                        contactName: contactName,
+                        unreadCount: 0
+                    }
                 });
             } else if (conversation.contactName === conversation.phoneNumber || conversation.contactName === normalizedTo) {
                 // Conversation exists but name is still just the phone number — try to update it

@@ -26,6 +26,7 @@ const Contact = require('../models/Contact');
 const Template = require('../models/Template');
 const Settings = require('../models/Settings');
 const Conversation = require('../models/Conversation');
+const { findOrCreateRow } = require('../utils/findOrCreateRow');
 const ChatMessage = require('../models/ChatMessage');
 const { getIo } = require('../socket');
 const outbound = require('../services/outbound');
@@ -332,17 +333,18 @@ async function processRetries() {
                         if (!fullBody) fullBody = headerPreview || `Template: ${template.name}`;
 
                         // Find or create Conversation
-                        let conversation = await Conversation.findOne({ where: { phoneNumber: phone, userId } });
-                        if (!conversation) {
-                            conversation = await Conversation.create({
+                        const [conversation, convCreated] = await findOrCreateRow(Conversation, {
+                            where: { phoneNumber: phone, userId },
+                            defaults: {
                                 phoneNumber: phone,
                                 contactName: contact.name || 'Unknown',
                                 userId,
                                 lastMessage: fullBody,
                                 lastMessageAt: nowTs,
                                 unreadCount: 0
-                            });
-                        } else {
+                            }
+                        });
+                        if (!convCreated) {
                             conversation.lastMessage = fullBody;
                             conversation.lastMessageAt = nowTs;
                             await conversation.save();

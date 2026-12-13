@@ -11,6 +11,7 @@
 const { Op } = require('sequelize');
 const Call = require('../models/Call');
 const Conversation = require('../models/Conversation');
+const { findOrCreateRow } = require('../utils/findOrCreateRow');
 const Settings = require('../models/Settings');
 const User = require('../models/User');
 const Template = require('../models/Template');
@@ -466,10 +467,10 @@ async function handleIncoming({ ownerId, settings, call: c, contactName }) {
         return;
     }
 
-    let conv = await Conversation.findOne({ where: { phoneNumber: phone, userId: ownerId } });
-    if (!conv) {
-        conv = await Conversation.create({ userId: ownerId, phoneNumber: phone, contactName: contactName || phone, status: 'open', unreadCount: 0 });
-    }
+    const [conv] = await findOrCreateRow(Conversation, {
+        where: { phoneNumber: phone, userId: ownerId },
+        defaults: { userId: ownerId, phoneNumber: phone, contactName: contactName || phone, status: 'open', unreadCount: 0 },
+    });
 
     const record = (status, endReason) => Call.create({
         userId: ownerId, conversationId: conv.id, metaCallId: c.id, phoneNumber: phone,

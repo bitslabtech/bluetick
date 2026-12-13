@@ -1,6 +1,7 @@
 const Conversation = require('../models/Conversation');
 const ChatMessage = require('../models/ChatMessage');
 const Contact = require('../models/Contact');
+const { findOrCreateRow } = require('./findOrCreateRow');
 const { getIo } = require('../socket');
 const outbound = require('../services/outbound');
 const { buildTemplateData, mediaFromPayload } = require('./inboxRecord');
@@ -30,12 +31,15 @@ async function sendWhatsAppAndLog({
     let conversation = await Conversation.findOne({ where: { phoneNumber: cleanPhone, userId } });
     if (!conversation) {
         const contact = await Contact.findOne({ where: { phone: cleanPhone, userId } });
-        conversation = await Conversation.create({
-            userId,
-            phoneNumber: cleanPhone,
-            contactName: contact ? contact.name : cleanPhone,
-            status: 'open',
-            unreadCount: 0
+        [conversation] = await findOrCreateRow(Conversation, {
+            where: { phoneNumber: cleanPhone, userId },
+            defaults: {
+                userId,
+                phoneNumber: cleanPhone,
+                contactName: contact ? contact.name : cleanPhone,
+                status: 'open',
+                unreadCount: 0
+            }
         });
     }
 

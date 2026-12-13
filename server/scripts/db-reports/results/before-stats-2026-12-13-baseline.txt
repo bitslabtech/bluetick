@@ -1,0 +1,154 @@
+BASELINE ("before") — production, taken 2026-12-13 03:13 UTC, before promoting staging e45a2da to master.
+Query stats since 2026-12-12 06:02 UTC (~21 h). Output of server/scripts/db-reports/before-stats.sql.
+One-offs to ignore when comparing: COPY lines (backup), the Phase 0 report / duplicate checks, start-up ALTER/CREATE TABLE.
+Query texts are cut at ~220 characters, as psql printed them.
+
+database size 108 MB
+
+TOTALS
+ distinct queries | calls  | total ms | rows returned | blocks touched
+              649 | 126227 |    58400 |        331635 |        2363950
+
+TOP 40 BY TOTAL TIME
+ calls | total ms | mean ms | rows  | query
+   129 |     8378 |   64.94 | 13932 | SELECT to_char("createdAt" AT TIME ZONE $1, $2) AS bucket, COUNT(*) FILTER (WHERE status IN ($3,$4,$5,$6,$7))::int AS attempted, ... (usage report, daily buckets)
+   129 |     8344 |   64.68 |   129 | SELECT COUNT(*) FILTER (WHERE status IN ($1,$2,$3,$4,$5))::int AS attempted, ... sent, delivered ... (usage report totals)
+     2 |     5199 | 2599.42 | 37704 | COPY public."ChatMessages" ... TO stdout   [backup, ignore]
+   129 |     3557 |   27.57 |   645 | SELECT source, COUNT(*) FILTER (WHERE status IN (...)) ... (usage report by source)
+  4705 |     2995 |    0.64 |     0 | SET TIME ZONE INTERVAL '+00:00' HOUR TO MINUTE
+   334 |     1861 |    5.57 |  5636 | SELECT pk.constraint_type as "Constraint",c.column_name as "Field", ... (sequelize.sync describeTable)
+   496 |     1673 |    3.37 |   496 | SELECT count("MessageLog"."id") FROM "MessageLogs" INNER JOIN "Messages" ON campaignId ... AND "Message"."userId" = $1 WHERE "MessageLog"."createdAt" BE...
+  3472 |     1592 |    0.46 |  3472 | SELECT "id", "shortId", "userId", "slug", "name", ... FROM "WaStores" (storefront store load)
+   334 |     1589 |    4.76 |   170 | SELECT DISTINCT tc.constraint_name ... (sequelize.sync)
+ 19112 |     1302 |    0.07 |     0 | SELECT "id", "userId", "conversationId", "metaCallId", ... FROM "Calls" (call polling)
+   378 |     1184 |    3.13 |   378 | SELECT sum("unreadCount") FROM "Conversations" WHERE deletedAt IS NULL AND userId = $1 AND unreadCount > $2
+     1 |     1015 | 1014.87 |     1 | WITH d AS (... Contacts duplicate preview ...)   [one-off, ignore]
+  1043 |      956 |    0.92 |  1043 | SELECT count(*) FROM "OutboundMessages" WHERE deletedAt IS NULL AND createdAt >= $1 AND status NOT IN ($2, $3)
+     1 |      733 |  733.02 |     0 | CREATE TABLE IF NOT EXISTS "WebhookEvents" ...   [start-up, ignore]
+   129 |      718 |    5.57 |   903 | SELECT ... FROM "ActivityLogs" WHERE createdAt BETWEEN $1 AND $2 ORDER BY createdAt DESC LIMIT $3
+     2 |      710 |  354.91 | 36557 | COPY public."OutboundMessages" ...   [backup, ignore]
+     2 |      637 |  318.50 | 13908 | COPY public."Conversations" ...   [backup, ignore]
+   307 |      612 |    1.99 |   307 | SELECT "id", "pageDates", "hero", ... FROM "LandingPages"
+  1043 |      547 |    0.52 |  1043 | SELECT count(*) FROM "OutboundMessages" WHERE deletedAt IS NULL AND createdAt >= $1 AND status = $2
+     2 |      536 |  268.00 | 11098 | SELECT description, classoid, objoid, objsubid FROM pg_catalog.pg_description   [backup, ignore]
+  2434 |      527 |    0.22 |  2434 | SELECT "id", "name", "email", "password", ... FROM "Users" (login check)
+     3 |      516 |  171.99 |    12 | SELECT "ownerId" FROM "OutboundMessages" WHERE deletedAt IS NULL AND createdAt >= $1 GROUP BY "ownerId"
+     2 |      512 |  255.83 | 28952 | COPY public."MessageLogs" ...   [backup, ignore]
+     6 |      490 |   81.72 |    24 | INSERT INTO "OutboundUsages" ... SELECT ... COUNT(*) FROM "OutboundMessages" ... (monthly usage recount)
+   890 |      427 |    0.48 |   890 | SELECT ... FROM "SystemConfigs"
+   918 |      404 |    0.44 |   918 | SELECT "id", "metaPhoneNumberId", ... FROM "Settings"
+  1204 |      400 |    0.33 |  1204 | SELECT "id", "name", "email", ... "teamMemberDisabled" ... FROM "Users"
+    40 |      369 |    9.23 |    47 | SELECT ... FROM "MessageLogs" WHERE ...
+   335 |      368 |    1.10 |   718 | SELECT i.relname AS name, ix.indisprimary ... (sequelize.sync showIndex)
+    47 |      347 |    7.39 |    47 | UPDATE "OutboundMessages" SET status, updatedAt WHERE deletedAt IS NULL AND campaignId = $3 AND toPhone = $4 AND status IN ($5, $6)
+     1 |      341 |  340.71 |     0 | ALTER TABLE "MessageLogs" ALTER COLUMN "metaTimestamp" TYPE BIGINT ...   [start-up, ignore]
+    48 |      278 |    5.79 |    48 | INSERT INTO "ChatMessages" (...) RETURNING "id"
+   136 |      269 |    1.98 |  6800 | SELECT ... FROM "AdminNotifications" ORDER BY COALESCE(lastOccurredAt, createdAt) DESC LIMIT $1
+    51 |      269 |    5.27 |    51 | SELECT ... FROM "Conversations" ...
+     5 |      268 |   53.55 |     5 | WITH del AS (DELETE FROM "ActivityLogs" WHERE ctid IN (... createdAt < $1 LIMIT $2)) ... (log retention)
+ 45730 |      257 |    0.01 | 55955 | select $1[s], ... generate_series(...)   (driver array helper)
+   512 |      246 |    0.48 |   512 | SELECT count(*) FROM "Contacts" WHERE userId = $1
+     1 |      242 |  241.51 |    10 | Phase 0 duplicate report   [one-off, ignore]
+     5 |      191 |   38.16 |     0 | ALTER TABLE "StoreItems" ALTER COLUMN "itemType" TYPE VARCHAR(50)   [start-up, ignore]
+   101 |      164 |    1.62 |     0 | SELECT "id", "tags", "tagExpiry" FROM "Contacts" WHERE tagExpiry IS NOT NULL ORDER BY id LIMIT $1
+
+TOP 40 BY CALLS
+ calls | total ms | rows  | query
+ 45730 |      257 | 55955 | select $1[s], ... generate_series(...)   (driver array helper)
+ 19112 |     1302 |     0 | SELECT ... FROM "Calls" (call polling)
+  7142 |       96 |  7142 | SELECT $1
+  4705 |      110 |     0 | SET client_min_messages TO warning
+  4705 |     2995 |     0 | SET TIME ZONE INTERVAL '+00:00' HOUR TO MINUTE
+  3472 |     1592 |  3472 | SELECT ... FROM "WaStores"
+  2434 |      527 |  2434 | SELECT ... FROM "Users" (login check)
+  1647 |       12 |     0 | UPDATE ONLY "FlowExecutionLogs" SET "contactId" = $2 WHERE contactId = $1   (FK action from contact clean-up, one-off)
+  1647 |        3 |     0 | SELECT FROM ONLY "ContactFlowStates" ... FOR KEY SHARE   (FK check, one-off)
+  1647 |       38 |     0 | SELECT FROM ONLY "Contacts" ... FOR KEY SHARE   (FK check, one-off)
+  1271 |       55 |     0 | SELECT ... FROM "UserAddons" ... (variant 1)
+  1271 |       41 |     0 | SELECT ... FROM "UserAddons" ... (variant 2)
+  1204 |      400 |  1204 | SELECT ... FROM "Users" (with teamMemberDisabled)
+  1043 |      108 |  1043 | SELECT count(*) FROM "OutboundMessages" WHERE deletedAt IS NULL AND status = $1 AND createdAt <= $2 AND cr...
+  1043 |      103 |     0 | SELECT ... FROM "WebhookEvents" WHERE status = $1 AND ...
+  1043 |      547 |  1043 | SELECT count(*) FROM "OutboundMessages" WHERE createdAt >= $1 AND status = $2
+  1043 |       63 |  1043 | SELECT count(*) FROM "Messages" WHERE status = $1 AND scheduledFor <= $2
+  1043 |       71 |  1043 | SELECT count(*) FROM "WebhookEvents" WHERE status = $1
+  1043 |       47 |  1043 | SELECT count(*) FROM "WebhookEvents" WHERE status = $1 AND updatedAt >= $2
+  1043 |       56 |     0 | DELETE FROM "WebhookEvents" WHERE status = $1 AND processedAt <= $2
+  1043 |      956 |  1043 | SELECT count(*) FROM "OutboundMessages" WHERE createdAt >= $1 AND status NOT IN ($2, $3)
+  1043 |       40 |     0 | DELETE FROM "WebhookEvents" WHERE status = $1 AND updatedAt <= $2
+  1043 |       80 |  1043 | SELECT count(*) FROM "Messages" WHERE status = $1 AND updatedAt <= $2
+  1038 |       75 |     0 | SELECT "id", "scheduledFor" FROM "Messages" WHERE status = $1 AND scheduledFor <= $2
+   918 |      404 |   918 | SELECT ... FROM "Settings"
+   890 |      427 |   890 | SELECT ... FROM "SystemConfigs"
+   512 |       29 |   512 | SELECT count(*) FROM "Templates" WHERE userId = $1
+   512 |      246 |   512 | SELECT count(*) FROM "Contacts" WHERE userId = $1
+   496 |     1673 |   496 | SELECT count(MessageLog.id) FROM MessageLogs JOIN Messages ... userId = $1 ...
+   496 |        8 |   496 | SELECT count(*) FROM "Labels" WHERE userId = $1
+   496 |       22 |   496 | SELECT count(*) FROM "QuickReplies" WHERE userId = $1
+   496 |       13 |   496 | SELECT count(*) FROM "Flows" WHERE userId = $1
+   496 |        8 |   496 | SELECT count(*) FROM "Groups" WHERE userId = $1
+   465 |       98 |   465 | SELECT ... FROM "Plans"
+   409 |      150 |  7269 | SELECT ... FROM "SystemNotifications" WHERE ...
+   404 |       22 |   404 | SELECT count(*) FROM "Users" WHERE parentUserId = $1 AND status != $2
+   378 |     1184 |   378 | SELECT sum("unreadCount") FROM "Conversations" WHERE userId = $1 AND unreadCount > $2
+   335 |      368 |   718 | SELECT i.relname ... (sequelize.sync showIndex)
+   335 |       32 |   334 | SELECT table_name FROM information_schema.tables WHERE ... (sequelize.sync)
+   334 |     1861 |  5636 | SELECT pk.constraint_type ... (sequelize.sync describeTable)
+
+TABLES (table stats since: not set; counts are since the last server/stats restart)
+        table        | rows  |  size   | seq_scan | seq_tup_read | idx_scan | inserts | updates | deletes
+ MessageLogs         | 14476 | 15 MB   |    84520 |    402912759 |   370260 |   14497 |   51870 |      21
+ Contacts            |  7220 | 2912 kB |    48785 |    340741938 |   122078 |   11165 |   11871 |    3945
+ ChatMessages        | 18863 | 57 MB   |    33068 |    255792931 |   250598 |   18932 |   42459 |      48
+ Conversations       |  6954 | 5872 kB |    58167 |    163006169 |  4054808 |    6963 |   19369 |       9
+ OutboundMessages    | 18270 | 11 MB   |     2155 |     35383883 |    52510 |   18288 |    7948 |       0
+ Messages            |    78 | 784 kB  |   395569 |     13638501 |   154946 |      87 |     150 |       9
+ Users               |    20 | 216 kB  |  1555257 |     13370638 |   196532 |      40 |    2757 |      24
+ ActivityLogs        |  2486 | 688 kB  |     8506 |      9064180 |        0 |    2776 |     183 |     290
+ SystemNotifications |    93 | 72 kB   |   308410 |      8572133 |        0 |      93 |       0 |       0
+ AdminNotifications  |   119 | 120 kB  |   211445 |      4409294 |      139 |     171 |     223 |      52
+ WaOrders            |    62 | 160 kB  |    81824 |      3476395 |     5323 |      62 |     115 |       0
+ WaProducts          |   125 | 232 kB  |    30118 |      3393554 |      938 |     280 |     463 |     155
+ Templates           |    66 | 160 kB  |    95818 |      3265787 |     5165 |     132 |     115 |      66
+ WaStores            |     8 | 272 kB  |   488885 |      2902072 |     3137 |      10 |    2571 |       2
+ Groups              |    56 | 48 kB   |    61827 |      2739218 |      229 |      63 |       0 |       7
+ Settings            |    18 | 216 kB  |   109773 |      1300081 |      152 |      42 |     177 |      24
+ MediaFiles          |   292 | 304 kB  |     4510 |       495901 |      701 |     451 |     295 |     159
+ Plans               |     6 | 152 kB  |    85672 |       429956 |    52641 |       6 |     255 |       0
+ AiTokenLogs         |    45 | 32 kB   |    17007 |       369159 |        0 |      49 |       0 |      20
+ UserAddons          |     4 | 32 kB   |   313455 |       353597 |        0 |       4 |       2 |       0
+ Labels              |     5 | 32 kB   |    60549 |       334274 |        0 |       8 |       0 |       3
+ StoreCustomers      |    13 | 64 kB   |    29272 |       251003 |      242 |      13 |      16 |       0
+ Transactions        |    10 | 48 kB   |    54800 |       229647 |       52 |      10 |      29 |       0
+ FlowExecutionLogs   |    75 | 56 kB   |     4061 |       216406 |       18 |      80 |      80 |       5
+ SystemConfigs       |     1 | 232 kB  |   170135 |       170134 |    57880 |       1 |     167 |       0
+ Flows               |     3 | 72 kB   |    66092 |       161480 |      161 |       4 |      18 |       9
+ OutboundUsages      |    34 | 72 kB   |     3862 |       125696 |     3879 |      34 |    3301 |       0
+ WebhookEvents       |    69 | 144 kB  |     1382 |        71534 |     4920 |      69 |      69 |       0
+ Tickets             |     2 | 80 kB   |   194913 |        49172 |      104 |       2 |      57 |       0
+ WaUsageDailies      |    79 | 96 kB   |      398 |        20606 |       10 |     364 |       0 |     285
+ Addons              |     3 | 96 kB   |     6230 |        13821 |       46 |       3 |       8 |       0
+ LandingPages        |     1 | 256 kB  |     6313 |         6311 |       49 |       1 |      83 |       0
+ MetaAdCampaigns     |     0 | 672 kB  |      405 |         3975 |       83 |      31 |     105 |      31
+ ContactMessages     |     1 | 32 kB   |    53072 |         3075 |        2 |       1 |       1 |       0
+ Vcards              |     2 | 160 kB  |      629 |          627 |      226 |       2 |     103 |       0
+ StoreItems          |     3 | 32 kB   |      338 |          558 |        2 |       3 |       5 |       0
+ Invoices            |     3 | 64 kB   |      321 |          478 |      163 |      10 |      27 |       0
+ blogs               |     1 | 64 kB   |      478 |          441 |       93 |       1 |      30 |       0
+ WaCategories        |    31 | 64 kB   |       14 |          341 |     1044 |      31 |       0 |       0
+ Coupons             |     2 | 64 kB   |      187 |          264 |       70 |       3 |      16 |       1
+ DeviceTokens        |     4 | 64 kB   |       17 |           54 |      199 |       6 |       0 |       2
+ Calls               |     4 | 80 kB   |       16 |           48 |   599136 |       4 |       8 |       0
+ PolicyVersions      |     4 | 112 kB  |       13 |           36 |       18 |       4 |       0 |       0
+ WaStoreCoupons      |     2 | 40 kB   |       13 |           20 |       44 |       3 |       1 |       1
+ VcardViewLogs       |     1 | 56 kB   |       21 |           18 |        6 |       1 |       0 |       0
+ WaQuotations        |     2 | 80 kB   |       16 |           18 |       21 |       2 |       2 |       0
+ ContactFlowStates   |     0 | 32 kB   |     9329 |           12 |        0 |       5 |       0 |       5
+ FormResponses       |     1 | 32 kB   |       44 |           12 |        0 |       1 |       0 |       0
+ Forms               |     1 | 32 kB   |       82 |           11 |       14 |       1 |       3 |       0
+ QuickReplies        |     0 | 32 kB   |       17 |            0 |    59945 |       0 |       0 |       0
+ AutoTagRules        |     0 | 32 kB   |       25 |            0 |     1204 |       0 |       0 |       0
+ RoadmapItems        |     0 | 16 kB   |    27444 |            0 |        0 |       0 |       0 |       0
+ AppVersions         |     0 | 16 kB   |    16694 |            0 |        0 |       0 |       0 |       0
+ MessageBillings     |     0 | 32 kB   |       14 |            0 |    12964 |       0 |       0 |       0
+ (other tables: 0 rows, negligible activity)

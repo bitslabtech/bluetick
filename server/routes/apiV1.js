@@ -9,6 +9,7 @@ const { Op } = require('sequelize');
 const Contact = require('../models/Contact');
 const Template = require('../models/Template');
 const Conversation = require('../models/Conversation');
+const { findOrCreateRow, isUniqueViolation } = require('../utils/findOrCreateRow');
 const ChatMessage = require('../models/ChatMessage');
 const Settings = require('../models/Settings');
 const ApiUsageLog = require('../models/ApiUsageLog');
@@ -250,6 +251,8 @@ router.post('/contacts', async (req, res) => {
 
         res.status(201).json({ success: true, contact: newContact });
     } catch (err) {
+        // The same number added by a simultaneous request (unique index from migration 0003)
+        if (isUniqueViolation(err)) return res.status(409).json({ error: 'Contact with this phone number already exists.' });
         res.status(500).json({ error: 'Server Error', details: err.message });
     }
 });
@@ -289,12 +292,15 @@ const findOrCreateConversation = async (ownerId, cleanPhone) => {
     let conversation = await Conversation.findOne({ where: { phoneNumber: cleanPhone, userId: ownerId } });
     if (!conversation) {
         const contact = await Contact.findOne({ where: { phone: cleanPhone, userId: ownerId } });
-        conversation = await Conversation.create({
-            userId: ownerId,
-            phoneNumber: cleanPhone,
-            contactName: contact ? contact.name : cleanPhone,
-            status: 'open',
-            unreadCount: 0
+        [conversation] = await findOrCreateRow(Conversation, {
+            where: { phoneNumber: cleanPhone, userId: ownerId },
+            defaults: {
+                userId: ownerId,
+                phoneNumber: cleanPhone,
+                contactName: contact ? contact.name : cleanPhone,
+                status: 'open',
+                unreadCount: 0
+            }
         });
     }
     return conversation;

@@ -25,7 +25,7 @@ const StoreItem = sequelize.define('StoreItem', {
         defaultValue: 'USD'
     },
     itemType: {
-        type: DataTypes.STRING(30),
+        type: DataTypes.STRING(50), // 50, as production and staging already have it (start-up patch)
         allowNull: false,
         comment: 'ai_tokens | messages | contacts | templates | team_members'
     },

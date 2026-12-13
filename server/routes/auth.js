@@ -8,6 +8,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const Settings = require('../models/Settings');
+const { findOrCreateRow } = require('../utils/findOrCreateRow');
 const AdminNotification = require('../models/AdminNotification');
 const SystemConfig = require('../models/SystemConfig');
 const LandingPage = require('../models/LandingPage');
@@ -661,16 +662,16 @@ router.post('/register', authLimiter, verifyTurnstile, async (req, res) => {
                 // Normalize phone to digits-only for consistent storage and lookup
                 const normalizedUserPhone = String(user.phone || '').replace(/\D/g, '');
                 // Ensure duplicate contacts aren't created for same phone under the linked account
-                const existingContact = await Contact.findOne({ where: { userId: linkedAdminId, phone: normalizedUserPhone } });
-                if (!existingContact) {
-                    await Contact.create({
+                await findOrCreateRow(Contact, {
+                    where: { userId: linkedAdminId, phone: normalizedUserPhone },
+                    defaults: {
                         userId: linkedAdminId,
                         name: user.name,
                         phone: normalizedUserPhone,  // always store as digits-only
                         email: user.email,
                         tags: ['App User', planStatus === 'Trial' ? `Plan: ${user.plan} (Trial)` : `Plan: ${user.plan}`]
-                    });
-                }
+                    }
+                });
             }
         } catch (syncErr) {
             console.error("Auto-sync to linked CRM failed:", syncErr);

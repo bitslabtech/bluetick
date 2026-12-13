@@ -3,6 +3,7 @@ const { GRAPH_URL } = require('../config/metaGraph');
 const router = express.Router();
 const SystemConfig = require('../models/SystemConfig');
 const Message = require('../models/Message');
+const { findOrCreateRow } = require('../utils/findOrCreateRow');
 const auth = require('../middleware/auth');
 const admin = require('../middleware/admin');
 const fs = require('fs');
@@ -559,17 +560,17 @@ router.post('/actions/:action', superAdmin, async (req, res) => {
                 for (let u of allUsers) {
                     if (!u.phone) continue; // Skip if no phone
                     
-                    const exists = await Contact.findOne({ where: { userId: linkedAdminId, phone: u.phone } });
-                    if (!exists) {
-                        await Contact.create({
+                    const [, created] = await findOrCreateRow(Contact, {
+                        where: { userId: linkedAdminId, phone: u.phone },
+                        defaults: {
                             userId: linkedAdminId,
                             name: u.name,
                             phone: u.phone,
                             email: u.email,
                             tags: ['App User', `Plan: ${u.plan}`]
-                        });
-                        syncedCount++;
-                    }
+                        }
+                    });
+                    if (created) syncedCount++;
                 }
 
                 return res.json({ success: true, message: `Successfully synced ${syncedCount} new contacts to the CRM.` });

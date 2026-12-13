@@ -105,6 +105,8 @@ client/*.txt
 design/
 docs/
 scripts/
+# ...except the server's runnable tools (migrations, schema check, reports, secrets tool)
+!server/scripts/
 
 # Dynamically generated sitemap
 client/public/sitemap.xml

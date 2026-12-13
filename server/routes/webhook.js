@@ -20,6 +20,7 @@ const { handleAccountAlert } = require('../services/waAccountAlerts');
 const UserAddon = require('../models/UserAddon');
 const Addon = require('../models/Addon');
 const Contact = require('../models/Contact'); // NEW
+const { findOrCreateRow } = require('../utils/findOrCreateRow');
 const { fireCapiEvent } = require('./ctwa'); // Phase 5: CAPI auto-fire
 const Flow = require('../models/Flow'); // NEW
 const ContactFlowState = require('../models/ContactFlowState'); // NEW
@@ -502,17 +503,17 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                                     if (log) {
                                         // Find or create the Conversation
                                         const logPhone = log.phone;
-                                        let conv = await Conversation.findOne({ where: { phoneNumber: logPhone, userId } });
-                                        if (!conv) {
-                                            conv = await Conversation.create({
+                                        const [conv] = await findOrCreateRow(Conversation, {
+                                            where: { phoneNumber: logPhone, userId },
+                                            defaults: {
                                                 phoneNumber: logPhone,
                                                 contactName: null, // no name yet: the inbox shows the phone number
                                                 userId,
                                                 lastMessage: '',
                                                 lastMessageAt: new Date(),
                                                 unreadCount: 0
-                                            });
-                                        }
+                                            }
+                                        });
 
                                         // Decode cached rich payload (written by campaignProcessor)
                                         let fullBody = `Campaign message`;
@@ -825,16 +826,9 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                         }
 
                         // Find or create Conversation
-                        let conversation = await Conversation.findOne({
-                            where: { phoneNumber: contactWaId, userId }
-                        });
-
-                        let isNewConversationWindow = false;
-
-                        if (!conversation) {
-                            isNewConversationWindow = true;
-                            console.log(`[WEBHOOK] Creating new conversation for ${contactWaId}`);
-                            conversation = await Conversation.create({
+                        const [conversation, convCreated] = await findOrCreateRow(Conversation, {
+                            where: { phoneNumber: contactWaId, userId },
+                            defaults: {
                                 phoneNumber: contactWaId,
                                 contactName,
                                 userId,
@@ -842,7 +836,14 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                                 lastInboundMessageAt: new Date(timestamp),
                                 unreadCount: 1,
                                 lastMessage: messageBody
-                            });
+                            }
+                        });
+
+                        let isNewConversationWindow = false;
+
+                        if (convCreated) {
+                            isNewConversationWindow = true;
+                            console.log(`[WEBHOOK] Created new conversation for ${contactWaId}`);
                         } else {
                             console.log(`[WEBHOOK] Updating existing conversation: ${conversation.id}`);
                             const lastInbound = new Date(conversation.lastInboundMessageAt).getTime();
@@ -956,21 +957,23 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                                     // Use phoneVariants so we find the contact regardless of
                                     // whether it was stored with or without a country code prefix.
                                     const optOutPhoneVars = phoneVariants(contactWaId);
-                                    let contactToUpdate = await Contact.findOne({ where: { phone: { [Op.in]: optOutPhoneVars }, userId } });
                                     const effectiveIsOptOut = isOptOut || isCustomOptOut;
                                     const newStatus = effectiveIsOptOut ? 'Opted Out' : 'Active';
-
-                                    if (contactToUpdate) {
-                                        await contactToUpdate.update({ status: newStatus });
-                                        console.log(`[WEBHOOK][OPT] Contact ${contactWaId} → '${newStatus}' (keyword: "${cleanBody}"${isCustomOptOut ? ' [custom]' : ''})`);
-                                    } else {
-                                        contactToUpdate = await Contact.create({
+                                    const [contactToUpdate, optContactCreated] = await findOrCreateRow(Contact, {
+                                        where: { phone: { [Op.in]: optOutPhoneVars }, userId },
+                                        defaults: {
                                             phone: contactWaId,
                                             name: (value.contacts?.[0]?.profile?.name || '').trim() || contactWaId,
                                             userId,
                                             status: newStatus
-                                        });
+                                        }
+                                    });
+
+                                    if (optContactCreated) {
                                         console.log(`[WEBHOOK][OPT] New Contact ${contactWaId} created as '${newStatus}'`);
+                                    } else {
+                                        await contactToUpdate.update({ status: newStatus });
+                                        console.log(`[WEBHOOK][OPT] Contact ${contactWaId} → '${newStatus}' (keyword: "${cleanBody}"${isCustomOptOut ? ' [custom]' : ''})`);
                                     }
 
                                     // TRACK CAMPAIGN OPT-OUTS
@@ -1093,18 +1096,19 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                                         // stored without country code don't create a duplicate record.
                                         // e.g. stored "9876543210", Meta sends "919876543210" -> same person.
                                         const inboundPhoneVars = phoneVariants(contactWaId);
-                                        let contact = await Contact.findOne({ where: { phone: { [Op.in]: inboundPhoneVars }, userId } });
-                                        if (!contact) {
-                                            // New contact messaging us — they're definitively on WhatsApp → 'Active'
-                                            contact = await Contact.create({
+                                        // New contact messaging us — they're definitively on WhatsApp → 'Active'
+                                        const [contact, contactCreated] = await findOrCreateRow(Contact, {
+                                            where: { phone: { [Op.in]: inboundPhoneVars }, userId },
+                                            defaults: {
                                                 phone: contactWaId,
                                                 name: contactName || contactWaId, // name is required; fall back to the number
                                                 userId,
                                                 status: 'Active', // Inbound message proves they're on WhatsApp
                                                 // CTWA: stamp the ad source on the contact's first touch
                                                 ctwaSource: referralData || null
-                                            });
-                                        } else if (contact.status !== 'Active' && contact.status !== 'Opted Out') {
+                                            }
+                                        });
+                                        if (!contactCreated && contact.status !== 'Active' && contact.status !== 'Opted Out') {
                                             // Existing contact who messaged us — upgrade to 'Active'
                                             // (e.g., was 'New' or even 'Not on WhatsApp' but now proving they are on WA)
                                             // NOTE: 'Opted Out' contacts stay opted out unless they explicitly send an opt-in keyword.

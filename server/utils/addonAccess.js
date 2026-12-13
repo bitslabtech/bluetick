@@ -14,6 +14,7 @@
 
 const Addon = require('../models/Addon');
 const UserAddon = require('../models/UserAddon');
+const { findOrCreateRow } = require('./findOrCreateRow');
 const User = require('../models/User');
 const Plan = require('../models/Plan');
 
@@ -117,10 +118,14 @@ async function grantPeriod(ownerId, addon, { transaction } = {}) {
         await existing.save({ transaction });
         return existing;
     }
-    return UserAddon.create({
-        userId: ownerId, addonId: addon.id, status: 'active',
-        currentPeriodStart: now, currentPeriodEnd: end
-    }, { transaction });
+    const [row, created] = await findOrCreateRow(UserAddon, {
+        where: { userId: ownerId, addonId: addon.id },
+        defaults: { userId: ownerId, addonId: addon.id, status: 'active', currentPeriodStart: now, currentPeriodEnd: end },
+        transaction,
+    });
+    if (created) return row;
+    // A simultaneous grant created the row first (unique index from migration 0003): extend that row instead
+    return grantPeriod(ownerId, addon, { transaction });
 }
 
 module.exports = { getAddonAccess, hasAddon, canBuy, grantPeriod, periodEnd, isPurchaseLive, RENEW_WINDOW_DAYS };
