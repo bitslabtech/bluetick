@@ -102,7 +102,9 @@ const FlowConfigurator = ({ node, updateNodeData, onClose, onDelete }) => {
         setIsLoadingFlows(true);
         try {
             const res = await axios.get(`${API_BASE}/api/flows`);
-            if (res.data) setFlows(Array.isArray(res.data) ? res.data : []);
+            // GET /api/flows returns { flows, limit, used }; this read an array, so the jump list was always empty (plan bug 5.17)
+            const list = Array.isArray(res.data) ? res.data : res.data?.flows;
+            setFlows(Array.isArray(list) ? list : []);
         } catch (error) {
             console.error('Error fetching flows:', error);
         } finally {

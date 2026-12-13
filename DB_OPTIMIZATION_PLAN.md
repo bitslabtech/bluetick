@@ -390,7 +390,7 @@ Each was confirmed by reading the code.
 |---|---|---|---|
 | 5.1 | [Fixed 13 Dec: `services/StoreDeletion.js`, all or nothing; owner chose to delete orders with the store] Deleting a store removes products, then fails on orders, customers, coupons or quotations | `server/routes/wastore.js:2308` | Store stays, products gone [Prod: the same keys exist] |
 | 5.2 | [Fixed 13 Dec: each step on its own and logged; stores via StoreDeletion; flow states by contact or flow] [Prod: confirmed 12 Dec, 1,645 contacts and 9 Settings rows of 2 deleted accounts were left; cleaned by hand] Account deletion still deletes from `ContactMessages` by a `contactId` column it doesn't have; the shared try block swallows the error, so flow-state cleanup never runs. Store customers and quotations are never deleted. | `server/services/AccountDeletion.js:97` | Personal data left behind; the store delete then fails |
-| 5.3 | Product update resets subcategories when the request doesn't send them; inventory "Save all" never sends them | `wastore.js:2855` | Subcategories wiped |
+| 5.3 | [Fixed 13 Dec: partial saves keep subcategories and tax slab] Product update resets subcategories when the request doesn't send them; inventory "Save all" never sends them | `wastore.js:2855` | Subcategories wiped |
 | 5.4 | [Fixed 13 Dec: `utils/metaTemplateList.js` reads every page; throws on a failed page] Template sync fetches only the first 100 from Meta and deletes the rest | `server/routes/templates.js:937`, `:1102` | Templates vanish and come back |
 | 5.5 | [Fixed 13 Dec: by contactId] Bot toggle deletes flow state by columns that don't exist | `server/routes/chat.js:825` | Flow never resets |
 | 5.6 | [Fixed 13 Dec] Inbound limit check adds top-up messages twice | `server/routes/webhook.js:909` | Limit too generous |
@@ -399,13 +399,13 @@ Each was confirmed by reading the code.
 | 5.9 | [Fixed 13 Dec: resume carries on the open log] Resumed flow runs never finish their log | `server/services/FlowRunner.js:1111` | Flow stats wrong |
 | 5.10 | [Fixed 13 Dec: note goes to Conversations.notes; the insert always failed, so no bad rows] Flow handoff writes to the campaigns table | `FlowRunner.js:396` | Bad rows in campaigns |
 | 5.11 | [Fixed 13 Dec: own job storeCartAndTags] Tag expiry and cart reminders sit behind the CRM and alert check | `server/utils/scheduler.js:261` | They don't run for most setups |
-| 5.12 | Usage breakdown reads campaign counters that are never updated | `server/routes/billing.js:677` | Wrong numbers |
-| 5.13 | Media quota counter only goes up | `server/routes/media.js:507` | Quota fills up wrongly |
-| 5.14 | Call conversation is created with a column that doesn't exist | `server/services/CallService.js:449` | Ignored field; fragile |
-| 5.15 | Contacts stat cards count one page | `client/src/pages/Contacts.jsx` | Wrong totals |
-| 5.16 | NFC redirect goes to `/vcard/`, but the page lives at `/vecards/` | `server/routes/publicNfc.js:11` | Broken tap link [needs a check in the browser] |
-| 5.17 | Jump node expects an array of flows | `client/src/pages/FlowBot/FlowConfigurator.jsx` | Jump list empty |
-| 5.18 | Referrals reads `meRes.data.user`, which isn't returned | `client/src/pages/Referrals.jsx` | Wasted call; partner status not read |
+| 5.12 | [Fixed 13 Dec: from the outbound ledger] Usage breakdown reads campaign counters that are never updated | `server/routes/billing.js:677` | Wrong numbers |
+| 5.13 | [Fixed 13 Dec: utils/mediaQuota.js live sum] Media quota counter only goes up | `server/routes/media.js:507` | Quota fills up wrongly |
+| 5.14 | [Fixed 13 Dec] Call conversation is created with a column that doesn't exist | `server/services/CallService.js:449` | Ignored field; fragile |
+| 5.15 | [Fixed 13 Dec: statusCounts from the API] Contacts stat cards count one page | `client/src/pages/Contacts.jsx` | Wrong totals |
+| 5.16 | [Fixed 13 Dec; tap check after deploy] NFC redirect goes to `/vcard/`, but the page lives at `/vecards/` | `server/routes/publicNfc.js:11` | Broken tap link [needs a check in the browser] |
+| 5.17 | [Fixed 13 Dec] Jump node expects an array of flows | `client/src/pages/FlowBot/FlowConfigurator.jsx` | Jump list empty |
+| 5.18 | [Fixed 13 Dec] Referrals reads `meRes.data.user`, which isn't returned | `client/src/pages/Referrals.jsx` | Wasted call; partner status not read |
 | 5.19 | [Fixed 13 Dec: `utils/abandonedCartQuery.js`, enabled stores with a template, 1 h to 7 days] Orders from stores with cart reminders off are re-read forever | `scheduler.js:521` | Growing load [Prod: 28 such orders, oldest 189 days] |
 | 5.20 | [Fixed 13 Dec: event retried by the webhook inbox] Webhook delivery-status database errors are logged, and the event is still marked done | `webhook.js:448` | Lost status updates |
 | 5.21 | [Fixed 13 Dec: contacts and tag expiry move in the same transaction] Group rename doesn't update contacts | `server/routes/groups.js:73` | Contacts drop out of the group |

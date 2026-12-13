@@ -420,13 +420,14 @@ const storageProvider = (folderName, options = {}) => {
                             // â”€â”€ Step 2: Quota Check (trackMedia routes only) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
                             if (options.trackMedia && req.user && req.user.id) {
                                 try {
-                                    const [user, userPlan] = await Promise.all([
-                                        User.findByPk(req.user.id, { attributes: ['id', 'plan', 'mediaStorageUsed'] }),
+                                    // Live sum of the account's store and vCard files (utils/mediaQuota.js); the old
+                                    // mediaStorageUsed counter never went down when files were deleted (plan bug 5.13)
+                                    const [usedBytes, userPlan] = await Promise.all([
+                                        require('./mediaQuota').quotaBytesUsed(req.user.id),
                                         require('../services/accountPlan').resolvePlanForUser(req.user)
                                     ]);
 
-                                    if (user && userPlan && userPlan.storageLimitMb > 0) {
-                                        const usedBytes = Number(user.mediaStorageUsed || 0);
+                                    if (userPlan && userPlan.storageLimitMb > 0) {
                                         const limitBytes = userPlan.storageLimitMb * 1024 * 1024;
                                         const incomingSize = req.file.size; // pre-compression size (conservative)
 

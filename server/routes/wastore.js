@@ -2857,6 +2857,8 @@ router.put('/products/:productId', auth, async (req, res) => {
         if (payload.wholesalePrice === '') payload.wholesalePrice = null;
         if (payload.minWholesaleQty === '') payload.minWholesaleQty = null;
 
+        // A partial update (inventory "Save all" sends only stock fields) leaves fields it doesn't send
+        // alone. Subcategories used to be reset to [] whenever the request left them out (plan bug 5.3).
         if (payload.subCategories !== undefined) {
             if (typeof payload.subCategories === 'string') {
                 try { payload.subCategories = JSON.parse(payload.subCategories); } catch { payload.subCategories = [payload.subCategories]; }
@@ -2864,8 +2866,6 @@ router.put('/products/:productId', auth, async (req, res) => {
             if (!Array.isArray(payload.subCategories)) {
                 payload.subCategories = payload.subCategories ? [payload.subCategories] : [];
             }
-        } else {
-            payload.subCategories = [];
         }
 
         if (payload.taxRate !== undefined && payload.taxRate !== null && payload.taxRate !== '' && !isNaN(parseFloat(payload.taxRate))) {
@@ -2875,7 +2875,10 @@ router.put('/products/:productId', auth, async (req, res) => {
         }
 
         if (store.taxConfig && store.taxConfig.enabled) {
-            if (payload.taxRate === null || payload.taxRate === undefined || isNaN(payload.taxRate)) {
+            // Same for the tax slab: a request that doesn't send it keeps the product's own
+            // (inventory saves used to fail with "Please select a Tax Slab" on stores with tax on).
+            const effectiveTaxRate = payload.taxRate !== undefined ? payload.taxRate : product.taxRate;
+            if (effectiveTaxRate === null || effectiveTaxRate === undefined || isNaN(effectiveTaxRate)) {
                 return res.status(400).json({ error: 'Please select a Tax Slab for this product.' });
             }
         }

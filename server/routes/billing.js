@@ -689,7 +689,7 @@ router.get('/usage-breakdown', async (req, res) => {
         // 1. Broadcast campaigns this month with their counted messages
         const campaigns = await Message.findAll({
             where: { userId, createdAt: { [Op.gte]: startOfMonth } },
-            attributes: ['id', 'campaignName', 'createdAt', 'sentCount', 'deliveredCount', 'failedCount'],
+            attributes: ['id', 'campaignName', 'createdAt'],
             order: [['createdAt', 'DESC']]
         });
 
@@ -708,13 +708,16 @@ router.get('/usage-breakdown', async (req, res) => {
             campaignCounts.forEach(r => { countMap[r.campaignId] = parseInt(r.count); });
         }
 
+        // Delivered / failed come from the outbound ledger, like Broadcast History. The campaign's own
+        // deliveredCount / failedCount columns are never updated, so they always showed 0 (plan bug 5.12).
+        const ledger = await require('../services/outbound/metrics').byCampaign(campaignIds);
         const broadcasts = campaigns.map(c => ({
             id: c.id,
             name: c.campaignName || 'Unnamed Campaign',
             date: c.createdAt,
             counted: countMap[c.id] || 0,
-            delivered: c.deliveredCount,
-            failed: c.failedCount
+            delivered: ledger[c.id]?.delivered || 0,
+            failed: ledger[c.id]?.failed || 0
         }));
 
         // 2. Daily ChatMessage outbound grouped by date + source (non-campaign)

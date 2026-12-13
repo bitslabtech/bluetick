@@ -541,7 +541,9 @@ function initScheduler() {
                     await checkThresholds(flowCount, planDetails.flowLimit, 'FlowBot Flows');
 
                     // Media Storage Quota (MB)
-                    const storageUsedMB = parseFloat(((user.mediaStorageUsed || 0) / (1024 * 1024)).toFixed(2));
+                    // Live sum of store and vCard files, not the old counter that only went up (plan bug 5.13)
+                    const storageUsedBytes = await require('./mediaQuota').quotaBytesUsed(user.id);
+                    const storageUsedMB = parseFloat((storageUsedBytes / (1024 * 1024)).toFixed(2));
                     await checkThresholds(storageUsedMB, planDetails.storageLimitMb, 'Storage (MB)');
 
                     // ── AI Tokens Quota ──────────────────────────────────────────────────
