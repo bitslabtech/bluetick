@@ -466,6 +466,8 @@ The plan replaces the audit's sections 4, 6 and 7. The audit's line numbers have
 7. **Redis.** Confirm `REDIS_URL` is set in production and the app connects to it. Item 18 above was written when there was no Redis; you've since said it runs.
 8. **Connections.** Run `SHOW max_connections;`. It must be above 10 per API process, plus a few for the migration runner.
 9. *(Optional)* Bring both databases to the same Postgres version (staging 16.16, production 16.14).
+10. **Safety net for forgotten `psql` windows** (after the 13 Dec outage). In Coolify → production Postgres → Custom PostgreSQL Configuration, add `idle_in_transaction_session_timeout = '30min'`, then restart Postgres at a quiet time. Postgres then closes any session that leaves a transaction unfinished and idle for 30 minutes; its unsaved changes are undone. Normal app queries are not affected. Do the same on staging.
+    - The health page also has a new check, **Database sessions**. It warns you after 15 minutes about an unfinished transaction, and names the session when queries wait over 30 seconds for a locked table, with the command to end it.
 
 ### B. Decisions needed from you
 - **Does anything besides the web app call the API?** For example the mobile app, customers' API keys or integrations. The plan keeps response shapes either way, but this sets how carefully each switch is tested.
@@ -554,8 +556,10 @@ The plan replaces the audit's sections 4, 6 and 7. The audit's line numbers have
 2. ✅ (12 Dec) **MATCH** (1518 items): all four unique indexes were created on staging too. In the staging API container's terminal, run `npm run db:check-schema`. It should print **MATCH**. If it prints DIFFERENT, send me the output.
    - **A unique index listed as missing** (`contacts_user_id_phone_unique`, `conversations_user_id_phone_number_unique`, `settings_user_id_unique` or `user_addons_user_id_addon_id_unique`) means staging's test data has duplicates for it. That's expected, since staging wasn't cleaned, and isn't a problem with the deploy. If it's the only difference, treat it as MATCH and go on to step 3.
    - A skipped index won't retry by itself. It's created later, by a migration that runs after the duplicates are gone (on staging: after a clean-up, if you want one).
-3. **← next.** Once it says MATCH: set `DB_SCHEMA_MODE=migrations` on staging and redeploy. The log then says `sequelize.sync() skipped`. Use the app for a day.
+3. ✅ (13 Dec) Once it says MATCH: set `DB_SCHEMA_MODE=migrations` on staging and redeploy. The log then says `sequelize.sync() skipped`. Use the app for a day.
 4. **Restore point before promoting:** production Coolify backup **13 Dec 2026, 03:21 UTC** (7.84 MB, compressed; finished in 7 s), taken after the stats baseline and before `e45a2da` reached production. If anything breaks after the promotion, restore this one. Data written after 03:21 UTC would be lost by a restore, so first try redeploying the previous version.
+   ✅ **Promoted 13 Dec** (`ee0b08e`). The first deploy hung in `0002` because a `psql` window from the 12 Dec clean-up had been `idle in transaction` for 15 hours and held `Contacts`. Login was down from about 03:48 to 04:07 UTC. Ending that session and the stuck migration fixed it; the migrations then ran in about 1 second. Production `db:check-schema`: only `conversations_user_id_phone_number_unique` is missing, as expected. ✅ **`DB_SCHEMA_MODE=migrations` on production and staging** (13 Dec, 05:39 UTC start-up: `Up to date`, `sync() skipped`). Start-up now takes about 1 second instead of about 8.
+   **Rule:** in `psql` on production, always end `BEGIN` with `COMMIT;` or `ROLLBACK;`, then close the window.
    Production: promoting staging to master runs the same four migrations there (still in `sync` mode). Expect one `NOTICE` line, for the conversations index, until the conversation merge has run. Take a Coolify backup first. Then run `npm run db:check-schema` in the production API container, and set `DB_SCHEMA_MODE=migrations` once it says MATCH.
 - From then on, every database change ships as a migration file (my job). `npm run db:migrate -- status` lists what has run.
 

@@ -136,6 +136,40 @@ async function sendMessage(o) {
     });
 }
 
+/**
+ * Emergency path for platform admin alerts only (source 'platform_alert'): sends with credentials the
+ * caller already holds and writes no ledger row, so it works while the database is down or stuck and
+ * sendMessage() cannot run (13 Dec 2026: health alerts were held back for a whole outage). Platform
+ * messages never count toward a customer's stats or plan limit, so only the platform ledger misses them;
+ * each one is logged here instead. Never throws.
+ *
+ * @param {object} o
+ * @param {string} o.source        must be 'platform_alert'
+ * @param {object} o.credentials   { token, phoneNumberId }
+ * @param {object} o.payload       Meta message body (to, type, text/template)
+ */
+async function sendWithoutLedger({ source, credentials, payload }) {
+    if (source !== 'platform_alert') return { ok: false, error: 'Only platform admin alerts may skip the ledger', errorCode: 'LOCAL' };
+    if (!credentials || !credentials.token || !credentials.phoneNumberId) return { ok: false, error: 'No sender credentials', errorCode: 'LOCAL' };
+    try {
+        const res = await axios.post(`${GRAPH}/${credentials.phoneNumberId}/messages`, { messaging_product: 'whatsapp', ...payload }, {
+            headers: { Authorization: `Bearer ${credentials.token}`, 'Content-Type': 'application/json' },
+            timeout: 10000,
+            validateStatus: () => true,
+            btGateway: true
+        });
+        const wamid = res.data?.messages?.[0]?.id;
+        if (res.status >= 200 && res.status < 300 && wamid) {
+            console.warn(`[OUTBOUND] ${source} sent without a ledger row (database not usable): ${wamid}`);
+            return { ok: true, wamid, data: res.data };
+        }
+        const metaErr = res.data?.error || {};
+        return { ok: false, error: metaErr.message || `Meta API error (HTTP ${res.status})`, errorCode: String(metaErr.code ?? res.status) };
+    } catch (err) {
+        return { ok: false, error: err.message, errorCode: 'NETWORK' };
+    }
+}
+
 // For callers whose existing code expects an exception on failure
 async function sendOrThrow(o) {
     const r = await sendMessage(o);
@@ -178,4 +212,4 @@ async function markRetried(where) {
     // No live notice here: the retry send that follows notifies (see result())
 }
 
-module.exports = { sendMessage, sendOrThrow, recordLocalFailure, markRetried, GRAPH, GRAPH_VERSION };
+module.exports = { sendMessage, sendOrThrow, sendWithoutLedger, recordLocalFailure, markRetried, GRAPH, GRAPH_VERSION };

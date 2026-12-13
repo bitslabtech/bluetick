@@ -44,20 +44,73 @@ async function withMigrationLock(sequelize, fn) {
     }
 }
 
-// Runs every pending migration. Throws on failure: start-up must stop rather than run on a half-changed schema.
-async function runMigrations(sequelize, { logger = console } = {}) {
-    return withMigrationLock(sequelize, async () => {
-        const migrator = buildMigrator(sequelize, { logger: undefined });
-        const pending = await migrator.pending();
-        if (!pending.length) {
-            logger.log('[MIGRATIONS] Up to date.');
-            return [];
-        }
-        logger.log(`[MIGRATIONS] Running ${pending.length}: ${pending.map((m) => m.name).join(', ')}`);
-        const done = await migrator.up();
-        logger.log('[MIGRATIONS] Done.');
-        return done;
+// How long one statement may wait for a table another session is using. Without a limit, a change
+// such as ALTER TABLE waits for ever behind a long open transaction (an "idle in transaction" psql
+// window, a long job), and while it waits, the live app's queries on that table queue up behind it.
+// With the limit the migration gives up, is rolled back (each one is a transaction or safe to repeat),
+// and is tried again a few times. If the table stays busy, start-up stops, so the deploy fails and the
+// running version keeps serving.
+const LOCK_TIMEOUT_MS = parseInt(process.env.MIGRATION_LOCK_TIMEOUT_MS || '5000', 10);
+const LOCK_ATTEMPTS = parseInt(process.env.MIGRATION_LOCK_ATTEMPTS || '5', 10);
+const LOCK_RETRY_WAIT_MS = 3000;
+
+function isLockTimeout(err) {
+    for (let e = err, depth = 0; e && depth < 5; e = e.cause || e.original || e.parent, depth++) {
+        if (e.code === '55P03' || /lock timeout/i.test(e.message || '')) return true;
+    }
+    return false;
+}
+
+// A separate connection pool for the migrations, with lock_timeout set, so the app's own pool is unchanged.
+function migrationConnection(sequelize) {
+    const { Sequelize } = require('sequelize');
+    const cfg = sequelize.connectionManager.config;
+    return new Sequelize(cfg.database, cfg.username, cfg.password, {
+        host: cfg.host,
+        port: cfg.port,
+        dialect: 'postgres',
+        logging: false,
+        pool: { max: 2, min: 0 },
+        dialectOptions: { ...(sequelize.options.dialectOptions || {}), lock_timeout: LOCK_TIMEOUT_MS },
     });
 }
 
-module.exports = { buildMigrator, runMigrations, withMigrationLock, MIGRATIONS_TABLE };
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Runs every pending migration. Throws on failure: start-up must stop rather than run on a half-changed schema.
+async function runMigrations(sequelize, { logger = console, connection, retryWaitMs = LOCK_RETRY_WAIT_MS } = {}) {
+    return withMigrationLock(sequelize, async () => {
+        const db = connection || migrationConnection(sequelize);
+        try {
+            const migrator = buildMigrator(db, { logger: undefined });
+            const pending = await migrator.pending();
+            if (!pending.length) {
+                logger.log('[MIGRATIONS] Up to date.');
+                return [];
+            }
+            logger.log(`[MIGRATIONS] Running ${pending.length}: ${pending.map((m) => m.name).join(', ')}`);
+            const done = [];
+            for (let attempt = 1; ; attempt++) {
+                try {
+                    done.push(...await migrator.up());
+                    break;
+                } catch (err) {
+                    if (!isLockTimeout(err)) throw err;
+                    if (attempt >= LOCK_ATTEMPTS) {
+                        throw new Error(`[MIGRATIONS] Gave up after ${attempt} tries: a table is held by another database session `
+                            + `(lock timeout ${LOCK_TIMEOUT_MS} ms). Find it with: SELECT pid, state, now() - xact_start, query `
+                            + `FROM pg_stat_activity WHERE xact_start IS NOT NULL ORDER BY xact_start; ${err.message}`);
+                    }
+                    logger.warn(`[MIGRATIONS] A table is busy (try ${attempt} of ${LOCK_ATTEMPTS}), trying again: ${err.message}`);
+                    await sleep(retryWaitMs);
+                }
+            }
+            logger.log('[MIGRATIONS] Done.');
+            return done;
+        } finally {
+            if (!connection) await db.close();
+        }
+    });
+}
+
+module.exports = { buildMigrator, runMigrations, withMigrationLock, isLockTimeout, MIGRATIONS_TABLE };

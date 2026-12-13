@@ -133,3 +133,22 @@ describe('0000-baseline', () => {
         expect(sequelize.queries[1]).toMatch(/CREATE TABLE public\."Users"/);
     });
 });
+
+describe('migration lock timeout', () => {
+    const { isLockTimeout } = require('../utils/migrator');
+
+    test('recognises a lock timeout however Umzug and Sequelize wrap it', () => {
+        const pgError = Object.assign(new Error('canceling statement due to lock timeout'), { code: '55P03' });
+        const sequelizeError = Object.assign(new Error('canceling statement due to lock timeout'), { original: pgError });
+        const umzugError = Object.assign(new Error('Migration 0002-align-with-models.js (up) failed: Original error: canceling statement due to lock timeout'), { cause: sequelizeError });
+        expect(isLockTimeout(umzugError)).toBe(true);
+        expect(isLockTimeout(sequelizeError)).toBe(true);
+        expect(isLockTimeout(pgError)).toBe(true);
+    });
+
+    test('does not retry other failures', () => {
+        expect(isLockTimeout(new Error('column "x" does not exist'))).toBe(false);
+        expect(isLockTimeout(Object.assign(new Error('duplicate key'), { code: '23505' }))).toBe(false);
+        expect(isLockTimeout(undefined)).toBe(false);
+    });
+});

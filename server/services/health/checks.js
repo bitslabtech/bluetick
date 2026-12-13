@@ -26,16 +26,53 @@ function axios() { return require('axios'); }
 
 // ── Core ────────────────────────────────────────────────────────────────────
 
+const withTimeout = (promise, ms, what) => {
+    let timer;
+    return Promise.race([
+        promise,
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} did not answer within ${ms / 1000}s`)), ms); timer.unref?.(); }),
+    ]).finally(() => clearTimeout(timer));
+};
+
+// Asks twice at once: through the app's own connection pool, and on a separate connection. That tells
+// "the database is unreachable" apart from "the database answers, but the app's queries are stuck".
 async function checkDatabase() {
     const { sequelize } = require('../../config/database');
-    const [, ms] = await timed(() => sequelize.query('SELECT 1'));
+    const { withProbeClient } = require('./dbProbe');
+    const settle = (p) => p.then((ms) => ({ ok: true, ms }), (err) => ({ ok: false, err }));
+    const [app, probe] = await Promise.all([
+        settle(timed(() => withTimeout(sequelize.query('SELECT 1'), 2000, 'The app connection')).then(([, ms]) => ms)),
+        settle(timed(() => withProbeClient((c) => c.query('SELECT 1'), { timeoutMs: 2000 })).then(([, ms]) => ms)),
+    ]);
     const pool = sequelize.connectionManager && sequelize.connectionManager.pool;
     const details = pool ? {
         poolSize: pool.size, poolMax: pool.maxSize, inUse: pool.using, idle: pool.available, waiting: pool.waiting,
     } : {};
-    if (details.waiting > 0) return degraded(`Connections are waiting for the pool (${details.waiting})`, { latencyMs: ms, details });
-    if (ms > 500) return degraded(`Slow response (${ms}ms)`, { latencyMs: ms, details });
-    return ok('Connected', { latencyMs: ms, details });
+    if (!app.ok && !probe.ok) throw app.err;
+    if (!app.ok) {
+        return down(`The database answers, but the app's queries are stuck (${details.waiting || 0} waiting for a connection). `
+            + '"Database sessions" shows what is holding them.', { details });
+    }
+    if (!probe.ok) {
+        details.separateConnection = probe.err.message;
+        return degraded(`App queries work, but a separate connection could not be opened (${probe.err.message})`, { latencyMs: app.ms, details });
+    }
+    if (details.waiting > 0) return degraded(`Connections are waiting for the pool (${details.waiting})`, { latencyMs: app.ms, details });
+    if (app.ms > 500) return degraded(`Slow response (${app.ms}ms)`, { latencyMs: app.ms, details });
+    return ok('Connected', { latencyMs: app.ms, details });
+}
+
+// Unfinished transactions left open, and queries waiting for a locked table, with the session to blame.
+async function checkDbSessions() {
+    const { withProbeClient, evaluateSessions, SESSIONS_SQL } = require('./dbProbe');
+    let rows;
+    try {
+        ({ rows } = await withProbeClient((c) => c.query(SESSIONS_SQL)));
+    } catch (err) {
+        // The database check reports an unreachable database; this one stays quiet rather than alert twice.
+        return notConfigured(`Not checked: ${err.message}`);
+    }
+    return evaluateSessions(rows);
 }
 
 async function checkRedis() {
@@ -399,7 +436,8 @@ async function checkIntegrations() {
 // needsDb: reads from the database; while the database is down it is not run and never alerts on its own.
 
 const CHECKS = [
-    { id: 'database', label: 'Database', group: 'core', critical: true, alert: true, intervalMs: 30 * SEC, timeoutMs: 3 * SEC, run: checkDatabase },
+    { id: 'database', label: 'Database', group: 'core', critical: true, alert: true, intervalMs: 30 * SEC, timeoutMs: 4 * SEC, run: checkDatabase },
+    { id: 'dbSessions', label: 'Database sessions', group: 'core', alert: true, intervalMs: 60 * SEC, timeoutMs: 5 * SEC, run: checkDbSessions },
     { id: 'redis', label: 'Redis', group: 'core', alert: true, intervalMs: 30 * SEC, timeoutMs: 5 * SEC, run: checkRedis },
     { id: 'eventLoop', label: 'Event loop', group: 'server', intervalMs: 30 * SEC, timeoutMs: 2 * SEC, run: checkEventLoop },
     { id: 'memory', label: 'Memory', group: 'server', intervalMs: 30 * SEC, timeoutMs: 2 * SEC, run: checkMemory },
@@ -419,4 +457,4 @@ const CHECKS = [
     { id: 'integrations', needsDb: true, label: 'Optional integrations', group: 'config', affectsOverall: false, intervalMs: 5 * MIN, timeoutMs: 5 * SEC, run: checkIntegrations },
 ];
 
-module.exports = { CHECKS, startLoopMonitor, checkDatabase };
+module.exports = { CHECKS, startLoopMonitor, checkDatabase, checkDbSessions };
