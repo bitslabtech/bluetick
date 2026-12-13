@@ -603,7 +603,7 @@ The plan replaces the audit's sections 4, 6 and 7. The audit's line numbers have
 - **After this deploy, expect:** cart reminders start for carts from the last 7 days; Click-to-WhatsApp welcome goes to new contacts from ads (where switched on); expired auto-tags are removed on the first run.
 - **Your check:** tap an assigned NFC card (or open `https://api.onedash.cloud/n/<card code>`) and confirm the vCard opens (5.16).
 
-### I. Phase 2: indexes (plan section 6) — written 13 Dec, not deployed
+### I. Phase 2: indexes (plan section 6) — staging MATCH 1558 (cf8690b); production promoted 13 Dec ~13:13 UTC (master `ffaa3c4`), restore point 13:09:57 UTC (7.86 MB)
 Migrations 0005 (43 indexes), 0006 (4 search indexes) and 0007 (drop 7 redundant ones) run by themselves when the API starts, like 0003/0004. Each index is built without locking its table; on today's small tables each takes about a second.
 1. **Staging:** after the deploy, run `npm run db:check-schema` in the staging API container. Expect **MATCH (1558 lines)**.
 2. **Production:** take a Coolify backup first, then promote. After the deploy, run `npm run db:check-schema` in the production API container. Expect **MATCH (1558 lines)**.
