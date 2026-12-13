@@ -152,3 +152,56 @@ describe('migration lock timeout', () => {
         expect(isLockTimeout(undefined)).toBe(false);
     });
 });
+
+describe('0004-merge-duplicate-conversations', () => {
+    const m = require(path.join(dir, '0004-merge-duplicate-conversations.js'));
+    const keep = {
+        id: 'old', createdAt: '2026-06-20', updatedAt: '2026-06-20', lastMessage: 'old msg', lastMessageAt: '2026-06-20T10:00:00Z',
+        lastInboundMessageAt: '2026-06-20T09:00:00Z', unreadCount: 1, labels: ['vip'], notes: 'kept note',
+        contactName: 'Asha', assignedTo: null, assignedToName: null,
+    };
+    const newer = {
+        id: 'new', createdAt: '2026-09-04', updatedAt: '2026-09-05', lastMessage: 'new msg', lastMessageAt: '2026-09-04T15:55:49Z',
+        lastInboundMessageAt: '2026-09-04T15:00:00Z', unreadCount: 2, labels: ['vip', 'lead'], notes: '  kept note ',
+        contactName: 'Other', assignedTo: 'agent-1', assignedToName: 'Agent One',
+    };
+
+    test('the kept row takes the latest message, summed unread, all labels and notes once', () => {
+        expect(m.mergedFields(keep, [newer])).toEqual({
+            lastMessage: 'new msg', lastMessageAt: newer.lastMessageAt, lastInboundMessageAt: newer.lastInboundMessageAt,
+            unreadCount: 3, labels: ['vip', 'lead'], notes: 'kept note', contactName: 'Asha',
+            assignedTo: 'agent-1', assignedToName: 'Agent One', updatedAt: '2026-09-05',
+        });
+    });
+
+    test('the kept row keeps its own name and agent, and survives empty or non-array values', () => {
+        const k = { ...keep, assignedTo: 'agent-0', assignedToName: 'Agent Zero', labels: null, notes: '', contactName: '' };
+        const f = m.mergedFields(k, [{ ...newer, labels: 'oops', notes: null, lastMessageAt: null, unreadCount: null }]);
+        expect(f).toMatchObject({ assignedTo: 'agent-0', assignedToName: 'Agent Zero', labels: [], notes: null,
+            contactName: 'Other', lastMessage: 'old msg', unreadCount: 1 });
+    });
+
+    test('merges first, then builds the unique index', async () => {
+        const queries = [];
+        const sequelize = {
+            QueryTypes: { SELECT: 'SELECT' },
+            transaction: async (fn) => fn('tx'),
+            query: jest.fn(async (sql, opts = {}) => {
+                queries.push(sql.replace(/\s+/g, ' ').trim());
+                if (/FOR UPDATE/.test(sql)) return [{ ...keep, userId: 'u', phoneNumber: '91' }, { ...newer, userId: 'u', phoneNumber: '91' }];
+                if (/FROM pg_class/.test(sql)) return [];
+                if (/HAVING count/.test(sql) && opts.type === 'SELECT') return [{ groups: 0 }];
+                return [[], { rowCount: 1 }];
+            }),
+        };
+        const info = jest.spyOn(console, 'info').mockImplementation(() => {});
+        await m.up({ context: { sequelize } });
+        info.mockRestore();
+        const order = ['UPDATE "ChatMessages"', 'UPDATE "Calls"', 'UPDATE "OutboundMessages"', 'UPDATE "Conversations"',
+            'DELETE FROM "Conversations"', 'CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "conversations_user_id_phone_number_unique"'];
+        const at = order.map((s) => queries.findIndex((q) => q.startsWith(s)));
+        expect(at.every((i) => i >= 0)).toBe(true);
+        expect([...at].sort((a, b) => a - b)).toEqual(at);
+        expect(queries.find((q) => q.startsWith('DELETE'))).toBe('DELETE FROM "Conversations" WHERE id IN (:otherIds)');
+    });
+});
