@@ -18,7 +18,7 @@ const upload = multer({
     fileFilter: generalImageFilter
 });
 const fs = require('fs');
-const { manualKeysPatch } = require('../services/whatsappAccounts');
+const { manualKeysPatch, settingsKeysOf } = require('../services/whatsappAccounts');
 
 // ── Security: Mask sensitive values before sending to client ──
 const MASK = '••••••••';
@@ -188,6 +188,8 @@ router.get('/', async (req, res) => {
         }
 
         let jsonRes = maskSettingsForClient(settings);
+        // The manual keys as the account table has them (the Facebook sign-up's too), same masking
+        Object.assign(jsonRes, await settingsKeysOf(req.user.id, maskSecret));
 
         // Admins can read system-level storage config
         if (req.user.isAdmin) {
@@ -479,6 +481,8 @@ router.post('/', requireCapability('settings:manage'), async (req, res) => {
 
         // Return masked version after save
         let jsonRes = maskSettingsForClient(settings);
+        // The manual keys as the account table has them (the Facebook sign-up's too), same masking
+        Object.assign(jsonRes, await settingsKeysOf(req.user.id, maskSecret));
         if (req.user.isAdmin) {
             const SystemConfig = require('../models/SystemConfig');
             const sysConfig = await SystemConfig.getConfig();

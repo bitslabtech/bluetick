@@ -1006,6 +1006,8 @@ router.get('/me', require('../middleware/auth'), async (req, res) => {
         const planDetails = acct.plan;
 
         const userData = user.toJSON();
+        // The WhatsApp number and its status come from the account table (services/whatsappAccounts)
+        Object.assign(userData, await require('../services/whatsappAccounts').userFieldsOf(user.id, user));
         userData.planDetails = planDetails || null;
         // #62/#33 — the client gates its UI from the SAME capability source the server
         // enforces, so the two can never drift. req.user carries the ACTING member's role
@@ -1064,6 +1066,7 @@ router.put('/profile', require('../middleware/auth'), async (req, res) => {
         });
 
         const userData = updatedUser.toJSON();
+        Object.assign(userData, await require('../services/whatsappAccounts').userFieldsOf(updatedUser.id, updatedUser));
         
         // Preserve impersonation flag if present
         if (req.user.origRole === 'Admin') {

@@ -1,7 +1,7 @@
 const express = require('express');
 const { GRAPH_URL } = require('../config/metaGraph');
 const { fetchPhoneDetails, findPhoneNumberId, applyPhoneDetails, phoneDetailsPatch } = require('../utils/waPhoneStatus');
-const { statusOf, saveStatus, saveSignup, disconnect: disconnectAccount, clearManualKeys } = require('../services/whatsappAccounts');
+const { statusOf, userFieldsOf, saveStatus, saveSignup, disconnect: disconnectAccount, clearManualKeys } = require('../services/whatsappAccounts');
 const router = express.Router();
 const axios = require('axios');
 const auth = require('../middleware/auth');
@@ -376,12 +376,12 @@ router.post('/exchange-token', auth, requireCapability('integrations:manage'), a
             user: {
                 wabaId: saved.wabaId,
                 metaBusinessId: saved.metaBusinessId,
-                metaPhoneNumberId: saved.metaPhoneNumberId,
-                metaDisplayPhoneNumber: saved.metaDisplayPhoneNumber,
-                metaQualityRating: saved.metaQualityRating,
-                metaTier: saved.metaTier,
-                metaVerifiedName: saved.metaVerifiedName,
-                metaNameStatus: saved.metaNameStatus
+                metaPhoneNumberId: phone.metaPhoneNumberId,
+                metaDisplayPhoneNumber: phone.metaDisplayPhoneNumber,
+                metaQualityRating: phone.metaQualityRating,
+                metaTier: phone.metaTier,
+                metaVerifiedName: phone.metaVerifiedName,
+                metaNameStatus: phone.metaNameStatus
             }
         });
 
@@ -454,7 +454,6 @@ router.get('/status', auth, async (req, res) => {
             // A limit alert goes once the limit has gone up since it arrived
             if (isAlertResolved({ metaAccountAlert: current.metaAccountAlert, metaTier: patch.metaTier })) patch.metaAccountAlert = null;
             await saveStatus(user.id, patch);
-            await user.reload(); // the response below reads the saved values
         }
 
         // Has the WhatsApp account a payment method on Meta? Without one, paid messages fail.
@@ -464,18 +463,19 @@ router.get('/status', auth, async (req, res) => {
             billing = await getWabaPaymentMethod(wabaId, accessToken, { force: true });
         }
 
+        const wa = await userFieldsOf(user.id); // read after the save above
         res.json({
             message: 'Status refreshed successfully',
             billing,
             user: {
-                wabaId: user.wabaId,
-                metaPhoneNumberId: user.metaPhoneNumberId,
-                metaDisplayPhoneNumber: user.metaDisplayPhoneNumber,
-                metaQualityRating: user.metaQualityRating,
-                metaTier: user.metaTier,
-                metaVerifiedName: user.metaVerifiedName,
-                metaNameStatus: user.metaNameStatus,
-                metaAccountAlert: user.metaAccountAlert || null
+                wabaId: wa.wabaId,
+                metaPhoneNumberId: wa.metaPhoneNumberId,
+                metaDisplayPhoneNumber: wa.metaDisplayPhoneNumber,
+                metaQualityRating: wa.metaQualityRating,
+                metaTier: wa.metaTier,
+                metaVerifiedName: wa.metaVerifiedName,
+                metaNameStatus: wa.metaNameStatus,
+                metaAccountAlert: wa.metaAccountAlert || null
             }
         });
     } catch (error) {
