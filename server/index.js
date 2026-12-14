@@ -94,6 +94,8 @@ const server = http.createServer(app); // NEW HTTP server
 
 // Initialize WebSockets
 initSocket(server);
+// Sidebar badges: tell open tabs when a count changes, instead of polling (database plan, Phase 4.2)
+require('./utils/badgeEvents').registerBadgeHooks();
 
 // Middleware
 app.use(helmet({
@@ -337,6 +339,7 @@ app.use('/api/store', require('./routes/store')); // NEW user store endpoint
 app.use('/api/plans', plansRoute);
 app.use('/api/purchases', purchasesRoute);
 app.use('/api/notifications', notificationsRoute); // NEW
+app.use('/api/badges', require('./routes/badges')); // every sidebar count in one reply (database plan, Phase 4.2)
 app.use('/api/admin-notifications', require('./routes/adminNotifications')); // NEW
 app.use('/api/support', supportRoute); // NEW
 app.use('/api/landing', require('./routes/landing'));

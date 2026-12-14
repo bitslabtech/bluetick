@@ -9,7 +9,7 @@ import axios from 'axios';
 import UserDropdown from './UserDropdown';
 import { formatDate } from '../utils/dateFormat';
 import { prefetchPage, prefetchSidebarPages } from '../utils/pagePrefetch';
-import useVisibleInterval from '../hooks/useVisibleInterval';
+import useBadges, { badgeKey } from '../hooks/useBadges';
 
 const userNavItems = [
     { icon: LayoutDashboard, label: 'Dashboard', path: '/dashboard', perm: 'menu_dashboard' },
@@ -271,20 +271,16 @@ export default function Sidebar({ isOpen, setIsOpen }) {
     const [changelog, setChangelog] = useState([]);
     const [changelogLoading, setChangelogLoading] = useState(false);
     const [hasNewVersion, setHasNewVersion] = useState(false);
-    const [unreadContactMsgs, setUnreadContactMsgs] = useState(0);
-    const [unreadSupportTickets, setUnreadSupportTickets] = useState(0);
-    const [unreadWhatsAppMsgs, setUnreadWhatsAppMsgs] = useState(0);
-    const [unreadPurchases, setUnreadPurchases] = useState(0);
-    const [unreadStoreOrders, setUnreadStoreOrders] = useState(0);
-
-    // Sidebar counts poll only while the tab is visible, and restart only when the signed-in account
-    // changes, not on every /auth/me refresh (database plan, Phase 4.1)
-    const userKey = user ? `${user.id}|${user.isAdmin ? 1 : 0}` : null;
-
-    // Fetch unread store updates (every minute)
-    useVisibleInterval(() => axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/unread-count`)
-        .then(res => setUnreadStoreOrders(res.data.total || 0))
-        .catch(() => {}), 60000, { enabled: !!user && !user.isAdmin, key: userKey });
+    // Every sidebar count comes from one shared GET /api/badges, read again when the server says a
+    // count changed (socket), with a 5-minute fallback while the tab is visible (database plan, Phase 4.2).
+    // The key changes only when the signed-in account changes, not on every /auth/me refresh.
+    const userKey = badgeKey(user);
+    const badges = useBadges(userKey);
+    const unreadStoreOrders = badges.store.total || 0;
+    const unreadWhatsAppMsgs = badges.chat || 0;
+    const unreadContactMsgs = badges.contact || 0;
+    const unreadPurchases = badges.purchases || 0;
+    const unreadSupportTickets = (badges.support.count || 0) + (badges.support.roadmapCount || 0);
 
     // Fetch latest version on mount
     useEffect(() => {
@@ -301,34 +297,6 @@ export default function Sidebar({ isOpen, setIsOpen }) {
                 .catch(() => setCurrentVersion({ version: '1.0.0' }));
         }
     }, [userKey]);
-
-    // Fetch unread WhatsApp messages (every 30 s, and at once when the inbox says a count changed)
-    const fetchWaUnread = () => axios.get(`${import.meta.env.VITE_API_URL}/api/whatsapp/chat/unread-count`)
-        .then(res => setUnreadWhatsAppMsgs(res.data.count || 0))
-        .catch(() => {});
-    const isMember = !!user && !user.isAdmin;
-    useVisibleInterval(fetchWaUnread, 30000, { enabled: isMember, key: userKey });
-    useEffect(() => {
-        if (!isMember) return undefined;
-        const handleUpdate = () => fetchWaUnread();
-        window.addEventListener('whatsapp_unread_update', handleUpdate);
-        return () => window.removeEventListener('whatsapp_unread_update', handleUpdate);
-    }, [isMember, userKey]);
-
-    // Fetch unread count for admins (every minute)
-    useVisibleInterval(() => {
-        axios.get(`${import.meta.env.VITE_API_URL}/api/contact/unread-count`)
-            .then(res => setUnreadContactMsgs(res.data.count))
-            .catch(err => console.error(err));
-        axios.get(`${import.meta.env.VITE_API_URL}/api/purchases/unread-count`)
-            .then(res => setUnreadPurchases(res.data.count))
-            .catch(err => console.error(err));
-    }, 60000, { enabled: !!user?.isAdmin, key: userKey });
-
-    // Fetch unread support ticket count for both users and admins (sidebar red dot, every minute)
-    useVisibleInterval(() => axios.get(`${import.meta.env.VITE_API_URL}/api/support/tickets/unread-count`)
-        .then(res => setUnreadSupportTickets((res.data.count || 0) + (res.data.roadmapCount || 0)))
-        .catch(() => {}), 60000, { enabled: !!user, key: userKey });
 
     const openChangelog = async () => {
         setChangelogOpen(true);

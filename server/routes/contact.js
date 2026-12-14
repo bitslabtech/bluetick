@@ -181,8 +181,9 @@ router.post('/demo', async (req, res) => {
 // GET /api/contact/unread-count - Admin endpoint to get unread message count
 router.get('/unread-count', [auth, admin], async (req, res) => {
     try {
-        const count = await ContactMessage.count({ where: { status: 'unread' } });
-        res.json({ count });
+        // Shared with GET /api/badges (database plan, Phase 4.2)
+        const { contactUnread } = require('../services/badgeCounts');
+        res.json({ count: await contactUnread() });
     } catch (err) {
         console.error('Fetch Unread Contacts Error:', err);
         res.status(500).json({ error: 'Server error fetching count' });

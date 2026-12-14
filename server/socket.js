@@ -53,6 +53,8 @@ async function autoJoinRooms(socket) {
 
         socket.join(userId);
         socket.join(`team_${ownerId}`);
+        // Admins also get admin badge changes (support, contact, purchases, admin bell). Database plan, Phase 4.2
+        if (dbUser.isAdmin) socket.join(require('./utils/badgeEvents').ADMIN_ROOM);
 
         // Cache the member's identity + privacy policy on socket.data so the live-feed
         // broadcaster can apply the SAME rules the inbox page uses (#4), without a DB

@@ -222,9 +222,16 @@ export const SocketProvider = ({ children }) => {
                 });
             };
 
+            // After a reconnect, counts may have changed while events could not arrive: read them once
+            let connectedBefore = false;
             newSocket.on('connect', () => {
                 if (isMounted) setIsConnected(true);
                 joinRooms();
+                if (connectedBefore) {
+                    window.dispatchEvent(new CustomEvent('badges_changed', { detail: { kinds: ['all'] } }));
+                    window.dispatchEvent(new Event('notification_refresh'));
+                }
+                connectedBefore = true;
             });
 
             newSocket.on('disconnect', () => {
@@ -258,6 +265,14 @@ export const SocketProvider = ({ children }) => {
 
             newSocket.on('notification_update', () => {
                 window.dispatchEvent(new Event('notification_refresh'));
+            });
+
+            // A sidebar count changed on the server: useBadges reads /api/badges once,
+            // and the bell reloads when its notices changed (database plan, Phase 4.2)
+            newSocket.on('badges_changed', (payload) => {
+                const kinds = Array.isArray(payload?.kinds) ? payload.kinds : [];
+                window.dispatchEvent(new CustomEvent('badges_changed', { detail: { kinds } }));
+                if (kinds.includes('notifications')) window.dispatchEvent(new Event('notification_refresh'));
             });
 
             // Sound unlocking and the permission request now happen on user clicks
