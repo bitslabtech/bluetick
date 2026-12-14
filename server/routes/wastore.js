@@ -25,6 +25,15 @@ const { fireCAPIEvent } = require('../utils/capi');
 const { priceStoreCart } = require('../utils/storeOrderPricing');
 const { publicCustomerAuthConfig, normalizeCustomerAuthConfig } = require('../utils/customerAuthConfig');
 const { projectPublicStore, projectPublicProduct } = require('../utils/publicStoreView'); // #1 — single public-projection source
+const { getStorefront, StorefrontError } = require('../services/storefrontCache'); // Phase 4.4a
+
+// ?page=&limit= over the cached product list, as the old LIMIT/OFFSET query did (no limit = all)
+const pageOf = (all, query) => {
+    const limit = parseInt(query.limit);
+    if (!(limit > 0)) return { products: all, total: all.length };
+    const page = Math.max(1, parseInt(query.page) || 1);
+    return { products: all.slice((page - 1) * limit, page * limit), total: all.length };
+};
 const { syncStoreQuietly: syncCategoryIds, loadCategoryIndex, projectStoreCategories, projectProductCategories } = require('../services/storeCategories');
 const WaCategory = require('../models/WaCategory');
 const { countStoreContents, deleteStores } = require('../services/StoreDeletion');
@@ -242,82 +251,19 @@ const stripProtectedStoreFields = (body) => {
 
 router.get('/public/:slug', async (req, res) => {
     try {
-        const slug = req.params.slug.toLowerCase();
-        
         // Prevent browser caching so theme and layout changes reflect immediately
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         res.setHeader('Pragma', 'no-cache');
         res.setHeader('Expires', '0');
 
-        const store = await WaStore.findOne({
-            where: { slug, isActive: true }
-        });
-
-        if (!store) {
-            return res.status(404).json({ error: 'Store not found or inactive' });
-        }
-
-        const owner = await User.findByPk(store.userId, {
-            attributes: ['id', 'plan', 'planStatus']
-        });
-
-        if (!owner || (owner.planStatus !== 'Active' && owner.planStatus !== 'Trial')) {
-            return res.status(403).json({ error: 'This store is currently unavailable.' });
-        }
-
-        // Fetch owner's plan limit/access (rename-safe: resolve by id)
-        const { resolvePlanForUser } = require('../services/accountPlan');
-        const ownerPlan = await resolvePlanForUser(owner);
-        if (!ownerPlan || !ownerPlan.allowWaStore) {
-             return res.status(403).json({ error: 'This store is currently unavailable due to plan restrictions.' });
-        }
-
-        // ⚠️ View increment moved to dedicated POST /public/:slug/view endpoint
-        // to prevent double-counting from React StrictMode / multiple re-renders
-
-        // Fetch products — if showOutOfStock is enabled, include out-of-stock products
-        // so the frontend shows them with an "Out of Stock" badge; otherwise only return in-stock
-        const showOutOfStock = store.inventoryConfig?.showOutOfStock === true;
-        const page = parseInt(req.query.page) || 1;
-        const limit = parseInt(req.query.limit);
-        
-        const queryOptions = {
-            where: showOutOfStock
-                ? { storeId: store.id }
-                : { storeId: store.id, inStock: true },
-            order: [['createdAt', 'DESC']] // Show newest first
-        };
-
-        if (limit) {
-            queryOptions.limit = limit;
-            queryOptions.offset = (page - 1) * limit;
-        }
-
-        const { count, rows: products } = await WaProduct.findAndCountAll(queryOptions);
-
-        // Fetch trending products explicitly for the Trending Now slider
-        const trendingOptions = {
-            where: showOutOfStock
-                ? { storeId: store.id, isTrending: true }
-                : { storeId: store.id, isTrending: true, inStock: true },
-            order: [['updatedAt', 'DESC']],
-            limit: store.trendingLimit || 8
-        };
-        const trendingProducts = await WaProduct.findAll(trendingOptions);
-
-        // Strip secrets/PII (paymentConfig, taxConfig seller PII, notificationTemplates,
-        // abandonedCartConfig, customerAuthConfig) via the shared public projection (#1).
-        const responseData = projectPublicStore(store);
-        // Converted stores: category names, images and lists come from the category ids
-        const categoryIndex = await loadCategoryIndex(store);
-        projectStoreCategories(responseData, categoryIndex);
-
-        // wholesalePrice and costPrice are owner-only — projectPublicProduct strips them.
-        const safeProducts = (products || []).map(p => projectProductCategories(projectPublicProduct(p), categoryIndex));
-        const safeTrendingProducts = (trendingProducts || []).map(p => projectProductCategories(projectPublicProduct(p), categoryIndex));
-
-        res.json({ store: responseData, products: safeProducts, trendingProducts: safeTrendingProducts, totalProducts: count });
+        // Store, owner and plan checks, products and trending come from the storefront cache,
+        // cleared on every store, product or category change (database plan, Phase 4.4a).
+        // The reply is the same as before. Views are counted by POST /public/:slug/view.
+        const sf = await getStorefront({ slug: req.params.slug });
+        const { products, total } = pageOf(sf.products, req.query);
+        res.json({ store: sf.store, products, trendingProducts: sf.trendingProducts, totalProducts: total });
     } catch (error) {
+        if (error instanceof StorefrontError) return res.status(error.status).json({ error: error.message });
         console.error("Fetch Public Store error:", error);
         res.status(500).json({ error: 'Server error fetching store' });
     }
@@ -368,71 +314,17 @@ router.post('/public/:slug/view', viewLimiter, async (req, res) => {
 // Get Public Store by Domain
 router.get('/public/domain/:domain', async (req, res) => {
     try {
-        const { domain } = req.params;
-
         // Prevent browser caching
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         res.setHeader('Pragma', 'no-cache');
         res.setHeader('Expires', '0');
 
-        const lookupDomain = domain.startsWith('www.') ? domain.slice(4) : domain;
-        const store = await WaStore.findOne({
-            where: { 
-                customDomain: [lookupDomain, `www.${lookupDomain}`], 
-                isActive: true 
-            }
-        });
-
-        if (!store) {
-            return res.status(404).json({ error: 'Store not found or inactive' });
-        }
-
-        const owner = await User.findByPk(store.userId, {
-            attributes: ['id', 'plan', 'planStatus']
-        });
-
-        if (!owner || (owner.planStatus !== 'Active' && owner.planStatus !== 'Trial')) {
-            return res.status(403).json({ error: 'This store is currently unavailable.' });
-        }
-
-        // Fetch owner's plan limit/access (rename-safe: resolve by id)
-        const { resolvePlanForUser } = require('../services/accountPlan');
-        const ownerPlan = await resolvePlanForUser(owner);
-        if (!ownerPlan || !ownerPlan.allowWaStore) {
-             return res.status(403).json({ error: 'This store is currently unavailable due to plan restrictions.' });
-        }
-
-        // ⚠️ View increment handled by POST /public/:slug/view (called once per session)
-
-        // Fetch products — if showOutOfStock is enabled, include out-of-stock products
-        // so the frontend shows them with an "Out of Stock" badge; otherwise only return in-stock
-        const showOutOfStock = store.inventoryConfig?.showOutOfStock === true;
-        const page = parseInt(req.query.page) || 1;
-        const limit = parseInt(req.query.limit);
-
-        const queryOptions = {
-            where: showOutOfStock
-                ? { storeId: store.id }
-                : { storeId: store.id, inStock: true },
-            order: [['createdAt', 'DESC']]
-        };
-
-        if (limit) {
-            queryOptions.limit = limit;
-            queryOptions.offset = (page - 1) * limit;
-        }
-
-        const { count, rows: products } = await WaProduct.findAndCountAll(queryOptions);
-
-        // Same shared public projection as /public/:slug — strip secrets/PII (#1).
-        const responseData = projectPublicStore(store);
-        const categoryIndex = await loadCategoryIndex(store);
-        projectStoreCategories(responseData, categoryIndex);
-
-        const safeProducts2 = (products || []).map(p => projectProductCategories(projectPublicProduct(p), categoryIndex));
-
-        res.json({ store: responseData, products: safeProducts2, totalProducts: count });
+        // Same storefront cache as /public/:slug, looked up by domain (www. or not); no trending
+        const sf = await getStorefront({ domain: req.params.domain });
+        const { products, total } = pageOf(sf.products, req.query);
+        res.json({ store: sf.store, products, totalProducts: total });
     } catch (error) {
+        if (error instanceof StorefrontError) return res.status(error.status).json({ error: error.message });
         console.error("Fetch Public Store Domain error:", error);
         res.status(500).json({ error: 'Server error fetching store by domain' });
     }

@@ -50,6 +50,11 @@ async function deleteStores(storeIds, { transaction } = {}) {
     };
     if (transaction) await run(transaction);
     else await sequelize.transaction(run);
+    // Raw SQL skips model hooks: drop the deleted stores from the storefront cache (Phase 4.4a)
+    const { clearStore } = require('./storefrontCache');
+    const clear = () => ids.forEach(clearStore);
+    clear();
+    if (transaction && typeof transaction.afterCommit === 'function') transaction.afterCommit(clear);
     return deleted;
 }
 
