@@ -340,7 +340,8 @@ router.post('/publish', async (req, res) => {
         const campaignObjective = objective || 'OUTCOME_ENGAGEMENT';
         if (campaignObjective === 'OUTCOME_ENGAGEMENT') {
             const Settings = require('../models/Settings');
-            let hasWhatsApp = !!(user.metaPhoneNumberId || user.wabaId || user.fbAccessToken);
+            const wa = await require('../services/whatsappAccounts').statusOf(req.user.id, user); // Phase 5a.3
+            let hasWhatsApp = !!(wa && (wa.hasAccount || wa.metaPhoneNumberId || wa.signupWabaId || wa.hasToken));
             if (!hasWhatsApp) {
                 try {
                     const settings = await require('../services/outbound/credentials').resolveSendSettings(req.user.id); // WhatsappAccounts (Phase 5a.2)

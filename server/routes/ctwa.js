@@ -166,7 +166,8 @@ router.get('/status', async (req, res) => {
         // 1. User model fields (set by whatsappAuth.js OAuth flow)
         // 2. Settings model fields (set directly in WhatsApp Settings page)
         const Settings = require('../models/Settings');
-        let hasWhatsApp = !!(user.metaPhoneNumberId || user.wabaId || user.fbAccessToken);
+        const wa = await require('../services/whatsappAccounts').statusOf(req.user.id, user); // Phase 5a.3
+        let hasWhatsApp = !!(wa && (wa.hasAccount || wa.metaPhoneNumberId || wa.signupWabaId || wa.hasToken));
         if (!hasWhatsApp) {
             try {
                 const settings = await require('../services/outbound/credentials').resolveSendSettings(req.user.id); // WhatsappAccounts (Phase 5a.2)
@@ -175,7 +176,7 @@ router.get('/status', async (req, res) => {
                 // Settings table may not exist — non-fatal
             }
         }
-        const hasWabaSetup = !!(user.fbAccessToken && user.wabaId) || hasWhatsApp;
+        const hasWabaSetup = !!(wa?.hasToken && wa?.signupWabaId) || hasWhatsApp;
 
         // ── Check if the Facebook Page is linked to a WhatsApp Business Account ──
         // This is required for CTWA (Click-to-WhatsApp) ads with destination_type='WHATSAPP'
@@ -184,9 +185,9 @@ router.get('/status', async (req, res) => {
 
         // Fast-path: if the user already has a WABA ID configured (from WhatsApp setup),
         // we can reasonably assume their page is linked — skip the expensive Page API call.
-        if (user.wabaId) {
+        if (wa?.signupWabaId) {
             hasPageWabaLink = true;
-            console.log(`[CTWA] User has wabaId ${user.wabaId} — assuming Page-WABA link is valid.`);
+            console.log(`[CTWA] User has wabaId ${wa.signupWabaId} — assuming Page-WABA link is valid.`);
         } else if (hasMetaToken && pageId) {
             try {
                 // Query the page's connected WhatsApp Business Account(s)

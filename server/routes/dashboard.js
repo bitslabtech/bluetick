@@ -61,10 +61,9 @@ router.get('/stats', async (req, res) => {
 
         // Fetch Settings to check WhatsApp Configuration
         const settings = await require('../services/outbound/credentials').resolveSendSettings(userId); // WhatsappAccounts (Phase 5a.2)
-        const isWhatsappConfigured = Boolean(
-            (settings && settings.metaAccessToken && settings.metaPhoneNumberId) ||
-            (user.fbAccessToken && user.metaPhoneNumberId)
-        );
+        // (resolveSendSettings already covers a Facebook sign-up number)
+        const isWhatsappConfigured = Boolean(settings && settings.metaAccessToken && settings.metaPhoneNumberId);
+        const wa = await require('../services/whatsappAccounts').statusOf(userId, user); // quality, tier, name
 
         // Check if any bots are active (AI Bot or Flows)
         const Flow = require('../models/Flow');
@@ -124,17 +123,16 @@ router.get('/stats', async (req, res) => {
         });
 
         // 0 = Meta has not told us the limit yet
-        const waMessagingThreshold = parseMessagingLimit(user.metaTier);
+        const waMessagingThreshold = parseMessagingLimit(wa?.metaTier);
         let parsedTier = 'Unknown';
         if (waMessagingThreshold === Number.MAX_SAFE_INTEGER) parsedTier = 'Unlimited';
         else if (waMessagingThreshold >= 1000) parsedTier = `${waMessagingThreshold / 1000}K Limit`;
         else if (waMessagingThreshold > 0) parsedTier = `${waMessagingThreshold} Limit`;
 
-        // WhatsApp Account Stats — enrich from User model fields (populated by status refresh)
-        // These are set on User model by /api/whatsapp/status regardless of setup path
-        const waQuality    = user.metaQualityRating || (isWhatsappConfigured ? 'GREEN' : 'UNKNOWN');
-        const waDisplayName = user.metaVerifiedName || null;
-        const waDisplayNameStatus = user.metaNameStatus ? user.metaNameStatus.toUpperCase() : 'UNKNOWN';
+        // WhatsApp Account Stats from WhatsappAccounts (populated by the status refresh), Phase 5a.3
+        const waQuality    = wa?.metaQualityRating || (isWhatsappConfigured ? 'GREEN' : 'UNKNOWN');
+        const waDisplayName = wa?.metaVerifiedName || null;
+        const waDisplayNameStatus = wa?.metaNameStatus ? wa.metaNameStatus.toUpperCase() : 'UNKNOWN';
 
         res.json({
             contactsCount,

@@ -29,9 +29,11 @@ function suggestion(which) {
  * Submit a suggested template to Meta (UTILITY; Meta may recategorise) and save it locally.
  * Returns the Template row. Throws Error(message) the app can show.
  */
-async function createSuggested(ownerId, settings, which, bodyOverride) {
+async function createSuggested(ownerId, _settings, which, bodyOverride) {
     const s = SUGGESTIONS[which];
     if (!s) throw new Error('Unknown message');
+    // The WABA and token come from WhatsappAccounts (Phase 5a.3); the Settings row the caller passes is not needed
+    const settings = await require('../services/outbound/credentials').resolveSendSettings(ownerId);
     if (!settings?.metaBusinessAccountId || !settings?.metaAccessToken) throw new Error('Connect WhatsApp first');
 
     const body = String(bodyOverride || s.body).trim().slice(0, 1024);

@@ -156,6 +156,42 @@ async function accountOf(ownerId) {
     return WhatsappAccount.findOne({ where: { ownerId } });
 }
 
+/**
+ * The owner's WhatsApp number status in the shape the User columns have (metaTier, metaQualityRating,
+ * metaVerifiedName, metaNameStatus, metaDisplayPhoneNumber, ...), from the table, or from the User row
+ * when the owner has no row (a partial Facebook sign-up, or a copy that failed). Phase 5a.3.
+ *   hasAccount     the table has a row for this owner
+ *   hasToken       a token is on file (the row's, or the User's Facebook sign-up token)
+ *   signupWabaId   the WABA id of a Facebook sign-up (null when the number uses manual keys)
+ * `user` may be a User row the caller already loaded (needs the USER_FIELDS), to save a query.
+ */
+async function statusOf(ownerId, user) {
+    if (!ownerId) return null;
+    const row = await accountOf(ownerId);
+    if (row) {
+        return {
+            hasAccount: true, hasToken: true, source: row.source,
+            metaPhoneNumberId: row.phoneNumberId, wabaId: row.wabaId,
+            signupWabaId: row.source === 'user' ? row.wabaId : null,
+            metaDisplayPhoneNumber: row.displayPhoneNumber, metaVerifiedName: row.verifiedName,
+            metaNameStatus: row.nameStatus, metaQualityRating: row.qualityRating, metaTier: row.tier,
+            metaAccountAlert: row.accountAlert, metaConversations24h: row.conversations24h,
+            metaConversationsFetchedAt: row.conversationsFetchedAt,
+        };
+    }
+    const u = user && user.metaPhoneNumberId !== undefined ? user
+        : await models().User.findByPk(ownerId, { attributes: ['id', ...USER_FIELDS] });
+    if (!u) return null;
+    return {
+        hasAccount: false, hasToken: !!u.fbAccessToken, source: null,
+        metaPhoneNumberId: u.metaPhoneNumberId || null, wabaId: u.wabaId || null, signupWabaId: u.wabaId || null,
+        metaDisplayPhoneNumber: u.metaDisplayPhoneNumber, metaVerifiedName: u.metaVerifiedName,
+        metaNameStatus: u.metaNameStatus, metaQualityRating: u.metaQualityRating, metaTier: u.metaTier,
+        metaAccountAlert: u.metaAccountAlert, metaConversations24h: u.metaConversations24h,
+        metaConversationsFetchedAt: u.metaConversationsFetchedAt,
+    };
+}
+
 // Number -> owner, read on every webhook event: kept a minute, and dropped when an account changes
 const OWNER_CACHE_MS = 60 * 1000;
 const ownerCache = new Map();
@@ -247,7 +283,7 @@ function registerWhatsappAccountHooks() {
 }
 
 module.exports = {
-    accountOf, ownerOfNumber, reportMissingRow, clearOwnerCache,
+    accountOf, statusOf, ownerOfNumber, reportMissingRow, clearOwnerCache,
     accountFromSources, differences, syncOwner, syncAll, registerWhatsappAccountHooks,
     USER_FIELDS, SETTINGS_FIELDS, ACCOUNT_FIELDS,
 };

@@ -76,7 +76,8 @@ async function purgeUser(user) {
     try {
         const Settings = require('../models/Settings');
         const settings = await Settings.findOne({ where: { userId: uid } });
-        if (settings?.metaAccessToken && settings?.metaPhoneNumberId && settings.callSettings?.enabled) {
+        const creds = settings?.callSettings?.enabled ? await require('./outbound/credentials').resolveSendSettings(uid) : null;
+        if (creds?.metaAccessToken && creds?.metaPhoneNumberId) {
             await require('../utils/metaCalling').setCallingStatus(settings, false);
         }
     } catch (e) {

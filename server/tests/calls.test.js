@@ -86,6 +86,11 @@ jest.mock('../models/Conversation', () => ({
     create: async (row) => { mockStore.conv = { id: 'conv-new', ...row }; return mockStore.conv; },
 }));
 jest.mock('../models/Settings', () => ({ findOne: async () => mockStore.settings, findAll: async () => [mockStore.settings] }));
+// The number, token and number status come from WhatsappAccounts (Phase 5a.3): here the mock store's rows
+jest.mock('../services/whatsappAccounts', () => ({ statusOf: async () => mockStore.owner }));
+jest.mock('../services/outbound/credentials', () => ({
+    resolveSendSettings: async () => (mockStore.settings && mockStore.settings.metaAccessToken && mockStore.settings.metaPhoneNumberId ? mockStore.settings : null),
+}));
 jest.mock('../models/User', () => ({
     findAll: async () => mockStore.users,
     findByPk: async () => mockStore.owner,

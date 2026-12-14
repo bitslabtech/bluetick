@@ -8,7 +8,7 @@
  *   stage 2  after `fallbackAfterSec`, every workspace member who has a call device registered
  *   timeout  RING_TIMEOUT_SEC with no answer -> reject at Meta, mark missed, auto-message the caller
  */
-const { Op } = require('sequelize');
+const { Op, literal } = require('sequelize');
 const Call = require('../models/Call');
 const Conversation = require('../models/Conversation');
 const { findOrCreateRow } = require('../utils/findOrCreateRow');
@@ -42,15 +42,21 @@ async function hasVoiceAddon(ownerId) {
     return require('../utils/addonAccess').hasAddon(ownerId, elig.VOICE_ADDON_KEY);
 }
 
+/** The workspace has a WhatsApp number and token (WhatsappAccounts, old columns as fallback). */
+async function hasCredentials(ownerId) {
+    const c = await require('./outbound/credentials').resolveSendSettings(ownerId);
+    return !!(c && c.metaAccessToken && c.metaPhoneNumberId);
+}
+
 /**
  * The state the app shows. Order matters: the first failing check wins.
  * whatsapp_not_connected | addon_required | not_eligible | disabled | ready
  */
 async function getCallStatus(ownerId) {
     const settings = await Settings.findOne({ where: { userId: ownerId } });
-    const owner = await User.findByPk(ownerId, { attributes: ['id', 'metaTier'] });
+    const wa = await require('./whatsappAccounts').statusOf(ownerId); // Phase 5a.3
     const callSettings = elig.resolveCallSettings(settings?.callSettings);
-    const tier = elig.checkTier(owner?.metaTier);
+    const tier = elig.checkTier(wa?.metaTier);
     // Show the selected template's review state next to each automatic message.
     const messageTemplates = {};
     for (const key of ['missedCallMessage', 'closedMessage']) {
@@ -60,7 +66,7 @@ async function getCallStatus(ownerId) {
     }
     const base = { callSettings, messageTemplates, messagingLimit: tier.limit, minimumLimit: elig.MIN_MESSAGING_LIMIT };
 
-    if (!settings?.metaAccessToken || !settings?.metaPhoneNumberId) return { state: 'whatsapp_not_connected', ...base };
+    if (!(await hasCredentials(ownerId))) return { state: 'whatsapp_not_connected', ...base };
     if (!(await hasVoiceAddon(ownerId))) return { state: 'addon_required', ...base };
     if (!tier.eligible) return { state: 'not_eligible', ...base };
     if (!callSettings.enabled) return { state: 'disabled', ...base };
@@ -74,10 +80,9 @@ async function getCallStatus(ownerId) {
  * an unknown messaging limit (tier not fetched yet) never switches anyone off.
  */
 async function suspendReason(ownerId, settings) {
-    if (!settings?.metaAccessToken || !settings?.metaPhoneNumberId) return null; // cannot reach Meta anyway
+    if (!(await hasCredentials(ownerId))) return null; // cannot reach Meta anyway
     if (!(await hasVoiceAddon(ownerId))) return 'addon_required';
-    const owner = await User.findByPk(ownerId, { attributes: ['id', 'metaTier'] });
-    const tier = elig.checkTier(owner?.metaTier);
+    const tier = elig.checkTier((await require('./whatsappAccounts').statusOf(ownerId))?.metaTier);
     if (tier.limit > 0 && !tier.eligible) return 'not_eligible';
     return null;
 }
@@ -120,7 +125,8 @@ async function reconcileCalling(settings) {
 
 /** Scheduler: reconcile every workspace that has calling turned on. */
 async function reconcileAllCalling() {
-    const all = await Settings.findAll({ where: { metaPhoneNumberId: { [Op.ne]: '' } } });
+    // Every workspace with a WhatsApp number: the table's owners (Phase 5a.3), not the old Settings column
+    const all = await Settings.findAll({ where: { userId: { [Op.in]: literal('(SELECT "ownerId" FROM "WhatsappAccounts")') } } });
     let suspended = 0; let restored = 0;
     for (const s of all) {
         if (!elig.resolveCallSettings(s.callSettings).enabled) continue;
@@ -373,8 +379,7 @@ async function sendAutoMessage(call, settings, which) {
         const { sendWhatsAppAndLog } = require('../utils/whatsappSender');
         await sendWhatsAppAndLog({
             userId: call.userId,
-            metaPhoneNumberId: settings.metaPhoneNumberId,
-            metaAccessToken: settings.metaAccessToken,
+            // no number or token here: the gateway looks the owner's up in WhatsappAccounts (Phase 5a.3)
             toPhone: call.phoneNumber,
             type,
             payload,
