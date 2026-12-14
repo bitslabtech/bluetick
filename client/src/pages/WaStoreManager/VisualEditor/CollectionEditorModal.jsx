@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { X, GripVertical, Search, Check, AlertTriangle, Plus, Loader2 } from 'lucide-react';
-import axios from 'axios';
+import { fetchStoreProducts } from '../../../utils/storefrontApi';
 
 export default function CollectionEditorModal({ isOpen, onClose, collectionName, storeSlug, draft, updateDraft }) {
     // Current custom order from the draft (array of product IDs)
@@ -24,8 +24,8 @@ export default function CollectionEditorModal({ isOpen, onClose, collectionName,
             setLoading(true);
             try {
                 // Fetch all products for the store
-                const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/public/${storeSlug}`);
-                const allProducts = res.data?.products || [];
+                const res = await fetchStoreProducts(storeSlug, { all: '1' });
+                const allProducts = res.products || [];
                 setProducts(allProducts);
 
                 // Initialize selected IDs

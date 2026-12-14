@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { GripVertical, X, Loader2 } from 'lucide-react';
-import axios from 'axios';
+import { fetchStoreHeader } from '../../../utils/storefrontApi';
 
 export default function SectionCategories({ draft, updateDraft }) {
     const [allCategories, setAllCategories] = useState([]);
@@ -12,10 +12,11 @@ export default function SectionCategories({ draft, updateDraft }) {
     useEffect(() => {
         if (!draft?.slug) return;
         setLoadingCats(true);
-        axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/public/${draft.slug}`)
-            .then(res => {
+        // The draft's categories plus every category that has products (Phase 4.4c: from the store header's counts)
+        fetchStoreHeader(draft.slug)
+            .then(header => {
                 const cats = new Set(draft.categories || []);
-                (res.data?.products || []).forEach(p => { if (p.category) cats.add(p.category); });
+                Object.keys(header.categoryCounts || {}).forEach(c => { if (c) cats.add(c); });
                 setAllCategories([...cats].filter(Boolean).sort());
             })
             .catch(() => {})

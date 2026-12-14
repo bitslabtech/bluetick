@@ -16,6 +16,7 @@ import SectionVideos from './VisualEditor/SectionVideos';
 import SectionTrending from './VisualEditor/SectionTrending';
 import SectionProducts from './VisualEditor/SectionProducts';
 import SectionFooter from './VisualEditor/SectionFooter';
+import { fetchStoreProducts } from '../../utils/storefrontApi';
 
 const SECTION_META = {
     topbar:      { label: 'Top Bar',           icon: '📣' },
@@ -97,10 +98,11 @@ export default function WaStoreVisualEditor() {
 
                 // Also fetch products so the iframe preview can show them
                 try {
-                    const pRes = await axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/public/${slug}`);
-                    if (pRes.data.products) {
-                        setProducts(pRes.data.products);
-                        productsRef.current = pRes.data.products;
+                    // Every public product, newest first (Phase 4.4c: was the whole-store endpoint)
+                    const pRes = await fetchStoreProducts(slug, { all: '1' });
+                    if (pRes.products) {
+                        setProducts(pRes.products);
+                        productsRef.current = pRes.products;
                     }
                 } catch (_) {
                     // Non-fatal — products just won't show in preview

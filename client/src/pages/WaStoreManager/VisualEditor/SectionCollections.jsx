@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { GripVertical, X, Loader2, Edit2 } from 'lucide-react';
-import axios from 'axios';
 import CollectionEditorModal from './CollectionEditorModal';
+import { fetchStoreHeader } from '../../../utils/storefrontApi';
 
 export default function SectionCollections({ draft, updateDraft }) {
     const collections = draft.homepageCollections || [];
@@ -15,11 +15,10 @@ export default function SectionCollections({ draft, updateDraft }) {
     useEffect(() => {
         if (!draft?.slug) return;
         setLoadingCats(true);
-        axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/public/${draft.slug}`)
-            .then(res => {
-                const cats = new Set();
-                (res.data?.products || []).forEach(p => { if (p.category) cats.add(p.category); });
-                setAvailableCategories([...cats].filter(Boolean).sort());
+        // Categories that have products (Phase 4.4c: from the store header's counts)
+        fetchStoreHeader(draft.slug)
+            .then(header => {
+                setAvailableCategories(Object.keys(header.categoryCounts || {}).filter(Boolean).sort());
             })
             .catch(() => {})
             .finally(() => setLoadingCats(false));
