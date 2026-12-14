@@ -160,8 +160,28 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
         // The webhook URL might be hardcoded to an admin's userId in the App Dashboard.
         // So we must dynamically route the webhook to the correct User based on the phone_number_id or WABA ID in the payload.
         let foundSettings = null;
+        // Phase 5a.2: the owner of the number (or WABA) from WhatsappAccounts; the old Settings lookup
+        // below only runs when no row matches, in case the copy missed it
+        let ownerFound = false;
         try {
+            const wa = require('../services/whatsappAccounts');
             for (const entry of body.entry) {
+                for (const change of entry.changes) {
+                    const owner = await wa.ownerOfNumber(change.value?.metadata?.phone_number_id, entry.id);
+                    if (owner) {
+                        userId = owner;
+                        ownerFound = true;
+                        foundSettings = await Settings.findOne({ where: { userId: owner } });
+                        break;
+                    }
+                }
+                if (ownerFound) break;
+            }
+        } catch (e) {
+            console.error('[WEBHOOK ERROR] Could not look up the number in WhatsappAccounts:', e.message);
+        }
+        try {
+            for (const entry of ownerFound ? [] : body.entry) {
                 const wabaId = entry.id;
                 for (const change of entry.changes) {
                     const phoneNumberId = change.value?.metadata?.phone_number_id;
@@ -181,6 +201,7 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
         } catch (e) {
             console.error('[WEBHOOK ERROR] Failed to dynamically resolve userId:', e.message);
         }
+        if (!ownerFound && foundSettings) require('../services/whatsappAccounts').reportMissingRow(foundSettings.userId, 'webhook');
 
         user = await User.findByPk(userId);
         if (!user) {

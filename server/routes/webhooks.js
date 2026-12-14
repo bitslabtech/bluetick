@@ -35,7 +35,8 @@ router.post('/', async (req, res, next) => {
             ? body.entry?.[0]?.changes?.[0]?.value?.metadata?.phone_number_id
             : null;
         let ownerId = null;
-        if (phoneNumberId) {
+        if (phoneNumberId) ownerId = await require('../services/whatsappAccounts').ownerOfNumber(phoneNumberId);
+        if (phoneNumberId && !ownerId) { // old columns, in case the copy missed this number (Phase 5a.2)
             const Settings = require('../models/Settings');
             const User = require('../models/User');
             const s1 = await Settings.findOne({ where: { metaPhoneNumberId: String(phoneNumberId) }, attributes: ['userId'] });
