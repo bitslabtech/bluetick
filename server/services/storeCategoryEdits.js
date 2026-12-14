@@ -340,6 +340,10 @@ async function setPositions(storeId, moves, transaction) {
                "updatedAt" = NOW()
          WHERE "storeId" = :storeId AND "id"::text IN (${changed.map((_, k) => `:id${k}`).join(', ')})`,
         { replacements, transaction });
+    // Raw SQL skips model hooks: clear the cached storefront (now and after commit). Phase 4.4a
+    const clear = () => require('./storefrontCache').clearStore(storeId);
+    clear();
+    if (transaction && typeof transaction.afterCommit === 'function') transaction.afterCommit(clear);
 }
 
 async function deleteCategory(storeId, userId, id) {

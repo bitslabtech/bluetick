@@ -96,6 +96,8 @@ const server = http.createServer(app); // NEW HTTP server
 initSocket(server);
 // Sidebar badges: tell open tabs when a count changes, instead of polling (database plan, Phase 4.2)
 require('./utils/badgeEvents').registerBadgeHooks();
+// Public storefront cache: cleared on store, product, category and plan changes (database plan, Phase 4.4a)
+require('./services/storefrontCache').registerStorefrontCacheHooks();
 
 // Middleware
 app.use(helmet({
@@ -391,6 +393,7 @@ app.use('/api/vcards', require('./routes/vcards')); // Digital Business Card Con
 app.use('/api/wastore/:storeId/quotations', require('./routes/wastoreQuotations')); // Store Quotations (CRUD + PDF)
 app.use('/api/wastore/:storeId/customers', require('./routes/wastoreCustomerPassword')); // Owner resets a store customer's password
 app.use('/api/wastore/:storeId/categories', require('./routes/wastoreCategories')); // Owner edits categories by id (converted stores)
+app.use('/api/wastore/public', require('./routes/storefrontPublic')); // smaller storefront endpoints (database plan, Phase 4.4a)
 app.use('/api/wastore', require('./routes/wastore')); // WhatsApp Store Config
 app.use('/api/feeds', require('./routes/productFeed')); // Google Merchant / Meta catalogue product feeds
 app.use('/api/media', require('./routes/media')); // Media Gallery & Quota Management
