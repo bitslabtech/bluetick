@@ -16,6 +16,7 @@ import { getStoreRoute, isPlatformDomain } from '../utils/storeRouting';
 import { categoryPath } from '../utils/storeCategoryResolve';
 import PublicQuickAddModal from '../components/PublicQuickAddModal';
 import { trackAddToCart } from '../utils/analytics';
+import { fetchStoreHeader, fetchStoreHome, fetchStoreProducts } from '../utils/storefrontApi';
 // Generates a SEO-friendly product URL slug: "blue-cotton-shirt--a1b2c3d4"
 
 /**
@@ -155,6 +156,10 @@ export default function PublicWaStore({ customSlug }) {
     const [store, setStore] = useState(preloaded?.store || null);
     const [products, setProducts] = useState(preloaded?.products || []);
     const [trendingProducts, setTrendingProducts] = useState(preloaded?.trendingProducts || []);
+    // Phase 4.4b, normal visits: the category list and home sections come from the server.
+    // In the visual editor (draft data pushed by the editor) the full product list is used as before.
+    const [headerCategories, setHeaderCategories] = useState([]);
+    const [homeData, setHomeData] = useState({ collections: [], videoProducts: {} });
     const [loading, setLoading] = useState(!preloaded?.store);
     const [isCartOpen, setIsCartOpen] = useState(false);
     const [quickAddProduct, setQuickAddProduct] = useState(null);
@@ -328,11 +333,11 @@ export default function PublicWaStore({ customSlug }) {
         if (store?.shoppableVideos && Array.isArray(store.shoppableVideos) && store.shoppableVideos.length > 0) {
             return store.shoppableVideos.map(v => ({
                 ...v,
-                product: products?.find(p => p.id === v.productId) || null
+                product: (isEditorMode ? products?.find(p => p.id === v.productId) : homeData.videoProducts[v.productId]) || null
             }));
         }
         return []; // No videos yet
-    }, [store?.shoppableVideos, products]);
+    }, [store?.shoppableVideos, products, isEditorMode, homeData]);
 
     // Theme
     const theme = useMemo(() => getThemeConfig(store?.themeId), [store?.themeId]);
@@ -478,8 +483,10 @@ export default function PublicWaStore({ customSlug }) {
         const fetchStore = async (isSilent = false) => {
             let didRedirect = false;
             try {
-                const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/public/${slug}`);
-                const s = res.data.store;
+                // Phase 4.4b: the store header and the home sections; the product grid loads
+                // its own pages below. Was the whole store and every product (~1 MB for 500).
+                const [header, home] = await Promise.all([fetchStoreHeader(slug), fetchStoreHome(slug)]);
+                const s = header.store;
                 // If store has a verified custom domain and visitor reached via platform domain,
                 // redirect to their custom domain to prevent duplicate URLs (skip in visual editor).
                 if (s?.customDomain && s?.domainStatus === 'verified' && isPlatformDomain() && !isEditorMode) {
@@ -488,11 +495,12 @@ export default function PublicWaStore({ customSlug }) {
                     return;
                 }
 
-                setStore(res.data.store);
-                setProducts(res.data.products);
-                setTrendingProducts(res.data.trendingProducts || []);
-                if (res.data.store?.productGridConfig?.defaultSort) {
-                    setSortBy(res.data.store.productGridConfig.defaultSort);
+                setStore(s);
+                setHeaderCategories(header.categories || []);
+                setHomeData({ collections: home.collections || [], videoProducts: home.videoProducts || {} });
+                setTrendingProducts(home.trendingProducts || []);
+                if (s?.productGridConfig?.defaultSort) {
+                    setSortBy(s.productGridConfig.defaultSort);
                 }
 
                 // Track view once per browser session
@@ -519,11 +527,12 @@ export default function PublicWaStore({ customSlug }) {
                 sessionStorage.setItem(sessionKey, '1');
                 axios.post(`${import.meta.env.VITE_API_URL}/api/wastore/public/${slug}/view`).catch(() => {});
             }
-            // Background refresh after 1.5s — updates data without blocking LCP
-            const t = setTimeout(() => fetchStore(true), 1500);
+            // The embedded data has the store and only the first products: load the header and
+            // home sections now, quietly (the grid loads its own pages). No 1.5 s wait any more.
+            fetchStore(true);
             // Clear the embedded data so it doesn't persist on SPA navigation
             if (window.__STORE_INITIAL_DATA__) delete window.__STORE_INITIAL_DATA__;
-            return () => { clearTimeout(t); cleanupStoreSeo(); };
+            return () => cleanupStoreSeo();
         } else {
             fetchStore();
         }
@@ -541,25 +550,6 @@ export default function PublicWaStore({ customSlug }) {
         localStorage.setItem(`wa_cart_${slug}`, JSON.stringify(cart));
     }, [cart, slug]);
 
-    // ── Re-apply SEO whenever store data, category, or visible products change ──
-    const filteredForSeo = useMemo(() => {
-        if (!products.length) return [];
-        return products.slice(0, 50);
-    }, [products]);
-
-    useEffect(() => {
-        if (store) {
-            applyStoreSeo(store, 'All', filteredForSeo, window.location.origin);
-        }
-    }, [store, filteredForSeo]);
-
-    const categories = useMemo(() => {
-        const fromProducts = products.map(p => p.category).filter(Boolean);
-        const adminCats = Array.isArray(store?.categories) ? store.categories : [];
-        const merged = [...new Set([...adminCats, ...fromProducts])];
-        return merged;
-    }, [products, store]);
-
     const getDisplayPrice = useCallback((priceVal, product) => {
         return parseFloat(priceVal) || 0;
     }, [store]);
@@ -574,7 +564,36 @@ export default function PublicWaStore({ customSlug }) {
     // Title, description, Open Graph and JSON-LD come from applyStoreSeo() above (it uses the
     // owner's SEO settings). A second effect here used to overwrite them with the bare store name.
 
+    // ── Product grid ─────────────────────────────────────────────────────────
+    // Visual editor: the draft list, sorted and paged here as before. Normal visits (Phase 4.4b):
+    // the server sorts and sends one page at a time (12 on a phone, 16 otherwise); "Load more"
+    // adds the next page; the store's "show all" setting asks for every product at once.
+    const paginationMode = store?.productGridConfig?.paginationMode || store?.paginationConfig?.mode || 'load_more';
+    const [pageSize] = useState(() => (window.innerWidth < 768 ? 12 : 16));
+    const gridKey = `${slug}|${sortBy}|${paginationMode}`;
+    const [grid, setGrid] = useState({ key: '', page: 0, items: [], total: 0 });
+    const storeReady = !!store;
+    useEffect(() => {
+        if (isEditorMode || !storeReady) return undefined;
+        let alive = true;
+        const params = paginationMode === 'none'
+            ? { all: '1', sort: sortBy }
+            : { page: currentPage, limit: pageSize, sort: sortBy };
+        fetchStoreProducts(slug, params)
+            .then((d) => {
+                if (!alive) return;
+                setGrid((g) => {
+                    const append = paginationMode === 'load_more' && g.key === gridKey && currentPage === g.page + 1;
+                    return { key: gridKey, page: currentPage, items: append ? [...g.items, ...(d.products || [])] : (d.products || []), total: d.total || 0 };
+                });
+            })
+            .catch(() => { if (alive) toast.error('Failed to load products'); });
+        return () => { alive = false; };
+    }, [isEditorMode, storeReady, slug, sortBy, paginationMode, currentPage, pageSize, gridKey]);
+    const gridReady = isEditorMode || (grid.key === gridKey && grid.page === currentPage);
+
     const filteredAndSortedProducts = useMemo(() => {
+        if (!isEditorMode) return [];
         let result = [...products];
 
         return result.sort((a, b) => {
@@ -585,40 +604,50 @@ export default function PublicWaStore({ customSlug }) {
             if (sortBy === 'name_asc') return (a.name || '').localeCompare(b.name || '');
             return new Date(b.createdAt) - new Date(a.createdAt);
         });
-    }, [products, sortBy]);
+    }, [isEditorMode, products, sortBy]);
 
-    const paginationMode = store?.productGridConfig?.paginationMode || store?.paginationConfig?.mode || 'load_more';
+    // How many products the grid has in all
+    const gridCount = isEditorMode ? filteredAndSortedProducts.length : (grid.key === gridKey ? grid.total : 0);
 
     const paginatedProducts = useMemo(() => {
+        if (!isEditorMode) return grid.key === gridKey ? grid.items : [];
         if (paginationMode === 'none') return filteredAndSortedProducts;
-
-        const isMobile = window.innerWidth < 768;
-        const limit = isMobile ? 12 : 16;
-        
-        if (paginationMode === 'load_more') {
-            return filteredAndSortedProducts.slice(0, currentPage * limit);
-        }
-        
+        if (paginationMode === 'load_more') return filteredAndSortedProducts.slice(0, currentPage * pageSize);
         if (paginationMode === 'pagination') {
-            const start = (currentPage - 1) * limit;
-            return filteredAndSortedProducts.slice(start, start + limit);
+            const start = (currentPage - 1) * pageSize;
+            return filteredAndSortedProducts.slice(start, start + pageSize);
         }
-
         return filteredAndSortedProducts;
-    }, [filteredAndSortedProducts, paginationMode, currentPage]);
-    
-    const hasMoreProducts = useMemo(() => {
-        if (paginationMode === 'none') return false;
-        const isMobile = window.innerWidth < 768;
-        const limit = isMobile ? 12 : 16;
-        return currentPage * limit < filteredAndSortedProducts.length;
-    }, [filteredAndSortedProducts.length, paginationMode, currentPage]);
-    
-    const totalPages = useMemo(() => {
-        const isMobile = window.innerWidth < 768;
-        const limit = isMobile ? 12 : 16;
-        return Math.ceil(filteredAndSortedProducts.length / limit);
-    }, [filteredAndSortedProducts.length]);
+    }, [isEditorMode, grid, gridKey, filteredAndSortedProducts, paginationMode, currentPage, pageSize]);
+
+    const hasMoreProducts = paginationMode !== 'none' && currentPage * pageSize < gridCount;
+    const totalPages = Math.ceil(gridCount / pageSize);
+
+    const changeSort = (value) => { setSortBy(value); setCurrentPage(1); };
+
+    // ── Re-apply SEO whenever store data, category, or visible products change ──
+    // (the first products shown: up to 50 in the editor, the grid's first page otherwise)
+    const filteredForSeo = useMemo(() => {
+        const list = isEditorMode ? products : (grid.key === gridKey && grid.page === 1 ? grid.items : null);
+        if (!list || !list.length) return [];
+        return list.slice(0, 50);
+    }, [isEditorMode, products, grid, gridKey]);
+
+    useEffect(() => {
+        if (store) {
+            applyStoreSeo(store, 'All', filteredForSeo, window.location.origin);
+        }
+    }, [store, filteredForSeo]);
+
+    // Category list: the store's own categories, then any other product category (the server
+    // builds it the same way for normal visits)
+    const categories = useMemo(() => {
+        if (!isEditorMode) return headerCategories;
+        const fromProducts = products.map(p => p.category).filter(Boolean);
+        const adminCats = Array.isArray(store?.categories) ? store.categories : [];
+        const merged = [...new Set([...adminCats, ...fromProducts])];
+        return merged;
+    }, [isEditorMode, headerCategories, products, store]);
 
     const addToCart = (product, qty = 1, isFromQuickAdd = false) => {
         if (!isFromQuickAdd && product.options && Array.isArray(product.options) && product.options.length > 0) {
@@ -888,7 +917,7 @@ export default function PublicWaStore({ customSlug }) {
     return (
         <StoreCustomerWrapper store={store} slug={slug}>
         <StoreInnerWithAuth
-            store={store} theme={theme} slug={slug} products={products} categories={categories}
+            store={store} theme={theme} slug={slug} products={isEditorMode ? products : []} categories={categories}
             cartCount={cartCount} setIsCartOpen={setIsCartOpen}
         >
             {/* ─── MAIN CONTENT ─── */}
@@ -967,8 +996,9 @@ export default function PublicWaStore({ customSlug }) {
                                                                     if (slide.ctaTargetType === 'category' && slide.ctaTargetId) {
                                                                         navigate(getStoreRoute(slug, categoryPath(store, slide.ctaTargetId)));
                                                                     } else if (slide.ctaTargetType === 'product' && slide.ctaTargetId) {
+                                                                        // The product page takes a product id and moves to the product's own address
                                                                         const tp = products.find(p => p.id === slide.ctaTargetId);
-                                                                        if (tp) navigate(getStoreRoute(slug, `/product/${slugifyProduct(tp)}`));
+                                                                        navigate(getStoreRoute(slug, `/product/${tp ? slugifyProduct(tp) : slide.ctaTargetId}`));
                                                                     } else {
                                                                         document.getElementById('products')?.scrollIntoView({ behavior: 'smooth' });
                                                                     }
@@ -1189,9 +1219,11 @@ export default function PublicWaStore({ customSlug }) {
                             return (
                                 <div key="collections" id="section-collections" className="mb-12">
                                     {collectionCats.map(cat => {
-                                        const allCatProducts = products.filter(p => p.category === cat);
-                                        const totalCatCount = allCatProducts.length;
-                                        const catProducts = allCatProducts.slice(0, 8);
+                                        // Editor: from the draft list. Normal visits: the server's first 8 and count.
+                                        const fromServer = isEditorMode ? null : homeData.collections.find(c => c.name === cat);
+                                        const allCatProducts = isEditorMode ? products.filter(p => p.category === cat) : null;
+                                        const totalCatCount = isEditorMode ? allCatProducts.length : (fromServer ? fromServer.total : 0);
+                                        const catProducts = isEditorMode ? allCatProducts.slice(0, 8) : (fromServer ? fromServer.products : []);
                                         if (catProducts.length === 0) return null;
 
                                         // Desktop slider fits ~4 cards in viewport; mobile fits ~2
@@ -1249,13 +1281,13 @@ export default function PublicWaStore({ customSlug }) {
                                     {/* Filters / Sort */}
                                     <div className="flex items-center justify-between mb-6 sm:mb-8 w-full border-b border-gray-100 dark:border-zinc-800/50 pb-4">
                                         <div className={`text-sm font-medium ${theme.textMuted} hidden sm:block`}>
-                                            Showing {filteredAndSortedProducts.length} {filteredAndSortedProducts.length === 1 ? 'product' : 'products'}
+                                            Showing {gridCount} {gridCount === 1 ? 'product' : 'products'}
                                         </div>
                                         <div className="flex items-center gap-2 bg-gray-50/50 hover:bg-gray-100 dark:bg-zinc-900/50 dark:hover:bg-zinc-800 border border-gray-200 dark:border-zinc-800 rounded-full px-4 py-2 transition-all cursor-pointer relative group shadow-sm ml-auto">
                                             <Filter className={`w-4 h-4 ${theme.textMuted}`} />
                                             <span className={`text-[11px] font-bold ${theme.textMuted} uppercase tracking-wider hidden sm:block`}>Sort</span>
                                             <select
-                                                value={sortBy} onChange={(e) => setSortBy(e.target.value)}
+                                                value={sortBy} onChange={(e) => changeSort(e.target.value)}
                                                 aria-label="Sort products"
                                                 className={`bg-transparent text-[13px] font-semibold ${theme.text} outline-none cursor-pointer border-none focus:ring-0 appearance-none pr-5 z-10`}
                                             >
@@ -1269,7 +1301,7 @@ export default function PublicWaStore({ customSlug }) {
                                         </div>
                                     </div>
                                     {/* Product Grid */}
-                                    {filteredAndSortedProducts.length > 0 ? (() => {
+                                    {gridCount > 0 ? (() => {
                                         const desktopCols = store.productGridConfig?.columns || 4;
                                         const mobileCols = 2; // Fixed to 2 for mobile as requested
                                         return (
@@ -1294,7 +1326,7 @@ export default function PublicWaStore({ customSlug }) {
                                                 </div>
                                                 {paginationMode === 'load_more' && hasMoreProducts && (
                                                     <div className="flex justify-center mt-12 w-full">
-                                                        <button onClick={() => setCurrentPage(p => p + 1)} className={`px-8 py-3 rounded-xl font-bold transition-all flex items-center justify-center gap-2 ${theme.buttonStyle} !w-auto mx-auto`}>
+                                                        <button onClick={() => { if (gridReady) setCurrentPage(p => p + 1); }} className={`px-8 py-3 rounded-xl font-bold transition-all flex items-center justify-center gap-2 ${theme.buttonStyle} !w-auto mx-auto`}>
                                                             Load More Products <ChevronDown className="w-5 h-5" />
                                                         </button>
                                                     </div>
@@ -1323,7 +1355,9 @@ export default function PublicWaStore({ customSlug }) {
                                                 )}
                                             </>
                                         );
-                                    })() : (
+                                    })() : !gridReady ? (
+                                        <div className="py-24" aria-busy="true" />
+                                    ) : (
                                         <div className={`text-center py-24 ${theme.cardStyle} rounded-3xl`}>
                                             <ShoppingBag className={`w-12 h-12 ${theme.textMuted} mx-auto mb-4`} />
                                             <h2 className={`text-lg font-semibold ${theme.text} mb-2`}>No products found</h2>

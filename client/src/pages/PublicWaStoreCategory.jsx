@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
-import axios from 'axios';
 import { ShoppingBag, ShoppingCart, X, Plus, Minus, Search, Home, ChevronRight, Menu, Filter, MessageCircle, Check } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -14,9 +13,10 @@ import { getStoreRoute } from '../utils/storeRouting';
 import { resolveCategoryName, resolveSubcategoryName, categoryPath, categorySlug } from '../utils/storeCategoryResolve';
 import { StoreCustomerProvider, useStoreCustomer } from '../context/StoreCustomerContext';
 import { trackAddToCart } from '../utils/analytics';
+import { fetchStoreHeader, fetchStoreProducts } from '../utils/storefrontApi';
 
 // Inner component that reads customer auth context and injects it into the header
-function CategoryPageInner({ store, theme, slug, products, categories, cartCount, setIsCartOpen, children }) {
+function CategoryPageInner({ store, theme, slug, categories, cartCount, setIsCartOpen, children }) {
     const { customer, authConfig } = useStoreCustomer();
     const authEnabled = authConfig?.enabled || store?.customerAuthConfig?.enabled || false;
     const isDarkTheme = theme?.pageBg?.includes('900') || theme?.pageBg?.includes('950') || theme?.pageBg?.includes('black') || theme?.pageBg?.includes('zinc');
@@ -27,7 +27,6 @@ function CategoryPageInner({ store, theme, slug, products, categories, cartCount
                 store={store}
                 theme={theme}
                 slug={slug}
-                products={products}
                 categories={categories}
                 cartCount={cartCount}
                 setIsCartOpen={setIsCartOpen}
@@ -71,7 +70,7 @@ export default function PublicWaStoreCategory({ customSlug }) {
     const navigate = useNavigate();
 
     const [store, setStore] = useState(null);
-    const [products, setProducts] = useState([]);
+    const [headerCategories, setHeaderCategories] = useState([]);
     const [loading, setLoading] = useState(true);
     const [isCartOpen, setIsCartOpen] = useState(false);
     const [cart, setCart] = useState(() => {
@@ -89,9 +88,10 @@ export default function PublicWaStoreCategory({ customSlug }) {
     useEffect(() => {
         const fetchStore = async () => {
             try {
-                const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/public/${slug}`);
-                setStore(res.data.store);
-                setProducts(res.data.products);
+                // Phase 4.4b: the store header; this category's products load below
+                const header = await fetchStoreHeader(slug);
+                setStore(header.store);
+                setHeaderCategories(header.categories || []);
             } catch (error) {
                 toast.error("Failed to load store");
             } finally {
@@ -150,26 +150,25 @@ export default function PublicWaStoreCategory({ customSlug }) {
         window.history.replaceState({}, '', newUrl);
     };
 
-    const categoryProducts = useMemo(() => {
-        return products.filter(p => p.category === categoryName);
-    }, [products, categoryName]);
-
-    const subCategoryCounts = useMemo(() => {
-        const counts = {};
-        categoryProducts.forEach(p => {
-            let subs = [];
-            if (Array.isArray(p.subCategories)) subs = p.subCategories;
-            else if (typeof p.subCategories === 'string') {
-                try { subs = JSON.parse(p.subCategories); } catch { subs = p.subCategories.split(',').map(s => s.trim()); }
-            }
-            if (Array.isArray(subs)) {
-                subs.forEach(sub => {
-                    counts[sub] = (counts[sub] || 0) + 1;
-                });
-            }
-        });
-        return counts;
-    }, [categoryProducts]);
+    // Phase 4.4b: this category's products (sub-category and sort applied by the server, the
+    // same rules as before), every match at once as before, plus counts for the whole category
+    const listKey = `${slug}|${categoryName}|${selectedSubCategory}|${sortBy}`;
+    const [catData, setCatData] = useState({ key: '', products: [], categoryTotal: 0, subCounts: {} });
+    const storeReady = !!store;
+    useEffect(() => {
+        if (!storeReady || !categoryName) return undefined;
+        let alive = true;
+        const key = `${slug}|${categoryName}|${selectedSubCategory}|${sortBy}`;
+        fetchStoreProducts(slug, { category: categoryName, sub: selectedSubCategory || undefined, sort: sortBy, all: '1' })
+            .then((d) => { if (alive) setCatData({ key, products: d.products || [], categoryTotal: d.categoryTotal || 0, subCounts: d.subCounts || {} }); })
+            .catch(() => { if (alive) toast.error('Failed to load products'); });
+        return () => { alive = false; };
+    }, [storeReady, slug, categoryName, selectedSubCategory, sortBy]);
+    const listReady = catData.key === listKey;
+    const categoryTotal = catData.categoryTotal;
+    const subCategoryCounts = catData.subCounts;
+    // Products for the page's SEO data: the list shown
+    const categoryProducts = useMemo(() => (listReady ? catData.products : []), [listReady, catData]);
 
     useEffect(() => {
         if (store) {
@@ -197,37 +196,9 @@ export default function PublicWaStoreCategory({ customSlug }) {
         }
     }, [store, categoryName, selectedSubCategory, categoryProducts]);
 
-    const filteredAndSortedProducts = useMemo(() => {
-        let result = categoryProducts;
-        if (selectedSubCategory) {
-            result = result.filter(p => {
-                if (!p.subCategories) return false;
-                if (Array.isArray(p.subCategories)) return p.subCategories.includes(selectedSubCategory);
-                if (typeof p.subCategories === 'string') {
-                    try {
-                        const arr = JSON.parse(p.subCategories);
-                        return Array.isArray(arr) && arr.includes(selectedSubCategory);
-                    } catch {
-                        return p.subCategories.split(',').map(s => s.trim()).includes(selectedSubCategory);
-                    }
-                }
-                return false;
-            });
-        }
+    const filteredAndSortedProducts = categoryProducts;
 
-        return [...result].sort((a, b) => {
-            if (sortBy === 'price-asc') return parseFloat(a.price) - parseFloat(b.price);
-            if (sortBy === 'price-desc') return parseFloat(b.price) - parseFloat(a.price);
-            return new Date(b.createdAt) - new Date(a.createdAt);
-        });
-    }, [categoryProducts, selectedSubCategory, sortBy]);
-
-    const categories = useMemo(() => {
-        const fromProducts = products.map(p => p.category).filter(Boolean);
-        const adminCats = Array.isArray(store?.categories) ? store.categories : [];
-        const merged = [...new Set([...adminCats, ...fromProducts])];
-        return merged;
-    }, [products, store]);
+    const categories = headerCategories;
 
     const addToCart = (product, qty = 1) => {
         if (product.options && Array.isArray(product.options) && product.options.length > 0) {
@@ -340,7 +311,7 @@ export default function PublicWaStoreCategory({ customSlug }) {
     return (
         <StoreCustomerProvider slug={slug}>
         <div className={`flex flex-col min-h-screen overflow-x-hidden w-full ${theme.pageBg} font-sans ${theme.text} selection:bg-black selection:text-white pb-20 md:pb-0`} style={{ fontFamily: theme.fontFamily, scrollbarGutter: 'stable' }}>
-            <CategoryPageInner store={store} theme={theme} slug={slug} products={products} categories={categories} cartCount={cartCount} setIsCartOpen={setIsCartOpen}>
+            <CategoryPageInner store={store} theme={theme} slug={slug} categories={categories} cartCount={cartCount} setIsCartOpen={setIsCartOpen}>
             <main className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-12">
                 <nav aria-label="Breadcrumb" className="mb-6">
                     <ol className="flex items-center gap-1.5 flex-wrap text-sm">
@@ -390,7 +361,7 @@ export default function PublicWaStoreCategory({ customSlug }) {
                                     onClick={() => handleSelectSubCategory('')}
                                     className="text-xs sm:text-sm font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"
                                 >
-                                    View All ({categoryProducts.length})
+                                    View All ({categoryTotal})
                                 </button>
                             )}
                         </div>
@@ -477,7 +448,7 @@ export default function PublicWaStoreCategory({ customSlug }) {
                                     : 'bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-zinc-700'
                             }`}
                         >
-                            All ({categoryProducts.length})
+                            All ({categoryTotal})
                         </button>
                         {categorySubcategories.map(sub => {
                             const isSelected = selectedSubCategory === sub.name;
@@ -579,7 +550,9 @@ export default function PublicWaStoreCategory({ customSlug }) {
                             })}
                         </div>
                     );
-                })() : (
+                })() : !listReady ? (
+                    <div className="py-24" aria-busy="true" />
+                ) : (
                     <div className={`text-center py-24 ${theme.cardStyle} rounded-3xl shadow-sm border border-transparent`}>
                         <ShoppingBag className={`w-12 h-12 ${theme.textMuted} mx-auto mb-4`} />
                         <h2 className={`text-lg font-semibold ${theme.text} mb-2`}>No products found</h2>

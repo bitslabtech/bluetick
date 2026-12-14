@@ -9,9 +9,9 @@
  *
  *   GET /api/wastore/public/:slug/header                 store without page texts, category list and counts
  *   GET /api/wastore/public/domain/:domain/header        the same, found by custom domain
- *   GET /api/wastore/public/:slug/products?page&limit&category&sub&sort
+ *   GET /api/wastore/public/:slug/products?page&limit&category&sub&sort&all
  *   GET /api/wastore/public/:slug/product/:key            one product + up to 8 suggestions
- *   GET /api/wastore/public/:slug/home                    trending + collection sections
+ *   GET /api/wastore/public/:slug/home                    trending, collection sections, video products
  *   GET /api/wastore/public/:slug/search?q&limit          up to 20 results
  *   GET /api/wastore/public/:slug/page/:key               one policy or custom page
  *
@@ -101,15 +101,37 @@ router.get('/:slug/header', header);
 // A custom domain's store (www. or not), as GET /public/domain/:domain finds it
 router.get('/domain/:domain/header', header);
 
+// Sub-category counts within one category, as the category page counts them
+const subCounts = (list) => {
+    const counts = {};
+    for (const p of list) {
+        let subs = [];
+        if (Array.isArray(p.subCategories)) subs = p.subCategories;
+        else if (typeof p.subCategories === 'string') {
+            try { subs = JSON.parse(p.subCategories); } catch { subs = p.subCategories.split(',').map((x) => x.trim()); }
+        }
+        if (Array.isArray(subs)) for (const x of subs) counts[x] = (counts[x] || 0) + 1;
+    }
+    return counts;
+};
+
+// all=1: every match on one page (the store's "show all" grid setting and the category page,
+// which list everything as before). With a category, subCounts and categoryTotal cover the whole
+// category, before any sub-category filter.
 router.get('/:slug/products', withStore(async (req, res, sf) => {
     const { category, sub, sort } = req.query;
     let list = sf.products;
-    if (category) list = list.filter((p) => p.category === category);
+    let counts;
+    let categoryTotal;
+    if (category) { list = list.filter((p) => p.category === category); counts = subCounts(list); categoryTotal = list.length; }
     if (sub) list = list.filter((p) => inSub(p, sub));
     list = [...list].sort(SORTS[sort] || newest);
-    const limit = Math.min(MAX_LIMIT, Math.max(1, parseInt(req.query.limit) || 24));
-    const page = Math.max(1, parseInt(req.query.page) || 1);
-    send(res, { products: list.slice((page - 1) * limit, page * limit), total: list.length, page, limit });
+    const all = req.query.all === '1';
+    const limit = all ? Math.max(1, list.length) : Math.min(MAX_LIMIT, Math.max(1, parseInt(req.query.limit) || 24));
+    const page = all ? 1 : Math.max(1, parseInt(req.query.page) || 1);
+    const body = { products: list.slice((page - 1) * limit, page * limit), total: list.length, page, limit };
+    if (counts) { body.subCounts = counts; body.categoryTotal = categoryTotal; }
+    send(res, body);
 }));
 
 // Found by its own slug, by the short id at the end of the address, or by its full id
@@ -131,7 +153,11 @@ router.get('/:slug/home', withStore(async (req, res, sf) => {
         const all = sf.products.filter((p) => p.category === name);
         return { name, products: all.slice(0, 8), total: all.length };
     }).filter((c) => c.total > 0);
-    send(res, { trendingProducts: sf.trendingProducts, collections });
+    // Products the store's shoppable videos link to, by id
+    const videoIds = new Set((Array.isArray(sf.store.shoppableVideos) ? sf.store.shoppableVideos : []).map((v) => v && v.productId).filter(Boolean));
+    const videoProducts = {};
+    if (videoIds.size) for (const p of sf.products) if (videoIds.has(p.id)) videoProducts[p.id] = p;
+    send(res, { trendingProducts: sf.trendingProducts, collections, videoProducts });
 }));
 
 // Name or description contains the words typed (any case), as the header search does

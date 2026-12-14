@@ -26,6 +26,21 @@ export async function fetchStoreProduct(slug, key) {
     return data;
 }
 
+/** Trending products, the chosen collection rows (8 each + total) and the shoppable videos' products by id. */
+export async function fetchStoreHome(slug) {
+    const { data } = await axios.get(`${base(slug)}/home`);
+    return data;
+}
+
+/**
+ * A page of products: { products, total, page, limit } (+ subCounts when a category is given).
+ * params: page, limit (≤ 48), category, sub, sort, all ('1' = every match).
+ */
+export async function fetchStoreProducts(slug, params) {
+    const { data } = await axios.get(`${base(slug)}/products`, { params });
+    return data;
+}
+
 /** One policy page or custom page: { key, title, content }. 404 when it does not exist. */
 export async function fetchStorePage(slug, key) {
     const { data } = await axios.get(`${base(slug)}/page/${encodeURIComponent(key)}`);
