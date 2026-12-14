@@ -99,6 +99,7 @@ require('./utils/badgeEvents').registerBadgeHooks();
 // Public storefront cache: cleared on store, product, category and plan changes (database plan, Phase 4.4a)
 require('./services/storefrontCache').registerStorefrontCacheHooks();
 require('./services/storeViewCounter').start(); // store views written once a minute (database plan, Phase 4.4c)
+require('./services/whatsappAccounts').registerWhatsappAccountHooks(); // keep WhatsappAccounts in step with the old columns (database plan, Phase 5a.1)
 
 // Middleware
 app.use(helmet({
@@ -1129,6 +1130,11 @@ const startServer = async () => {
         } catch (e) {
             console.error('[CALL] startup setup failed (calls unavailable until fixed):', e.message);
         }
+
+        // Copy every owner's WhatsApp number and token into WhatsappAccounts (database plan, Phase 5a.1),
+        // including saves the previous version made while this deploy was starting. Background, never fatal.
+        require('./services/whatsappAccounts').syncAll()
+            .catch((e) => console.error('[whatsappAccounts] Start-up copy failed:', e.message));
 
         // Encrypt any access tokens still stored as plain text (only when TOKEN_ENCRYPTION_KEY is set).
         // Runs in the background and never blocks or crashes startup.

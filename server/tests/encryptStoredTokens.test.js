@@ -62,6 +62,6 @@ test('a database error is logged, never thrown', async () => {
     const err = jest.spyOn(console, 'error').mockImplementation(() => {});
     const log = jest.spyOn(console, 'log').mockImplementation(() => {});
     const db = { QueryTypes: { SELECT: 'SELECT' }, query: async () => { throw new Error('db down'); } };
-    await expect(encryptStoredTokens({ sequelize: db, models })).resolves.toMatchObject({ encrypted: 0, failed: 2 });
+    await expect(encryptStoredTokens({ sequelize: db, models })).resolves.toMatchObject({ encrypted: 0, failed: 3 }); // Settings, Users and WhatsappAccounts (Phase 5a)
     err.mockRestore(); log.mockRestore();
 });

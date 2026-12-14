@@ -52,7 +52,8 @@ describe('outbound gateway guard', () => {
             while ((m = re.exec(text))) used.add(m[1]);
         }
         // Keys used for other purposes in the same files (ChatMessage.source values, Meta CAPI, the inbound 'call' record etc.)
-        const NOT_GATEWAY = new Set(['campaign', 'inbox', 'flowbot', 'auto_reply', 'ai_bot', 'admin', 'online', 'pos', 'meta', 'local', 'empty', 'error', 'not_connected', 'call', 'whatsapp']);
+        const NOT_GATEWAY = new Set(['campaign', 'inbox', 'flowbot', 'auto_reply', 'ai_bot', 'admin', 'online', 'pos', 'meta', 'local', 'empty', 'error', 'not_connected', 'call', 'whatsapp',
+            'settings', 'user']); // settings, user: where a WhatsappAccounts row was copied from (Phase 5a), not a sender
         const unknown = [...used].filter(s => !SOURCES[s] && !NOT_GATEWAY.has(s));
         expect(unknown).toEqual([]);
     });

@@ -726,6 +726,33 @@ Every split follows the same steps:
 | 5g | Tickets, roadmap, add-on config, ad insights | Low traffic, low risk |
 | 5h | Order items, customer addresses, money to NUMERIC, foreign keys | Data cleanup |
 
+#### Phase 5 batch plan (14 Dec, after Phase 4; not started)
+**What changed since this phase was written.** Phases 3 and 4 already took most of the speed the splits were for: the login check is one cached read of chosen columns (3.1), the webhook finds the account through an index (0005), the storefront is served from a cache with chosen fields (4.4), and store views no longer rewrite the store row (4.4c). What is left is mostly **correctness** (one fact in one place, money as exact numbers, foreign keys) and **row growth** in the message tables before launch traffic.
+
+**Method: three releases per split, no maintenance window** (instead of the copy-in-a-window above):
+1. **Expand, copy, write both.** A migration adds the table and copies the rows (runs at deploy, seconds at today's size). The code writes the old columns **and** the new table; reads stay on the old columns. A check script in `server/scripts/db-reports/` compares old and new and must show 0 differences on staging and production.
+2. **Switch reads.** One module reads the new table; writes still go to both. Undo = redeploy release 1.
+3. **Clean up**, at least a week later: stop writing the old columns; a migration drops them. Coolify backup first.
+
+**Order (revised):**
+| Batch | What | Why now | Size [Est] |
+|---|---|---|---|
+| 5a | `whatsapp_accounts`: one row per owner with the number, WABA id, token (encrypted, as today), source (manual keys or Facebook sign-up), display name, name status, quality, tier, account alert | Today the number and token live in **both** `Settings` (manual keys, win) and `Users` (Facebook sign-up, fallback); `services/outbound/credentials.js` picks, and the webhook looks in both (`routes/webhooks.js:41`). Two copies are where the display-name and re-register bugs came from | ~25 server files, 0 client |
+| 5e | Message ledger: `MessageLogs` merged into `OutboundMessages`; campaign recipients from the ledger | Biggest row saving (about a third of message rows) before launch volume | `MessageLog` 15 files, `OutboundMessage` 10 |
+| 5f | `contact_labels` and `contact_groups` link tables (replacing label copies in `Contacts`/`Conversations`, group names in `Contacts.tags`, `tagExpiry`) | Renaming a label or group becomes one row; counts by SQL | ~10 server, contacts and inbox pages read the same JSON |
+| 5h | Money: 18 `FLOAT` columns in 8 models to `NUMERIC(12,2)` (in place, not a split); foreign keys after an orphan report | Exact amounts in billing, partner payouts, coupons. Sequelize returns `NUMERIC` as text, so every place that adds them needs `Number()`: checked file by file | 8 models plus their routes |
+| 5b (small) | `store_counters` for POS order numbers (today `COUNT(*) + start`, `wastore.js:1046`, two sales at once can get the same number); retire the old category name fields | Real bug; category IDs have been live since 7 Dec | ~3 files |
+| Later | 5c users / team / subscriptions split, 5d Settings split, rest of the store split, 5g tickets, roadmap, add-on config, ad insights | Low gain now that the login check and storefront are cached; revisit after launch | |
+
+**Batch 5a.1 (release 1) in detail**
+- Migration `0008`: `WhatsappAccounts` (id, `ownerId` → `Users` ON DELETE CASCADE, unique; `phoneNumberId` unique; `wabaId`; `accessToken` encrypted the same way as now; `source`; display number and a digits-only column; verified name and its status; quality; tier; account alert; timestamps). Copy rule = `resolveCredentials` today: manual keys in Settings win, otherwise the Facebook sign-up fields on Users.
+- Before copying, a report lists owners whose two copies disagree (different number or WABA in Settings and Users) and numbers used by two owners. Those need a decision each; nothing is copied for them until decided.
+- Every place that saves these fields also saves the new row (`services/whatsappAccounts.js`): Facebook sign-up (`routes/whatsappAuth.js`), manual keys (`routes/settings.js`), display name (`services/waDisplayName.js`), phone status (`utils/waPhoneStatus.js`), account alerts, disconnect, account deletion.
+- Check script `server/scripts/db-reports/check-whatsapp-accounts.js`: row per configured owner, same number, WABA and token as the old columns.
+- Tests: scratch Postgres copy and dual write; Jest for the module. On production after deploy: the check script shows 0 differences, then a real inbound and outbound message.
+- 5a.2 switches `credentials.js`, the webhook lookup and the status screens to the new table; 5a.3 drops the old columns.
+- **5a.1 written 14 Dec, not deployed.** Migration `0008-whatsapp-accounts.js` (table, `ownerId` FK cascade + unique, `phoneNumberId` unique, `phoneDigits` index; `expected-schema.txt` updated, a fresh database differs only by this table); model `models/WhatsappAccount.js` (token encrypted like the old columns; added to `services/encryptStoredTokens.js`); `services/whatsappAccounts.js`: the copy rule (`accountFromSources`), `syncOwner`, `syncAll` at every start (also catches saves the old version made during a deploy), save hooks on User and Settings (instance saves, saves in a transaction after the commit, bulk updates, Settings deletes; user deletes cascade). A copy problem is logged and never fails the save. Changed from the plan: no copy inside the migration (the start-up copy does it with the same code as the hooks). Check: `node scripts/db-reports/check-whatsapp-accounts.js` (owner ids and counts only). Scratch Postgres with encryption on: manual keys only, Facebook only, both same number, both different numbers (manual wins, status not copied, listed by the check), none, number without token; then quality change, manual token cleared (falls back to Facebook), change inside a transaction, bulk update, Settings deleted, number already owned by another owner (logged, row missing, listed), token added later, disconnect, user deleted. `npm test` 591 passed (new `phase5aWhatsappAccounts.test.js`; token job test now counts 3 columns; the gateway source guard ignores `settings`/`user`).
+
 ### Phase 6: Scale-out (when needed) · Risk: low to medium
 - Redis for shared caches, socket adapter, job locks (one process runs each job) and counters.
 - Partitioning (section 8.7).
