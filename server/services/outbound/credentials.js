@@ -9,6 +9,8 @@ async function resolveCredentials(ownerId) {
     if (!ownerId) return null;
     const wa = require('../whatsappAccounts');
     const account = await wa.accountOf(ownerId);
+    // A sign-up that has a token and a WABA but no number yet cannot send (migration 0010)
+    if (account && !clean(account.phoneNumberId)) return null;
     if (account) {
         return { token: clean(account.accessToken), phoneNumberId: clean(account.phoneNumberId), wabaId: account.wabaId || null, from: account.source };
     }

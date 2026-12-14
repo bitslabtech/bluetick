@@ -25,7 +25,7 @@ const WhatsappAccount = sequelize.define('WhatsappAccount', {
     },
     phoneNumberId: {
         type: DataTypes.STRING(500), // as long as the Settings column it is copied from
-        allowNull: false
+        allowNull: true // empty while a Facebook sign-up has a token and a WABA but no number yet (migration 0010)
     },
     wabaId: {
         type: DataTypes.STRING(500), // as long as the Settings column it is copied from

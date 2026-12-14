@@ -55,6 +55,11 @@ function accountFromSources(user, settings) {
             source: 'user', phoneNumberId: clean(u.metaPhoneNumberId),
             wabaId: orNull(u.wabaId), accessToken: clean(u.fbAccessToken),
         };
+    } else if (clean(u.fbAccessToken) && clean(u.wabaId)) {
+        // A Facebook sign-up that stopped before a number was chosen: token and WABA, no number (migration 0010)
+        account = { source: 'user', phoneNumberId: null, wabaId: clean(u.wabaId), accessToken: clean(u.fbAccessToken) };
+    } else if (clean(s.metaAccessToken) && clean(s.metaBusinessAccountId)) {
+        account = { source: 'settings', phoneNumberId: null, wabaId: clean(s.metaBusinessAccountId), accessToken: clean(s.metaAccessToken) };
     }
     if (!account) return null;
 
@@ -131,8 +136,9 @@ async function syncOwner(ownerId) {
 async function syncAll({ log = console } = {}) {
     const { sequelize } = require('../config/database');
     const ids = await sequelize.query(
-        `SELECT id FROM "Users" WHERE COALESCE("metaPhoneNumberId", '') <> ''
-         UNION SELECT "userId" FROM "Settings" WHERE "userId" IS NOT NULL AND COALESCE("metaPhoneNumberId", '') <> ''
+        `SELECT id FROM "Users" WHERE COALESCE("metaPhoneNumberId", '') <> '' OR COALESCE("wabaId", '') <> ''
+         UNION SELECT "userId" FROM "Settings" WHERE "userId" IS NOT NULL
+               AND (COALESCE("metaPhoneNumberId", '') <> '' OR COALESCE("metaBusinessAccountId", '') <> '')
          UNION SELECT "ownerId" FROM "WhatsappAccounts"`,
         { type: sequelize.QueryTypes.SELECT });
     const counts = {};

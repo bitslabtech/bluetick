@@ -26,6 +26,12 @@ test('credentials come from the WhatsappAccounts row', async () => {
     expect(mockSettingsFind).not.toHaveBeenCalled();
 });
 
+test('a row without a number (a sign-up that stopped half way) is not connected, and is not read from the old columns', async () => {
+    mockAccountFind.mockResolvedValue({ accessToken: 'TOK', phoneNumberId: null, wabaId: 'W1', source: 'user' });
+    expect(await resolveCredentials('o1')).toBeNull();
+    expect(mockSettingsFind).not.toHaveBeenCalled();
+});
+
 test('no row: the old columns are used and the row is copied', async () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     mockAccountFind.mockResolvedValue(null);

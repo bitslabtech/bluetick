@@ -1129,7 +1129,7 @@ column WhatsappAccounts.id uuid NOT NULL
 column WhatsappAccounts.nameStatus character varying(255)
 column WhatsappAccounts.ownerId uuid NOT NULL
 column WhatsappAccounts.phoneDigits character varying(32)
-column WhatsappAccounts.phoneNumberId character varying(500) NOT NULL
+column WhatsappAccounts.phoneNumberId character varying(500)
 column WhatsappAccounts.qualityRating character varying(255)
 column WhatsappAccounts.source character varying(16) NOT NULL
 column WhatsappAccounts.tier character varying(255)
