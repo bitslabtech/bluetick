@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import axios from 'axios';
 import { CheckCircle, MessageCircle, ShoppingBag, Loader2, ChevronDown, ChevronUp } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -10,8 +9,9 @@ import { getThemeConfig } from '../utils/wastoreThemes';
 import { getStoreRoute } from '../utils/storeRouting';
 import { StoreCustomerProvider, useStoreCustomer } from '../context/StoreCustomerContext';
 import { formatDate } from '../utils/dateFormat';
+import { fetchStoreHeader } from '../utils/storefrontApi';
 
-function OrderSuccessInner({ store, theme, slug, products, categories }) {
+function OrderSuccessInner({ store, theme, slug, categories }) {
     const location = useLocation();
     const navigate = useNavigate();
     const [isMobileDetailsOpen, setIsMobileDetailsOpen] = useState(false);
@@ -68,7 +68,6 @@ function OrderSuccessInner({ store, theme, slug, products, categories }) {
                 store={store}
                 theme={theme}
                 slug={slug}
-                products={products}
                 categories={categories}
                 cartCount={0}
                 setIsCartOpen={() => {}}
@@ -201,24 +200,20 @@ export default function PublicWaStoreOrderSuccess({ customSlug }) {
     const slug = customSlug || params.slug;
     
     const [store, setStore] = useState(null);
-    const [products, setProducts] = useState([]);
+    const [categories, setCategories] = useState([]);
     const [loading, setLoading] = useState(true);
 
     const theme = useMemo(() => getThemeConfig(store?.themeId), [store?.themeId]);
 
-    const categories = useMemo(() => {
-        const fromProducts = products.map(p => p.category).filter(Boolean);
-        const adminCats = Array.isArray(store?.categories) ? store.categories : [];
-        const merged = [...new Set([...adminCats, ...fromProducts])];
-        return merged;
-    }, [products, store]);
 
     useEffect(() => {
         const fetchStore = async () => {
             try {
-                const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/public/${slug}`);
-                setStore(res.data.store);
-                setProducts(res.data.products);
+                // Phase 4.4b: the store header (its category list is built the same way:
+                // the store's own categories, then any other product category)
+                const header = await fetchStoreHeader(slug);
+                setStore(header.store);
+                setCategories(header.categories || []);
             } catch (error) {
                 toast.error("Failed to load store");
             } finally {
@@ -292,7 +287,6 @@ export default function PublicWaStoreOrderSuccess({ customSlug }) {
                 store={store} 
                 theme={theme} 
                 slug={slug} 
-                products={products}
                 categories={categories}
             />
         </StoreCustomerProvider>

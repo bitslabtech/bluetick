@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import axios from 'axios';
 import { Home, ChevronRight, LayoutGrid, Search, ArrowRight, Folder, Loader2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import WaStoreFooter from '../components/WaStoreFooter';
@@ -13,8 +12,9 @@ import { getStoreRoute } from '../utils/storeRouting';
 import { categoryPath } from '../utils/storeCategoryResolve';
 import { StoreCustomerProvider, useStoreCustomer } from '../context/StoreCustomerContext';
 import { cdnImg } from '../utils/cdnImage';
+import { fetchStoreHeader } from '../utils/storefrontApi';
 
-function CategoriesPageInner({ store, theme, slug, products, categories, cartCount, setIsCartOpen, children }) {
+function CategoriesPageInner({ store, theme, slug, categories, cartCount, setIsCartOpen, children }) {
     const { customer, authConfig } = useStoreCustomer();
     const authEnabled = authConfig?.enabled || store?.customerAuthConfig?.enabled || false;
     const isDarkTheme = theme?.pageBg?.includes('900') || theme?.pageBg?.includes('950') || theme?.pageBg?.includes('black') || theme?.pageBg?.includes('zinc');
@@ -25,7 +25,6 @@ function CategoriesPageInner({ store, theme, slug, products, categories, cartCou
                 store={store}
                 theme={theme}
                 slug={slug}
-                products={products}
                 categories={categories}
                 cartCount={cartCount}
                 setIsCartOpen={setIsCartOpen}
@@ -43,7 +42,8 @@ export default function PublicWaStoreCategories({ customSlug }) {
     const navigate = useNavigate();
 
     const [store, setStore] = useState(null);
-    const [products, setProducts] = useState([]);
+    // Per-category product counts and first pictures, worked out by the server (Phase 4.4b)
+    const [categoryInfo, setCategoryInfo] = useState({ counts: {}, covers: {} });
     const [loading, setLoading] = useState(true);
     const [isCartOpen, setIsCartOpen] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
@@ -59,11 +59,9 @@ export default function PublicWaStoreCategories({ customSlug }) {
     useEffect(() => {
         const fetchStore = async () => {
             try {
-                const timestamp = new Date().getTime();
-                const query = customSlug ? `?customDomain=${window.location.host}&t=${timestamp}` : `?t=${timestamp}`;
-                const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/public/${slug}${query}`);
-                setStore(res.data.store);
-                setProducts(res.data.products || []);
+                const header = await fetchStoreHeader(slug);
+                setStore(header.store);
+                setCategoryInfo({ counts: header.categoryCounts || {}, covers: header.categoryCovers || {} });
             } catch (error) {
                 toast.error("Failed to load store categories");
             } finally {
@@ -99,26 +97,10 @@ export default function PublicWaStoreCategories({ customSlug }) {
         }
     }, [store]);
 
-    const categoryProductCounts = useMemo(() => {
-        const map = {};
-        products.forEach(p => {
-            if (p.category) {
-                map[p.category] = (map[p.category] || 0) + 1;
-            }
-        });
-        return map;
-    }, [products]);
+    const categoryProductCounts = categoryInfo.counts;
 
     // Representative image fallback for a category (from its products) if no category image set
-    const categoryFallbacks = useMemo(() => {
-        const map = {};
-        products.forEach(p => {
-            if (p.category && !map[p.category] && p.imageUrls && p.imageUrls.length > 0) {
-                map[p.category] = p.imageUrls[0];
-            }
-        });
-        return map;
-    }, [products]);
+    const categoryFallbacks = categoryInfo.covers;
 
     const filteredCategories = useMemo(() => {
         if (!searchTerm.trim()) return categories;
@@ -177,7 +159,6 @@ export default function PublicWaStoreCategories({ customSlug }) {
                     store={store} 
                     theme={theme} 
                     slug={slug} 
-                    products={products} 
                     categories={categories} 
                     cartCount={cartCount} 
                     setIsCartOpen={setIsCartOpen}

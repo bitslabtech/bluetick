@@ -18,8 +18,8 @@ const mockStore = {
         { id: 'bbbbbbbb-2222-0000-0000-000000000002', name: 'Herbal Tea', category: 'Tea', price: '150', createdAt: '2026-12-09', subCategories: '["Leaf"]', description: 'x' },
         { id: 'cccccccc-3333-0000-0000-000000000003', name: 'Tea Bags', category: 'Tea', price: '60', createdAt: '2026-12-08', subCategories: 'Dust, Bag', description: 'x' },
         { id: 'dddddddd-4444-0000-0000-000000000004', name: 'Mug', category: null, price: '50', createdAt: '2026-12-07', description: 'A big mug for GREEN tea' },
-        { id: 'eeeeeeee-5555-0000-0000-000000000005', name: 'Raw Honey', category: 'Honey', price: '300', createdAt: '2026-12-06', description: 'x' },
-        { id: 'ffffffff-6666-0000-0000-000000000006', name: 'Green Tea', slug: 'green-tea', category: 'Tea', price: '120', createdAt: '2026-12-05', subCategories: ['Leaf'], description: 'x' },
+        { id: 'eeeeeeee-5555-0000-0000-000000000005', name: 'Raw Honey', category: 'Honey', price: '300', createdAt: '2026-12-06', description: 'x', imageUrls: ['honey.jpg'] },
+        { id: 'ffffffff-6666-0000-0000-000000000006', imageUrls: ['green.jpg', 'green2.jpg'], name: 'Green Tea', slug: 'green-tea', category: 'Tea', price: '120', createdAt: '2026-12-05', subCategories: ['Leaf'], description: 'x' },
         { id: '99999999-7777-0000-0000-000000000007', name: 'Chai', category: 'Masala', price: '90', createdAt: '2026-12-04', description: 'x' },
     ],
     trendingProducts: [{ id: 't1', name: 'Trend' }],
@@ -29,7 +29,8 @@ jest.mock('../services/storefrontCache', () => {
     class StorefrontError extends Error { constructor(status, message) { super(message); this.status = status; } }
     return {
         StorefrontError,
-        getStorefront: async ({ slug }) => {
+        getStorefront: async ({ slug, domain }) => {
+            if (domain && domain !== 'shop.example.in') throw new StorefrontError(404, 'Store not found or inactive');
             if (mockMode === '404' || slug === 'missing') throw new StorefrontError(404, 'Store not found or inactive');
             if (mockMode === '403') throw new StorefrontError(403, 'This store is currently unavailable.');
             return mockStore;
@@ -113,4 +114,23 @@ test('a missing or unavailable store answers like GET /public/:slug', async () =
     const r = await get('/products');
     expect(r.status).toBe(403);
     expect(r.body.error).toBe('This store is currently unavailable.');
+});
+
+test('header (Phase 4.4b): products per category and the first picture of each', async () => {
+    const r = await get('/header');
+    expect(r.body.categoryCounts).toEqual({ Honey: 2, Tea: 3, Masala: 1 });
+    expect(r.body.categoryCovers).toEqual({ Honey: 'honey.jpg', Tea: 'green.jpg' });
+});
+
+test('header by custom domain (Phase 4.4b), for the custom-domain check', async () => {
+    const r = await request(app).get('/api/wastore/public/domain/shop.example.in/header');
+    expect(r.status).toBe(200);
+    expect(r.body.store.name).toBe('Shop');
+    expect(r.body.store.termsConditions).toBeUndefined();
+    expect((await request(app).get('/api/wastore/public/domain/other.in/header')).status).toBe(404);
+});
+
+test('search: limit (the header asks for 6), at most 20', async () => {
+    expect((await get('/search?q=a&limit=2')).body.products).toHaveLength(2);
+    expect((await get('/search?q=a&limit=99')).body.products.length).toBeLessThanOrEqual(20);
 });

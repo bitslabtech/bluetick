@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { ShoppingCart, Search, Menu, X, ShoppingBag, Home, Tag, ChevronDown, ChevronUp, FileText, Phone, Mail, MessageCircle, User, ArrowLeft } from 'lucide-react';
 
@@ -7,6 +7,7 @@ import { cdnImg } from '../utils/cdnImage';
 import { getStoreRoute } from '../utils/storeRouting';
 import { categoryPath } from '../utils/storeCategoryResolve';
 import { isCategoryLink, categoryLinkPath } from '../utils/storeMenuLinks';
+import { storeHasPage, searchStoreProducts } from '../utils/storefrontApi';
 
 // Helper to slugify product names for URLs
 const slugifyProduct = (productOrName, id) => {
@@ -28,7 +29,6 @@ const slugifyProduct = (productOrName, id) => {
 };
 
 // Helper to check if rich text actually has content (isn't just <p><br></p>)
-const hasContent = (html) => html && html.replace(/<[^>]*>?/gm, '').trim().length > 0;
 
 // Helper for contact info
 const getHasContactInfo = (store) => !!(store.email || store.whatsappNumber || store.phone || store.address);
@@ -69,6 +69,22 @@ export default function WaStoreHeader({
     const [expandedMobileSections, setExpandedMobileSections] = useState({ categories: true, policies: false, contact: false });
      // 'privacy', 'terms', 'return'
 
+    // Pages that no longer load every product (Phase 4.4b) pass none: the search then asks the
+    // server (same rule: name or description contains the words, any case), 250 ms after typing stops.
+    const serverSearchOn = products.length === 0;
+    const storeSlug = store?.slug;
+    const [serverSearch, setServerSearch] = useState({ q: null, products: [] });
+    useEffect(() => {
+        if (!serverSearchOn || !storeSlug || !searchQuery.trim()) return undefined;
+        const q = searchQuery;
+        const t = setTimeout(() => {
+            searchStoreProducts(storeSlug, q, 6)
+                .then((d) => setServerSearch({ q, products: d.products || [] }))
+                .catch(() => setServerSearch({ q, products: [] }));
+        }, 250);
+        return () => clearTimeout(t);
+    }, [serverSearchOn, storeSlug, searchQuery]);
+
     const isDarkTheme = theme?.pageBg?.includes('900') || theme?.pageBg?.includes('950') || theme?.pageBg?.includes('black') || theme?.pageBg?.includes('zinc');
 
     if (!store) return null;
@@ -84,7 +100,14 @@ export default function WaStoreHeader({
     };
 
     const renderSearchResults = () => {
-        const results = products.filter(p => 
+        if (serverSearchOn && serverSearch.q !== searchQuery) {
+            return (
+                <div className="p-6 text-center text-gray-500 dark:text-gray-400">
+                    Searching…
+                </div>
+            );
+        }
+        const results = serverSearchOn ? serverSearch.products : products.filter(p => 
             p.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
             (p.description && p.description.toLowerCase().includes(searchQuery.toLowerCase()))
         ).slice(0, 6);
@@ -940,7 +963,7 @@ export default function WaStoreHeader({
 
 
                                 {/* Pages & Policies Accordion */}
-                                {(getHasContactInfo(store) || hasContent(store.aboutUs) || hasContent(store.privacyPolicy) || hasContent(store.termsConditions) || hasContent(store.returnPolicy) || hasContent(store.shippingPolicy)) && (
+                                {(getHasContactInfo(store) || storeHasPage(store, 'aboutUs') || storeHasPage(store, 'privacyPolicy') || storeHasPage(store, 'termsConditions') || storeHasPage(store, 'returnPolicy') || storeHasPage(store, 'shippingPolicy')) && (
                                     <div className={`border ${theme?.id === 'jewelry' ? 'border-[#B76E79]/25' : 'border-gray-100 dark:border-white/10'} rounded-2xl overflow-hidden`}>
                                         <button 
                                             onClick={() => setExpandedMobileSections(p => ({ ...p, policies: !p.policies }))}
@@ -955,22 +978,22 @@ export default function WaStoreHeader({
                                         
                                         <div className={`transition-all overflow-hidden ${expandedMobileSections.policies ? `max-h-96 border-t ${theme?.id === 'jewelry' ? 'border-[#B76E79]/25' : 'border-gray-100 dark:border-white/10'}` : 'max-h-0'}`}>
                                             <div className={`p-2 space-y-1 ${theme?.id === 'jewelry' ? 'bg-[#EAD8DB]' : 'bg-white dark:bg-black/20'}`}>
-                                                {hasContent(store.aboutUs) && (
+                                                {storeHasPage(store, 'aboutUs') && (
                                                     <Link onClick={() => setIsMobileMenuOpen(false)} to={getStoreRoute(store.slug, '/pages/about-us')} className={`block w-full text-left px-4 py-3 rounded-xl font-medium ${theme?.id === 'jewelry' ? 'text-[#261C1D] hover:bg-[#E2CED1]' : theme.categoryTab}`}>About Us</Link>
                                                 )}
                                                 {getHasContactInfo(store) && (
                                                     <Link onClick={() => setIsMobileMenuOpen(false)} to={getStoreRoute(store.slug, '/pages/contact-us')} className={`block w-full text-left px-4 py-3 rounded-xl font-medium ${theme?.id === 'jewelry' ? 'text-[#261C1D] hover:bg-[#E2CED1]' : theme.categoryTab}`}>Contact Us</Link>
                                                 )}
-                                                {hasContent(store.shippingPolicy) && (
+                                                {storeHasPage(store, 'shippingPolicy') && (
                                                     <Link onClick={() => setIsMobileMenuOpen(false)} to={getStoreRoute(store.slug, '/pages/shipping-policy')} className={`block w-full text-left px-4 py-3 rounded-xl font-medium ${theme?.id === 'jewelry' ? 'text-[#261C1D] hover:bg-[#E2CED1]' : theme.categoryTab}`}>Shipping Policy</Link>
                                                 )}
-                                                {hasContent(store.privacyPolicy) && (
+                                                {storeHasPage(store, 'privacyPolicy') && (
                                                     <Link onClick={() => setIsMobileMenuOpen(false)} to={getStoreRoute(store.slug, '/pages/privacy-policy')} className={`block w-full text-left px-4 py-3 rounded-xl font-medium ${theme?.id === 'jewelry' ? 'text-[#261C1D] hover:bg-[#E2CED1]' : theme.categoryTab}`}>Privacy Policy</Link>
                                                 )}
-                                                {hasContent(store.termsConditions) && (
+                                                {storeHasPage(store, 'termsConditions') && (
                                                     <Link onClick={() => setIsMobileMenuOpen(false)} to={getStoreRoute(store.slug, '/pages/terms-and-conditions')} className={`block w-full text-left px-4 py-3 rounded-xl font-medium ${theme?.id === 'jewelry' ? 'text-[#261C1D] hover:bg-[#E2CED1]' : theme.categoryTab}`}>Terms & Conditions</Link>
                                                 )}
-                                                {hasContent(store.returnPolicy) && (
+                                                {storeHasPage(store, 'returnPolicy') && (
                                                     <Link onClick={() => setIsMobileMenuOpen(false)} to={getStoreRoute(store.slug, '/pages/return-policy')} className={`block w-full text-left px-4 py-3 rounded-xl font-medium ${theme?.id === 'jewelry' ? 'text-[#261C1D] hover:bg-[#E2CED1]' : theme.categoryTab}`}>Return Policy</Link>
                                                 )}
                                             </div>

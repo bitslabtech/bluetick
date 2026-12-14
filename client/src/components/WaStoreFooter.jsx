@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom';
 import { getStoreRoute } from '../utils/storeRouting';
 import { categoryPath } from '../utils/storeCategoryResolve';
 import { poweredByHref } from '../utils/poweredBy';
+import { storeHasPage } from '../utils/storefrontApi';
 
 export default function WaStoreFooter({ store, theme }) {
     const { publicSettings } = useUI();
@@ -32,14 +33,13 @@ export default function WaStoreFooter({ store, theme }) {
     const fBottomBar = isJewelry ? 'border-[#B76E79]/25 text-[#735A5E]' : isAmber ? 'border-[#CDC1AE] text-[#6E584B]' : 'border-gray-100 dark:border-white/10 text-gray-600 dark:text-gray-400';
 
     // Helper to check if rich text actually has content (isn't just <p><br></p>)
-    const hasContent = (html) => html && html.replace(/<[^>]*>?/gm, '').trim().length > 0;
 
     const hasContactInfo = !!(store.email || store.whatsappNumber || store.phone || store.address);
 
-    const hasPolicies = hasContent(store.shippingPolicy) ||
-        hasContent(store.termsConditions) ||
-        hasContent(store.privacyPolicy) ||
-        hasContent(store.returnPolicy);
+    const hasPolicies = storeHasPage(store, 'shippingPolicy') ||
+        storeHasPage(store, 'termsConditions') ||
+        storeHasPage(store, 'privacyPolicy') ||
+        storeHasPage(store, 'returnPolicy');
 
     // Get categories excluding hidden
     const allCategories = (store.categories || []).filter(c => !(store.hiddenCategories || []).includes(c));
@@ -144,7 +144,7 @@ export default function WaStoreFooter({ store, theme }) {
                                     Home
                                 </Link>
                             </li>
-                            {hasContent(store.aboutUs) && (
+                            {storeHasPage(store, 'aboutUs') && (
                                 <li>
                                     <Link
                                         to={getStoreRoute(store.slug, '/pages/about-us')}
@@ -222,7 +222,7 @@ export default function WaStoreFooter({ store, theme }) {
                                 </span>
                             </button>
                             <ul className={`mt-4 sm:mt-0 space-y-3 text-sm sm:text-base font-medium ${openSections.policies ? 'block' : 'hidden sm:block'} ${fListTextColor}`}>
-                                {hasContent(store.shippingPolicy) && (
+                                {storeHasPage(store, 'shippingPolicy') && (
                                     <li>
                                         <Link
                                             to={getStoreRoute(store.slug, '/pages/shipping-policy')}
@@ -232,7 +232,7 @@ export default function WaStoreFooter({ store, theme }) {
                                         </Link>
                                     </li>
                                 )}
-                                {hasContent(store.termsConditions) && (
+                                {storeHasPage(store, 'termsConditions') && (
                                     <li>
                                         <Link
                                             to={getStoreRoute(store.slug, '/pages/terms-and-conditions')}
@@ -242,7 +242,7 @@ export default function WaStoreFooter({ store, theme }) {
                                         </Link>
                                     </li>
                                 )}
-                                {hasContent(store.privacyPolicy) && (
+                                {storeHasPage(store, 'privacyPolicy') && (
                                     <li>
                                         <Link
                                             to={getStoreRoute(store.slug, '/pages/privacy-policy')}
@@ -252,7 +252,7 @@ export default function WaStoreFooter({ store, theme }) {
                                         </Link>
                                     </li>
                                 )}
-                                {hasContent(store.returnPolicy) && (
+                                {storeHasPage(store, 'returnPolicy') && (
                                     <li>
                                         <Link
                                             to={getStoreRoute(store.slug, '/pages/return-policy')}

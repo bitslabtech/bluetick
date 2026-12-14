@@ -89,8 +89,7 @@ export default function PublicWaStoreCategory({ customSlug }) {
     useEffect(() => {
         const fetchStore = async () => {
             try {
-                const timestamp = new Date().getTime();
-                const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/public/${slug}?t=${timestamp}`);
+                const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/public/${slug}`);
                 setStore(res.data.store);
                 setProducts(res.data.products);
             } catch (error) {
