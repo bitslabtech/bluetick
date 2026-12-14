@@ -246,6 +246,44 @@ async function saveStatus(ownerId, patch) {
     return true;
 }
 
+/**
+ * The WhatsApp fields the API puts on the user object (GET /auth/me, profile update) and in the status
+ * refresh and sign-up replies, built from the table (the User row only when the owner has no row yet):
+ * wabaId (the Facebook sign-up's WABA), metaPhoneNumberId and the status fields. Fields with no value are
+ * null. `user` may be a User row the caller already loaded (needs the USER_FIELDS).
+ */
+async function userFieldsOf(ownerId, user) {
+    const s = await statusOf(ownerId, user);
+    if (!s) return {};
+    return {
+        wabaId: s.signupWabaId || null,
+        metaPhoneNumberId: s.metaPhoneNumberId || null,
+        metaDisplayPhoneNumber: s.metaDisplayPhoneNumber ?? null,
+        metaQualityRating: s.metaQualityRating ?? null,
+        metaTier: s.metaTier ?? null,
+        metaVerifiedName: s.metaVerifiedName ?? null,
+        metaNameStatus: s.metaNameStatus ?? null,
+        metaAccountAlert: s.metaAccountAlert ?? null,
+        metaConversations24h: s.metaConversations24h ?? null,
+        metaConversationsFetchedAt: s.metaConversationsFetchedAt ?? null,
+    };
+}
+
+/**
+ * The three manual-key fields of the Settings page, from the table when the owner has an account: the
+ * number, the WABA and the token (`maskToken` shortens it for the client). Returns {} when there is no row,
+ * so the caller keeps what it has.
+ */
+async function settingsKeysOf(ownerId, maskToken) {
+    const row = await accountOf(ownerId);
+    if (!row) return {};
+    return {
+        metaPhoneNumberId: row.phoneNumberId || '',
+        metaBusinessAccountId: row.wabaId || '',
+        metaAccessToken: row.accessToken ? (maskToken ? maskToken(row.accessToken) : row.accessToken) : '',
+    };
+}
+
 const NO_STATUS = {
     metaPhoneNumberId: null, metaDisplayPhoneNumber: null, metaQualityRating: null, metaTier: null,
     metaVerifiedName: null, metaNameStatus: null, metaAccountAlert: null,
@@ -396,7 +434,7 @@ function registerWhatsappAccountHooks() {
 }
 
 module.exports = {
-    accountOf, statusOf, saveStatus, manualKeysPatch, saveSignup, disconnect, clearManualKeys, ownerOfNumber, reportMissingRow, clearOwnerCache,
+    accountOf, statusOf, userFieldsOf, settingsKeysOf, saveStatus, manualKeysPatch, saveSignup, disconnect, clearManualKeys, ownerOfNumber, reportMissingRow, clearOwnerCache,
     accountFromSources, differences, syncOwner, syncAll, registerWhatsappAccountHooks,
     USER_FIELDS, SETTINGS_FIELDS, ACCOUNT_FIELDS,
 };
