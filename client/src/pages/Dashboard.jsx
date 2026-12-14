@@ -289,7 +289,9 @@ const Dashboard = () => {
                     localStorage.setItem('lastWaStatusSync', now.toString());
                     fetchStats(); // Re-fetch stats after silent background sync
                 } catch (err) {
-                    console.error('Silent auto-sync of WA status failed:', err);
+                    // Not connected (400): try again tomorrow, not on every dashboard load (database plan, Phase 4.3)
+                    if (err.response?.status === 400) localStorage.setItem('lastWaStatusSync', now.toString());
+                    else console.error('Silent auto-sync of WA status failed:', err);
                 }
             }
         };

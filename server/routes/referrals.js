@@ -16,9 +16,12 @@ router.get('/stats', auth, async (req, res) => {
         if (!user) return res.status(404).json({ error: 'User not found' });
 
         if (!user.referralCode) {
+            // First visit: create the code once. Only fills an empty code, so two first visits at the
+            // same time cannot give the user two different codes (database plan, Phase 4.3)
             const crypto = require('crypto');
-            user.referralCode = crypto.randomBytes(4).toString('hex').toUpperCase();
-            await user.save();
+            const code = crypto.randomBytes(4).toString('hex').toUpperCase();
+            await User.update({ referralCode: code }, { where: { id: user.id, referralCode: null } });
+            await user.reload({ attributes: ['referralCode'] });
         }
 
         // 2. Get all users who they referred
