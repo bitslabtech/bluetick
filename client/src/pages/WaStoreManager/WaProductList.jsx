@@ -243,6 +243,15 @@ export default function WaProductList() {
         fetchProducts();
     }, [storeId]);
 
+    // Database plan, Phase 4.5: after a save, delete or bulk action the list changes in place from
+    // the server's reply instead of loading every product (and every store) again.
+    // A product the server sent back replaces the one with its id.
+    const patchProducts = (changed) => {
+        if (!Array.isArray(changed) || changed.length === 0) return;
+        const byId = new Map(changed.map(p => [p.id, p]));
+        setProducts(prev => prev.map(p => byId.get(p.id) || p));
+    };
+
     const fetchProducts = async () => {
         try {
             const storeRes = await axios.get(`${import.meta.env.VITE_API_URL}/api/wastore`);
@@ -327,7 +336,7 @@ export default function WaProductList() {
             toast.success(res.data?.message || "Subcategories updated successfully");
             setShowBulkSubModal(false);
             setSelectedProductIds([]);
-            fetchProducts();
+            patchProducts(res.data?.products);
         } catch (error) {
             toast.error(error.response?.data?.error || "Failed to update subcategories");
         } finally {
@@ -344,10 +353,12 @@ export default function WaProductList() {
                 inStock: pendingBulkInventoryStatus
             });
             toast.success(`Updated ${res.data?.count || selectedProductIds.length} products to ${pendingBulkInventoryStatus ? 'In Stock' : 'Out of Stock'}`);
+            const changed = new Set(selectedProductIds);
+            const inStock = pendingBulkInventoryStatus;
+            setProducts(prev => prev.map(p => changed.has(p.id) ? { ...p, inStock } : p));
             setShowBulkInventoryModal(false);
             setPendingBulkInventoryStatus(null);
             setSelectedProductIds([]);
-            fetchProducts();
         } catch (error) {
             toast.error(error.response?.data?.error || "Failed to update inventory status");
         } finally {
@@ -363,9 +374,10 @@ export default function WaProductList() {
                 productIds: selectedProductIds
             });
             toast.success(res.data?.message || `Deleted ${selectedProductIds.length} products`);
+            const gone = new Set(selectedProductIds);
+            setProducts(prev => prev.filter(p => !gone.has(p.id)));
             setShowBulkDeleteModal(false);
             setSelectedProductIds([]);
-            fetchProducts();
         } catch (error) {
             toast.error(error.response?.data?.error || "Failed to delete products");
         } finally {
@@ -437,14 +449,16 @@ export default function WaProductList() {
                 });
 
             if (editingProduct) {
-                await axios.put(`${import.meta.env.VITE_API_URL}/api/wastore/products/${editingProduct.id}`, payload);
+                const res = await axios.put(`${import.meta.env.VITE_API_URL}/api/wastore/products/${editingProduct.id}`, payload);
+                patchProducts([res.data]);
                 toast.success("Product updated");
             } else {
-                await axios.post(`${import.meta.env.VITE_API_URL}/api/wastore/${storeId}/products`, payload);
+                const res = await axios.post(`${import.meta.env.VITE_API_URL}/api/wastore/${storeId}/products`, payload);
+                // Newest first, as the list is loaded
+                setProducts(prev => [res.data, ...prev.filter(p => p.id !== res.data.id)]);
                 toast.success("Product added");
             }
             setShowModal(false);
-            fetchProducts();
         } catch (error) {
             toast.error("Failed to save product");
         }
@@ -455,7 +469,7 @@ export default function WaProductList() {
         try {
             await axios.delete(`${import.meta.env.VITE_API_URL}/api/wastore/products/${productId}`);
             toast.success("Product deleted");
-            fetchProducts();
+            setProducts(prev => prev.filter(p => p.id !== productId));
         } catch (error) {
             toast.error("Failed to delete product");
         }
@@ -464,11 +478,9 @@ export default function WaProductList() {
     const toggleTrending = async (product) => {
         try {
             const updated = !product.isTrending;
-            await axios.put(`${import.meta.env.VITE_API_URL}/api/wastore/products/${product.id}`, {
-                ...product,
-                isTrending: updated
-            });
-            setProducts(products.map(p => p.id === product.id ? { ...p, isTrending: updated } : p));
+            // Only the flag: the update route keeps every field a request leaves out
+            const res = await axios.put(`${import.meta.env.VITE_API_URL}/api/wastore/products/${product.id}`, { isTrending: updated });
+            patchProducts([res.data]);
             toast.success(updated ? "Marked as trending" : "Removed from trending");
         } catch (error) {
             toast.error("Failed to update trending status");

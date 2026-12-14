@@ -2658,6 +2658,9 @@ router.post('/:storeId/products', auth, async (req, res) => {
 
         const product = await WaProduct.create(payload);
         await syncCategoryIds(product.storeId);
+        // The page adds this reply to its list (Phase 4.5): re-read it so the category links and
+        // any name the sync corrected are in it
+        await product.reload();
         res.status(201).json(product);
     } catch (error) {
         console.error('Create product error:', error);
@@ -2736,6 +2739,7 @@ router.put('/products/:productId', auth, async (req, res) => {
 
         await product.update(payload);
         await syncCategoryIds(product.storeId);
+        await product.reload(); // the page puts this reply in its list (Phase 4.5)
         res.json(product);
     } catch (error) {
         console.error('Update product error:', error);
@@ -2805,7 +2809,12 @@ router.patch('/:storeId/products/bulk-subcategory', auth, async (req, res) => {
         }
         await syncCategoryIds(store.id);
 
-        res.json({ success: true, count: products.length });
+        // The changed products, re-read after the category sync: the page puts them in its list
+        // instead of loading every product again (Phase 4.5)
+        const changed = products.length
+            ? await WaProduct.findAll({ where: { id: products.map(p => p.id), storeId: req.params.storeId } })
+            : [];
+        res.json({ success: true, count: products.length, products: changed });
     } catch (error) {
         console.error('Bulk subcategory update error:', error);
         res.status(500).json({ error: 'Failed to bulk assign subcategories' });
