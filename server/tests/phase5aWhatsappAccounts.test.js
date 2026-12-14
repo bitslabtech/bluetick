@@ -42,6 +42,15 @@ test('Facebook sign-up only: number, token and status from the User row', () => 
     });
 });
 
+test('the Settings copy a Facebook sign-up leaves is the sign-up: source stays user, with the sign-up WABA', () => {
+    const a = accountFromSources(fbUser, { metaAccessToken: 'TOK-U', metaPhoneNumberId: '222', metaBusinessAccountId: 'W2' });
+    expect(a).toMatchObject({ source: 'user', phoneNumberId: '222', wabaId: 'W2', accessToken: 'TOK-U', verifiedName: 'Shop' });
+    // same token and number, no WABA in Settings: the sign-up's WABA
+    expect(accountFromSources(fbUser, { metaAccessToken: 'TOK-U', metaPhoneNumberId: '222' })).toMatchObject({ source: 'user', wabaId: 'W2' });
+    // the same number with other keys typed in Settings is a manual setup
+    expect(accountFromSources(fbUser, { metaAccessToken: 'TOK-S', metaPhoneNumberId: '222', metaBusinessAccountId: 'WS' })).toMatchObject({ source: 'settings', wabaId: 'WS' });
+});
+
 test('manual keys for the same number keep the User row status', () => {
     const a = accountFromSources(fbUser, { metaAccessToken: 'TOK-S', metaPhoneNumberId: '222' });
     expect(a).toMatchObject({ source: 'settings', accessToken: 'TOK-S', verifiedName: 'Shop', phoneDigits: '919876543210' });
