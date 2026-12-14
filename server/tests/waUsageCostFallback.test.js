@@ -3,6 +3,7 @@
 jest.mock('axios');
 jest.mock('../models/User', () => ({ findByPk: jest.fn() }));
 jest.mock('../models/Settings', () => ({ findOne: jest.fn() }));
+jest.mock('../models/WhatsappAccount', () => ({ findOne: jest.fn(async () => null), create: jest.fn() })); // no copy yet: credentials use the old columns (Phase 5a.2)
 jest.mock('../models/WaUsageDaily', () => ({ destroy: jest.fn(), bulkCreate: jest.fn(), findAll: jest.fn() }));
 // getConfig and getCachedConfig share one stub (waUsage reads the cached copy since Phase 3 batch 6)
 jest.mock('../models/SystemConfig', () => { const read = jest.fn(); return { getConfig: read, getCachedConfig: read }; });

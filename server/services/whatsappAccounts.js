@@ -4,8 +4,8 @@
 //   - at start-up, every owner is copied (syncAll), which also catches saves made by the old
 //     version of the app while a deploy was switching over;
 //   - after every save of a User or Settings row that touches these fields (model hooks).
-// Nothing reads the table yet: senders still use services/outbound/credentials.js. Release 2
-// switches the readers; release 3 removes the old columns.
+// Release 2 (5a.2) moves the readers: credentials.js and the webhook's number lookup first.
+// Release 3 moves the writers and removes the old columns.
 //
 // The rule is the one credentials.js uses today: manual keys in Settings win; otherwise the
 // Facebook sign-up fields on Users. Number status (display number, verified name, quality, tier,
@@ -106,6 +106,7 @@ async function syncOwner(ownerId) {
         ]);
         const want = user ? accountFromSources(user, settings) : null;
         const row = await WhatsappAccount.findOne({ where: { ownerId } });
+        clearOwnerCache();
         if (!want) {
             if (row) { await row.destroy(); return 'removed'; }
             return 'none';
@@ -141,6 +142,53 @@ async function syncAll({ log = console } = {}) {
     }
     log.log(`[whatsappAccounts] Start-up copy: ${ids.length} owners checked`, JSON.stringify(counts));
     return counts;
+}
+
+// ── Reading (release 2, 5a.2) ───────────────────────────────────────────────────────────────
+// Readers use the table. If an owner who should have a row has none (a copy that failed), the
+// caller falls back to the old columns, logs it and asks for a copy, so a missed copy can never
+// stop messages. Release 3 removes the fallback together with the old columns.
+
+/** The owner's WhatsappAccounts row (model instance, token decrypted on read), or null. */
+async function accountOf(ownerId) {
+    if (!ownerId) return null;
+    const { WhatsappAccount } = models();
+    return WhatsappAccount.findOne({ where: { ownerId } });
+}
+
+// Number -> owner, read on every webhook event: kept a minute, and dropped when an account changes
+const OWNER_CACHE_MS = 60 * 1000;
+const ownerCache = new Map();
+const clearOwnerCache = () => ownerCache.clear();
+
+/** The owner of a phone number id (or of a WABA id when no number matches), or null. */
+async function ownerOfNumber(phoneNumberId, wabaId) {
+    const num = clean(phoneNumberId), waba = clean(wabaId);
+    if (!num && !waba) return null;
+    const key = `${num}|${waba}`;
+    const hit = ownerCache.get(key);
+    if (hit && hit.at > Date.now() - OWNER_CACHE_MS) return hit.ownerId;
+    const { WhatsappAccount } = models();
+    let row = num ? await WhatsappAccount.findOne({ where: { phoneNumberId: num }, attributes: ['ownerId'] }) : null;
+    // A WABA can hold several numbers; only an unambiguous one is used, as the old lookup took the first
+    if (!row && waba) {
+        const rows = await WhatsappAccount.findAll({ where: { wabaId: waba }, attributes: ['ownerId'], limit: 2 });
+        if (rows.length === 1) row = rows[0];
+    }
+    const ownerId = row ? row.ownerId : null;
+    if (ownerId) ownerCache.set(key, { ownerId, at: Date.now() });
+    return ownerId;
+}
+
+/** For callers that fell back to the old columns: log it once per owner and copy in the background. */
+const reportedMissing = new Set();
+function reportMissingRow(ownerId, where) {
+    if (!ownerId) return;
+    if (!reportedMissing.has(ownerId)) {
+        reportedMissing.add(ownerId);
+        console.warn(`[whatsappAccounts] No WhatsappAccounts row for owner ${ownerId} (${where}): used the old columns and copying now.`);
+    }
+    syncOwner(ownerId).catch(() => {});
 }
 
 // ── Save hooks ──────────────────────────────────────────────────────────────────────────────
@@ -199,6 +247,7 @@ function registerWhatsappAccountHooks() {
 }
 
 module.exports = {
+    accountOf, ownerOfNumber, reportMissingRow, clearOwnerCache,
     accountFromSources, differences, syncOwner, syncAll, registerWhatsappAccountHooks,
     USER_FIELDS, SETTINGS_FIELDS, ACCOUNT_FIELDS,
 };

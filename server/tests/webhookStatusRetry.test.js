@@ -9,6 +9,7 @@ const mockApplyStatus = jest.fn();
 
 jest.mock('../models/Settings', () => ({ findOne: async () => ({ userId: 'u1' }) }));
 jest.mock('../models/User', () => ({ findByPk: async (id) => ({ id }) }));
+jest.mock('../services/whatsappAccounts', () => ({ ownerOfNumber: async () => null, reportMissingRow: () => {} })); // number lookup falls back to Settings (Phase 5a.2)
 jest.mock('../models/MessageLog', () => ({ findOne: (...a) => mockLogFind(...a) }));
 jest.mock('../models/ChatMessage', () => ({ findOne: (...a) => mockChatFind(...a) }));
 jest.mock('../services/outbound/status', () => ({ applyStatus: (...a) => mockApplyStatus(...a), canMove: () => true, markRetryPending: jest.fn() }));

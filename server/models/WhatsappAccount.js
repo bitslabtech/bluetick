@@ -4,8 +4,9 @@ const { encryptedAttribute } = require('../utils/secretBox');
 
 // One WhatsApp Business number per account owner (database plan, Phase 5a).
 //
-// Release 1 (5a.1): a copy kept in step with the old columns (Settings manual keys, then the
-// Facebook sign-up fields on Users) by services/whatsappAccounts.js. Nothing reads it yet.
+// A copy kept in step with the old columns (Settings manual keys, then the Facebook sign-up fields
+// on Users) by services/whatsappAccounts.js since 5a.1. Since 5a.2 sending credentials
+// (services/outbound/credentials.js) and the webhook's number lookup read it.
 // Columns, indexes and the foreign key come from migration 0008.
 const WhatsappAccount = sequelize.define('WhatsappAccount', {
     id: {
