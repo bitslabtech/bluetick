@@ -308,7 +308,8 @@ export default function WhatsAppSettings() {
     const handleSyncProfile = async (silent = false) => {
         try {
             setSyncing(true);
-            const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/settings/sync-whatsapp-profile`);
+            // POST because it saves the profile (database plan, Phase 4.3); silent = the automatic refresh
+            const res = await axios.post(`${import.meta.env.VITE_API_URL}/api/settings/sync-whatsapp-profile`, { silent: silent === true });
             if (res.data.success) {
                 const p = res.data.profile;
                 if (!p.websites || p.websites.length === 0) p.websites = [''];
@@ -843,7 +844,7 @@ export default function WhatsAppSettings() {
             <div className="px-4 py-3 md:px-6 shrink-0 bg-white/95 dark:bg-surface-dark/95 backdrop-blur-md border-t border-slate-200 dark:border-white/5 transition-colors duration-300 z-10 relative shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)]">
                 <div className="max-w-6xl mx-auto flex items-center justify-end gap-3">
                     <button
-                        onClick={handleSyncProfile}
+                        onClick={() => handleSyncProfile(false)}
                         disabled={syncing}
                         className="flex-1 sm:flex-none flex items-center justify-center gap-2 bg-[#25D366] hover:bg-[#1da851] text-white px-3 sm:px-6 py-2.5 sm:py-3 rounded-xl font-bold text-sm transition-all shadow-md shadow-green-500/20 disabled:opacity-50"
                     >

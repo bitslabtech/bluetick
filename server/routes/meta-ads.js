@@ -467,8 +467,17 @@ router.get('/insights', async (req, res) => {
                         updatedAt:   new Date().toISOString()
                     };
                     
-                    // Update cache safely
-                    await campaign.update({ insights });
+                    // Save only when Meta's numbers changed (database plan, Phase 4.3); the reply
+                    // always shows the fresh numbers
+                    const { updatedAt: _new, ...fresh } = insights;
+                    const { updatedAt: _old, ...stored } = campaign.insights || {};
+                    const same = Object.keys(fresh).length === Object.keys(stored).length
+                        && Object.keys(fresh).every((k) => String(fresh[k]) === String(stored[k]));
+                    if (!same) {
+                        await campaign.update({ insights });
+                    } else {
+                        campaign.setDataValue('insights', insights);
+                    }
                 } catch (fbErr) {
                     const errorObj = fbErr.response?.data?.error || {};
                     const msg = errorObj.message || fbErr.message;
@@ -484,11 +493,8 @@ router.get('/insights', async (req, res) => {
             }));
         }
 
-        // Refetch campaigns after all updates to build the response
-        const updatedCampaigns = await MetaAdCampaign.findAll({
-            where: whereClause,
-            order: [['createdAt', 'DESC']]
-        });
+        // The campaigns above already hold the fresh numbers and statuses: no second read (Phase 4.3)
+        const updatedCampaigns = campaigns;
         
         const results = [];
         let totalImpressions = 0, totalClicks = 0, totalSpend = 0;

@@ -146,7 +146,11 @@ router.get('/', async (req, res) => {
         // ── Auto-heal: If Settings is missing WhatsApp creds but User has them ──
         // This handles the case where exchange-token saved to User model successfully
         // but the Settings table was blanked out (e.g. by old wipeManual code or a bug).
-        const user = await User.findByPk(req.user.id);
+        // The user row is read only when a field is missing, and only those 3 columns (database plan, Phase 4.3)
+        const needsHeal = !settings.metaPhoneNumberId || !settings.metaBusinessAccountId || !settings.metaAccessToken;
+        const user = needsHeal
+            ? await User.findByPk(req.user.id, { attributes: ['id', 'metaPhoneNumberId', 'wabaId', 'fbAccessToken'] })
+            : null;
         let settingsModified = false;
 
         if (user) {
@@ -627,8 +631,11 @@ router.post('/upload-whatsapp-profile-img', requireCapability('settings:manage')
     }
 });
 
-// GET /sync-whatsapp-profile — Fetch WhatsApp business profile from Meta
-router.get('/sync-whatsapp-profile', auth, async (req, res) => {
+// POST /sync-whatsapp-profile — Fetch WhatsApp business profile from Meta and save it.
+// A POST because it writes (database plan, Phase 4.3). { silent: true } is the automatic refresh when
+// the profile picture link has expired: it saves the profile but adds no activity log entry.
+// The GET stays for one release, for tabs that still run the old web app.
+const syncWhatsAppProfile = async (req, res) => {
     try {
         const settings = await Settings.findOne({ where: { userId: req.user.id } });
         if (!settings?.metaPhoneNumberId || !settings?.metaAccessToken) {
@@ -670,14 +677,18 @@ router.get('/sync-whatsapp-profile', auth, async (req, res) => {
         settings.changed('whatsappProfile', true);
         await settings.save();
 
-        await logActivity(req, 'Profile Synced', `Synced WhatsApp Business Profile for ${phoneId}`);
+        if (!(req.body && req.body.silent === true)) {
+            await logActivity(req, 'Profile Synced', `Synced WhatsApp Business Profile for ${phoneId}`);
+        }
 
         res.json({ success: true, profile: updatedProfile });
     } catch (err) {
         console.error('[SETTINGS SYNC] Error:', err);
         res.status(500).json({ error: err.message });
     }
-});
+};
+router.post('/sync-whatsapp-profile', auth, syncWhatsAppProfile);
+router.get('/sync-whatsapp-profile', auth, syncWhatsAppProfile); // old web app only; remove after one release
 
 
 // POST /subscribe-waba — Manually subscribe app to WABA webhook events
