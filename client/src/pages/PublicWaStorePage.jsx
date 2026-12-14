@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import axios from 'axios';
 import { Loader2, ArrowLeft, Home, SearchX } from 'lucide-react';
 import DOMPurify from 'dompurify';
 import { motion } from 'framer-motion';
@@ -14,6 +13,9 @@ import WaStoreContactUs from '../components/WaStoreContactUs';
 import { getThemeConfig } from '../utils/wastoreThemes';
 import { injectFavicon, cleanupStoreSeo } from '../utils/storeSeo';
 import { StoreCustomerProvider, useStoreCustomer } from '../context/StoreCustomerContext';
+import { fetchStoreHeader, fetchStorePage } from '../utils/storefrontApi';
+
+const PAGE_FIELDS = { 'terms-and-conditions': 'termsConditions', 'privacy-policy': 'privacyPolicy', 'return-policy': 'returnPolicy', 'shipping-policy': 'shippingPolicy', 'about-us': 'aboutUs' };
 
 function StoreCustomerWrapper({ slug, store, children }) {
     return (
@@ -76,7 +78,7 @@ function JewelrySparkles() {
     );
 }
 
-function PageInnerWithAuth({ store, theme, slug, products, categories, cartCount, setIsCartOpen, isContactPage, children }) {
+function PageInnerWithAuth({ store, theme, slug, categories, cartCount, setIsCartOpen, isContactPage, children }) {
     const { customer, authConfig } = useStoreCustomer();
     const authEnabled = authConfig?.enabled || store?.customerAuthConfig?.enabled || false;
     const isDarkTheme = theme?.pageBg?.includes('900') || theme?.pageBg?.includes('950') || theme?.pageBg?.includes('black') || theme?.pageBg?.includes('zinc');
@@ -88,7 +90,6 @@ function PageInnerWithAuth({ store, theme, slug, products, categories, cartCount
                 store={store}
                 theme={theme}
                 slug={slug}
-                products={products}
                 categories={categories}
                 cartCount={cartCount}
                 setIsCartOpen={setIsCartOpen}
@@ -131,12 +132,11 @@ export default function PublicWaStorePage({ customSlug, customPageType }) {
     useEffect(() => {
         const fetchStoreData = async () => {
             try {
-                // If custom domain, backend expects custom host query, else slug
-                const query = customSlug ? `?customDomain=${window.location.host}` : '';
-                const storeRes = await axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/public/${slug}${query}`);
-                
-                if (storeRes.data && storeRes.data.store) {
-                    setStore(storeRes.data.store);
+                // Phase 4.4b: the store header (no page texts, no products); the text of the
+                // page shown is loaded on its own below.
+                const header = await fetchStoreHeader(slug);
+                if (header && header.store) {
+                    setStore(header.store);
                 } else {
                     setStore(false);
                 }
@@ -153,13 +153,38 @@ export default function PublicWaStorePage({ customSlug, customPageType }) {
         return () => cleanupStoreSeo();
     }, [slug, customSlug]);
 
+    // Only the text of the page shown (a policy or a custom page), kept with its key so a
+    // page switch never shows the previous page's text or "not configured" while it loads.
+    const wantsText = !!pageType && pageType !== 'contact-us' && pageType !== '404';
+    const [pageText, setPageText] = useState({ key: null, page: null });
+    useEffect(() => {
+        if (!slug || !wantsText) return;
+        let alive = true;
+        fetchStorePage(slug, pageType)
+            .then((page) => { if (alive) setPageText({ key: pageType, page }); })
+            .catch(() => { if (alive) setPageText({ key: pageType, page: null }); });
+        return () => { alive = false; };
+    }, [slug, pageType, wantsText]);
+    const textPending = wantsText && pageText.key !== pageType;
+
+    // The store with the shown page's text put back where the code below reads it
+    const pageStore = useMemo(() => {
+        if (!store || !pageText.page || pageText.key !== pageType) return store;
+        const withText = { ...store };
+        if (PAGE_FIELDS[pageType]) withText[PAGE_FIELDS[pageType]] = pageText.page.content;
+        else if (Array.isArray(withText.customPages)) {
+            withText.customPages = withText.customPages.map((p) => (p.slug === pageType ? { ...p, title: pageText.page.title, content: pageText.page.content } : p));
+        }
+        return withText;
+    }, [store, pageText, pageType]);
+
     const theme = useMemo(() => {
         if (!store) return getThemeConfig('vogue');
         return getThemeConfig(store.themeId, store.themeCustomizations);
     }, [store]);
 
     const { title, content, isContactPage } = useMemo(() => {
-        if (!store) return { title: '', content: '', isContactPage: false };
+        if (!pageStore) return { title: '', content: '', isContactPage: false };
         let t = "Page Not Found";
         let c = "<p>The requested page does not exist.</p>";
         let isContact = false;
@@ -167,31 +192,31 @@ export default function PublicWaStorePage({ customSlug, customPageType }) {
         switch (pageType) {
             case "terms-and-conditions":
                 t = "Terms & Conditions";
-                c = store.termsConditions;
+                c = pageStore.termsConditions;
                 break;
             case "privacy-policy":
                 t = "Privacy Policy";
-                c = store.privacyPolicy;
+                c = pageStore.privacyPolicy;
                 break;
             case "return-policy":
                 t = "Return & Refund Policy";
-                c = store.returnPolicy;
+                c = pageStore.returnPolicy;
                 break;
             case "shipping-policy":
                 t = "Shipping Policy";
-                c = store.shippingPolicy;
+                c = pageStore.shippingPolicy;
                 break;
             case "about-us":
                 t = "About Us";
-                c = store.aboutUs;
+                c = pageStore.aboutUs;
                 break;
             case "contact-us":
                 t = "Contact Us";
                 isContact = true;
                 break;
             default:
-                if (store.customPages && Array.isArray(store.customPages)) {
-                    const customPage = store.customPages.find(p => p.slug === pageType);
+                if (pageStore.customPages && Array.isArray(pageStore.customPages)) {
+                    const customPage = pageStore.customPages.find(p => p.slug === pageType);
                     if (customPage) {
                         t = customPage.title || 'Page';
                         c = customPage.content || '';
@@ -201,11 +226,11 @@ export default function PublicWaStorePage({ customSlug, customPageType }) {
         }
 
         if (!isContact && !c) {
-            c = "<p>This page has not been configured yet.</p>";
+            c = textPending ? '' : "<p>This page has not been configured yet.</p>";
         }
 
         return { title: t, content: c, isContactPage: isContact };
-    }, [store, pageType]);
+    }, [pageStore, pageType, textPending]);
 
     useEffect(() => {
         if (store && title) {
@@ -252,7 +277,6 @@ export default function PublicWaStorePage({ customSlug, customPageType }) {
                 store={store} 
                 theme={theme} 
                 slug={slug} 
-                products={[]} 
                 categories={store.categories || []}
                 cartCount={cartCount}
                 setIsCartOpen={setIsCartOpen}

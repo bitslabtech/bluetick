@@ -487,11 +487,19 @@ if (fs.existsSync(distIndex)) {
     // on any path we miss. Stale entries are evicted lazily on next read.
     const _slugDomainCache = require('./utils/slugDomainCache');
 
+    // Database plan, Phase 4.4b: the server-rendered store pages read the store and its
+    // products from the storefront cache (services/storefrontCache.js), the same data the
+    // public store API sends, so a page view runs no SQL while the cache is warm. A store
+    // that is missing, switched off, or whose owner's plan does not allow a store gets the
+    // plain page; the page's own API request then shows the same error as before.
+    const storefrontForPage = async (where) => {
+        const { getStorefront, StorefrontError } = require('./services/storefrontCache');
+        try { return await getStorefront(where); } catch (err) { if (err instanceof StorefrontError) return null; throw err; }
+    };
+
     app.get('/store/:slug', async (req, res) => {
         try {
             const { slug } = req.params;
-            const WaStore = require('./models/WaStore');
-            const WaProduct = require('./models/WaProduct');
             // warmCache is exported from imgProxy — used to pre-warm the LCP image
             // cache BEFORE the browser even receives the HTML.
             const { warmCache } = require('./routes/imgProxy');
@@ -507,9 +515,8 @@ if (fs.existsSync(distIndex)) {
                 }
             }
 
-            const store = await WaStore.findOne({
-                where: { slug, isActive: true }
-            });
+            const sf = await storefrontForPage({ slug });
+            const store = sf ? sf.store : null;
 
             // Populate the cache from the DB result (store null / no verified domain = cached as no-redirect)
             if (req.query.editor !== 'true') {
@@ -539,15 +546,10 @@ if (fs.existsSync(distIndex)) {
                 // warmCache() fires a background resize so that by the time the browser
                 // receives the HTML and fires the <link rel="preload"> request, the image
                 // is already in L1/L2 cache and responds in <5ms instead of ~1100ms.
-                const [{ count: totalProducts, rows: products }] = await Promise.all([
-                    WaProduct.findAndCountAll({
-                        where: { storeId: store.id },
-                        order: [['createdAt', 'DESC']],
-                        limit: 24
-                    }),
-                    // Fire-and-forget warm — does NOT block HTML if it fails or is slow
-                    lcpImageUrl ? warmCache(lcpImageUrl, { width: 800, quality: 92, format: 'webp', fit: 'contain' }).catch(() => { }) : Promise.resolve()
-                ]);
+                // First 24 products, newest first (already public, from the storefront cache)
+                const products = sf.products.slice(0, 24);
+                const totalProducts = sf.products.length;
+                if (lcpImageUrl) await warmCache(lcpImageUrl, { width: 800, quality: 92, format: 'webp', fit: 'contain' }).catch(() => { });
 
                 const injections = [];
                 if (lcpImageUrl) {
@@ -883,8 +885,6 @@ img{display:block;vertical-align:middle}
 
         // It's a custom domain — look up the store
         try {
-            const WaStoreModel = require('./models/WaStore');
-            const WaProductModel = require('./models/WaProduct');
             const { warmCache } = require('./routes/imgProxy');
 
             // Normalize hostname: strip www. so that both "mydomain.in" and
@@ -892,12 +892,8 @@ img{display:block;vertical-align:middle}
             // needs to register the root domain once).
             const lookupHostname = hostname.startsWith('www.') ? hostname.slice(4) : hostname;
 
-            const store = await WaStoreModel.findOne({
-                where: {
-                    customDomain: [lookupHostname, `www.${lookupHostname}`],
-                    isActive: true
-                }
-            });
+            const sf = await storefrontForPage({ domain: lookupHostname });
+            const store = sf ? sf.store : null;
 
             if (!store) {
                 // Domain not mapped — fall through to SPA (will show "domain not recognized")
@@ -913,14 +909,9 @@ img{display:block;vertical-align:middle}
             let lcpImageUrl = slides[0]?.imageUrl || store.coverImage || store.logo;
 
             // Run products query and LCP cache warming in parallel
-            const [{ count: totalProducts, rows: products }] = await Promise.all([
-                WaProductModel.findAndCountAll({
-                    where: { storeId: store.id },
-                    order: [['createdAt', 'DESC']],
-                    limit: 24
-                }),
-                lcpImageUrl ? warmCache(lcpImageUrl, { width: 800, quality: 92, format: 'webp', fit: 'contain' }).catch(() => { }) : Promise.resolve()
-            ]);
+            const products = sf.products.slice(0, 24);
+            const totalProducts = sf.products.length;
+            if (lcpImageUrl) await warmCache(lcpImageUrl, { width: 800, quality: 92, format: 'webp', fit: 'contain' }).catch(() => { });
 
             const injections = [];
             if (lcpImageUrl) {

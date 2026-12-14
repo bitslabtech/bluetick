@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import axios from 'axios';
 import { ShoppingBag, ShoppingCart, ChevronLeft, Check, Truck, ShieldCheck, ArrowRight, ArrowLeft, Menu, Home, FileText, ChevronDown, ChevronUp, Tag, X, ChevronRight, Search, Minus, Plus } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -14,9 +13,10 @@ import { getStoreRoute, isPlatformDomain } from '../utils/storeRouting';
 import { categoryPath } from '../utils/storeCategoryResolve';
 import { trackViewItem, trackAddToCart } from '../utils/analytics';
 import { StoreCustomerProvider, useStoreCustomer } from '../context/StoreCustomerContext';
+import { fetchStoreHeader, fetchStoreProduct } from '../utils/storefrontApi';
 
 // Inner component that reads the customer auth context and injects it into the header
-function ProductPageInner({ store, theme, slug, allProducts, categories, cartCount, setIsCartOpen, children }) {
+function ProductPageInner({ store, theme, slug, categories, cartCount, setIsCartOpen, children }) {
     const { customer, authConfig } = useStoreCustomer();
     const authEnabled = authConfig?.enabled || store?.customerAuthConfig?.enabled || false;
     const isDarkTheme = theme?.pageBg?.includes('900') || theme?.pageBg?.includes('950') || theme?.pageBg?.includes('black') || theme?.pageBg?.includes('zinc');
@@ -27,7 +27,6 @@ function ProductPageInner({ store, theme, slug, allProducts, categories, cartCou
                 store={store}
                 theme={theme}
                 slug={slug}
-                products={allProducts}
                 categories={categories}
                 cartCount={cartCount}
                 setIsCartOpen={setIsCartOpen}
@@ -58,13 +57,6 @@ const slugifyProduct = (productOrName, id) => {
     return shortId ? `${nameSlug}--${shortId}` : nameSlug;
 };
 
-// Extracts the short ID from a slug like "blue-cotton-shirt--a1b2c3d4"
-// Falls back to treating the whole string as an ID (backward compat)
-const extractShortId = (slugOrId) => {
-    const parts = slugOrId.split('--');
-    return parts.length > 1 ? parts[parts.length - 1] : slugOrId;
-};
-
 
 const API_BASE = `${import.meta.env.VITE_API_URL}`;
 const imgUrl = (url) => {
@@ -80,7 +72,7 @@ export default function PublicWaProduct({ customSlug }) {
     const navigate = useNavigate();
     const [store, setStore] = useState(null);
     const [product, setProduct] = useState(null);
-    const [allProducts, setAllProducts] = useState([]);
+    const [suggestions, setSuggestions] = useState([]);
     const [loading, setLoading] = useState(true);
     const [qty, setQty] = useState(1);
     const [cart, setCart] = useState(() => {
@@ -218,9 +210,16 @@ export default function PublicWaProduct({ customSlug }) {
         const fetchProductData = async () => {
             let didRedirect = false;
             try {
-                const timestamp = new Date().getTime();
-                const res = await axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/public/${slug}?t=${timestamp}`);
-                const s = res.data.store;
+                // Phase 4.4b: the store header and this one product (with its suggestions)
+                // instead of the whole store and every product. A missing product is a 404.
+                const [header, found] = await Promise.all([
+                    fetchStoreHeader(slug),
+                    fetchStoreProduct(slug, productId).catch((err) => {
+                        if (err.response?.status === 404) return { product: null, suggestions: [] };
+                        throw err;
+                    }),
+                ]);
+                const s = header.store;
                 // If store has a verified custom domain and visitor reached via platform domain,
                 // redirect to their custom domain product URL
                 if (s?.customDomain && s?.domainStatus === 'verified' && isPlatformDomain()) {
@@ -229,18 +228,12 @@ export default function PublicWaProduct({ customSlug }) {
                     return;
                 }
 
-                setStore(res.data.store);
-                setAllProducts(res.data.products);
+                setStore(s);
+                setSuggestions(found.suggestions || []);
 
-                // Support both slug format ("blue-shirt--a1b2c3d4") and raw UUID (backward compat)
-                const shortId = extractShortId(productId);
-                const foundProduct = res.data.products.find(p => {
-                    // Exact custom slug match
-                    if (p.slug && p.slug === productId) return true;
-                    // Match by short ID prefix of the UUID
-                    const productShortId = p.id.replace(/-/g, '').slice(0, 8);
-                    return productShortId === shortId || p.id === productId;
-                });
+                // The server matches the address as this page did: the product's own slug, the
+                // short id at the end ("blue-shirt--a1b2c3d4") or the full id (older links)
+                const foundProduct = found.product;
                 
                 if (foundProduct) {
                     // Strict URL enforcement: if the requested URL doesn't match the expected slug (or raw ID for compat), reject it
@@ -253,8 +246,8 @@ export default function PublicWaProduct({ customSlug }) {
 
                     setProduct(foundProduct);
                     // Apply full product SEO (title, og tags, Product schema, BreadcrumbList)
-                    applyProductSeo(foundProduct, res.data.store, window.location.origin);
-                    trackViewItem(foundProduct, res.data.store?.currency);
+                    applyProductSeo(foundProduct, s, window.location.origin);
+                    trackViewItem(foundProduct, s?.currency);
                 } else {
                     // product is null, handled by UI below
                 }
@@ -339,10 +332,9 @@ export default function PublicWaProduct({ customSlug }) {
         setCart([]);
     };
 
-    const crossSellProducts = React.useMemo(() => {
-        if (!store || store.showCrossSells === false || !product || !product.category || !allProducts.length) return [];
-        return allProducts.filter(p => p.category === product.category && p.id !== product.id).slice(0, 8);
-    }, [store, product, allProducts]);
+    // Same category, not this product, up to 8 (worked out by the server; none when the
+    // store turned cross-sells off or the product has no category)
+    const crossSellProducts = product ? suggestions : [];
 
     if (loading) return (
         <div className="flex flex-col min-h-screen bg-[#F9F6F3]">
@@ -401,7 +393,7 @@ export default function PublicWaProduct({ customSlug }) {
         return (
             <StoreCustomerProvider slug={slug}>
                 <div className={`flex flex-col min-h-screen overflow-x-hidden w-full ${theme.pageBg} font-sans ${theme.text} selection:bg-black selection:text-white pb-[140px] md:pb-0`} style={{ fontFamily: theme.fontFamily }}>
-                    <ProductPageInner store={store} theme={theme} slug={slug} allProducts={allProducts} categories={categories} cartCount={cartCount} setIsCartOpen={setIsCartOpen}>
+                    <ProductPageInner store={store} theme={theme} slug={slug} categories={categories} cartCount={cartCount} setIsCartOpen={setIsCartOpen}>
                         <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 md:px-8 lg:px-12 flex flex-col items-center justify-center min-h-[50vh]">
                             <div className="flex flex-col items-center justify-center py-32 text-center space-y-5">
                                 <div className="w-20 h-20 rounded-full flex items-center justify-center bg-gray-50 dark:bg-zinc-800 shadow-sm border border-gray-200 dark:border-zinc-700 mb-2">
@@ -445,7 +437,7 @@ export default function PublicWaProduct({ customSlug }) {
         <StoreCustomerProvider slug={slug}>
         <div className={`flex flex-col min-h-screen overflow-x-hidden w-full ${theme.pageBg} font-sans ${theme.text} selection:bg-black selection:text-white pb-[140px] md:pb-0`} style={{ fontFamily: theme.fontFamily }}>
             {/* ─── MODERN HEADER ─── */}
-            <ProductPageInner store={store} theme={theme} slug={slug} allProducts={allProducts} categories={categories} cartCount={cartCount} setIsCartOpen={setIsCartOpen}>
+            <ProductPageInner store={store} theme={theme} slug={slug} categories={categories} cartCount={cartCount} setIsCartOpen={setIsCartOpen}>
             <main className="max-w-[1440px] w-full min-w-0 overflow-hidden mx-auto px-4 md:px-8 lg:px-12 pt-4 pb-10 md:py-10">
                 
                 {/* ─── VISUAL BREADCRUMB ─── */}

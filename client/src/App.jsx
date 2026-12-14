@@ -14,6 +14,7 @@ import { PaymentRedirectHandler } from './components/PaymentRedirectHandler';
 import { StoreCustomerProvider } from './context/StoreCustomerContext';
 import AnalyticsListener from './components/AnalyticsListener';
 import { isPlatformDomain } from './utils/storeRouting';
+import { fetchStoreHeader } from './utils/storefrontApi';
 
 // ── Code-Split Pages & Layouts (React.lazy) ──────────────────────────────────
 // Each page/layout loads as a separate JS chunk only when navigated to.
@@ -234,23 +235,20 @@ function StoreAuthRoute({ page, customSlug }) {
     const params = useParams();
     const slug = customSlug || params.slug;
     const [store, setStore] = useState(null);
-    const [products, setProducts] = useState([]);
 
+    // Phase 4.4b: the store header only (no products; the header search asks the server)
     useEffect(() => {
-        axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/public/${slug}`)
-            .then(res => {
-                setStore(res.data.store);
-                setProducts(res.data.products || []);
-            })
+        fetchStoreHeader(slug)
+            .then(header => setStore(header.store))
             .catch(() => {});
     }, [slug]);
 
     const pageMap = {
-        login:    <StoreLoginPage store={store} products={products} />,
-        register: <StoreRegisterPage store={store} products={products} />,
-        account:  <StoreAccountPage store={store} products={products} />,
-        forgot:   <StoreForgotPasswordPage store={store} products={products} />,
-        reset:    <StoreResetPasswordPage store={store} products={products} />,
+        login:    <StoreLoginPage store={store} />,
+        register: <StoreRegisterPage store={store} />,
+        account:  <StoreAccountPage store={store} />,
+        forgot:   <StoreForgotPasswordPage store={store} />,
+        reset:    <StoreResetPasswordPage store={store} />,
     };
 
     return (
@@ -277,7 +275,8 @@ function CustomDomainRouter({ children }) {
         }
 
         // It's a custom domain, check backend to see if it maps to any store
-        axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/public/domain/${hostname}`)
+        // Phase 4.4b: the store header found by domain (was the whole store and every product)
+        axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/public/domain/${encodeURIComponent(hostname)}/header`)
             .then(res => {
                 setStoreSlug(res.data.store.slug);
             })

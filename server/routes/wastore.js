@@ -251,10 +251,9 @@ const stripProtectedStoreFields = (body) => {
 
 router.get('/public/:slug', async (req, res) => {
     try {
-        // Prevent browser caching so theme and layout changes reflect immediately
-        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-        res.setHeader('Pragma', 'no-cache');
-        res.setHeader('Expires', '0');
+        // The browser may keep the reply but must re-check it every time (ETag), so theme and
+        // layout changes still show at once while an unchanged store costs a 304 (Phase 4.4b)
+        res.setHeader('Cache-Control', 'no-cache');
 
         // Store, owner and plan checks, products and trending come from the storefront cache,
         // cleared on every store, product or category change (database plan, Phase 4.4a).
@@ -314,10 +313,8 @@ router.post('/public/:slug/view', viewLimiter, async (req, res) => {
 // Get Public Store by Domain
 router.get('/public/domain/:domain', async (req, res) => {
     try {
-        // Prevent browser caching
-        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-        res.setHeader('Pragma', 'no-cache');
-        res.setHeader('Expires', '0');
+        // Kept but re-checked every time (ETag), as /public/:slug (Phase 4.4b)
+        res.setHeader('Cache-Control', 'no-cache');
 
         // Same storefront cache as /public/:slug, looked up by domain (www. or not); no trending
         const sf = await getStorefront({ domain: req.params.domain });

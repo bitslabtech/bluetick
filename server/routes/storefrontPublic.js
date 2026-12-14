@@ -7,11 +7,12 @@
  * the same cached data (services/storefrontCache.js), with the same rules the pages use today,
  * so a page gets only what it shows. GET /public/:slug stays as it is for one more release.
  *
- *   GET /api/wastore/public/:slug/header                 store without page texts + category list
+ *   GET /api/wastore/public/:slug/header                 store without page texts, category list and counts
+ *   GET /api/wastore/public/domain/:domain/header        the same, found by custom domain
  *   GET /api/wastore/public/:slug/products?page&limit&category&sub&sort
  *   GET /api/wastore/public/:slug/product/:key            one product + up to 8 suggestions
  *   GET /api/wastore/public/:slug/home                    trending + collection sections
- *   GET /api/wastore/public/:slug/search?q                up to 20 results
+ *   GET /api/wastore/public/:slug/search?q&limit          up to 20 results
  *   GET /api/wastore/public/:slug/page/:key               one policy or custom page
  *
  * All are read-only. Replies may be cached by the browser but must be re-checked
@@ -68,7 +69,7 @@ const send = (res, body) => {
 // Wrap a handler: load the storefront, map 404/403 like GET /public/:slug
 const withStore = (fn) => async (req, res) => {
     try {
-        const sf = await getStorefront({ slug: req.params.slug });
+        const sf = await getStorefront(req.params.domain ? { domain: req.params.domain } : { slug: req.params.slug });
         await fn(req, res, sf);
     } catch (err) {
         if (err instanceof StorefrontError) return res.status(err.status).json({ error: err.message });
@@ -78,15 +79,27 @@ const withStore = (fn) => async (req, res) => {
 };
 
 // Store fields without the long page texts; which pages have text is in hasPage
-router.get('/:slug/header', withStore(async (req, res, sf) => {
+const header = withStore(async (req, res, sf) => {
     const store = { ...sf.store };
     const hasPage = {};
     for (const f of TEXT_FIELDS) { hasPage[f] = hasContent(store[f]); delete store[f]; }
     store.customPages = Array.isArray(sf.store.customPages)
         ? sf.store.customPages.map((p) => ({ slug: p.slug, title: p.title }))
         : sf.store.customPages;
-    send(res, { store, hasPage, categories: categoryNames(sf), totalProducts: sf.products.length });
-}));
+    // Per category: how many products, and the first product picture (the categories page
+    // shows it when the category has no image of its own)
+    const categoryCounts = {};
+    const categoryCovers = {};
+    for (const p of sf.products) {
+        if (!p.category) continue;
+        categoryCounts[p.category] = (categoryCounts[p.category] || 0) + 1;
+        if (!categoryCovers[p.category] && Array.isArray(p.imageUrls) && p.imageUrls.length > 0) categoryCovers[p.category] = p.imageUrls[0];
+    }
+    send(res, { store, hasPage, categories: categoryNames(sf), categoryCounts, categoryCovers, totalProducts: sf.products.length });
+});
+router.get('/:slug/header', header);
+// A custom domain's store (www. or not), as GET /public/domain/:domain finds it
+router.get('/domain/:domain/header', header);
 
 router.get('/:slug/products', withStore(async (req, res, sf) => {
     const { category, sub, sort } = req.query;
@@ -126,7 +139,8 @@ router.get('/:slug/search', withStore(async (req, res, sf) => {
     const q = String(req.query.q || '').toLowerCase().slice(0, 100);
     if (!q.trim()) return send(res, { products: [], total: 0 });
     const hits = sf.products.filter((p) => (p.name || '').toLowerCase().includes(q) || (p.description && String(p.description).toLowerCase().includes(q)));
-    send(res, { products: hits.slice(0, 20), total: hits.length });
+    const limit = Math.min(20, Math.max(1, parseInt(req.query.limit) || 20));
+    send(res, { products: hits.slice(0, limit), total: hits.length });
 }));
 
 router.get('/:slug/page/:key', withStore(async (req, res, sf) => {
