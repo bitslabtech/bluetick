@@ -625,7 +625,7 @@ router.post('/actions/:action', superAdmin, async (req, res) => {
             case 'test-whatsapp':
                 // Test WhatsApp API connection
                 const SettingsModel = require('../models/Settings');
-                const whatsappSettings = await SettingsModel.findOne({ where: { userId: req.user.id } });
+                const whatsappSettings = await require('../services/outbound/credentials').resolveSendSettings(req.user.id); // WhatsappAccounts (Phase 5a.2)
 
                 if (!whatsappSettings || !whatsappSettings.metaPhoneNumberId || !whatsappSettings.metaAccessToken) {
                     return res.status(400).json({ msg: 'WhatsApp API credentials not configured. Configure them in Settings > WhatsApp Gateway.' });
@@ -737,7 +737,7 @@ router.post('/actions/:action', superAdmin, async (req, res) => {
                 }
 
                 const SettingsM = require('../models/Settings');
-                const linkedSettings = await SettingsM.findOne({ where: { userId: linkedAdminId } });
+                const linkedSettings = await require('../services/outbound/credentials').resolveSendSettings(linkedAdminId); // WhatsappAccounts (Phase 5a.2)
                 if (!linkedSettings || !linkedSettings.metaAccessToken || !linkedSettings.metaBusinessAccountId) {
                     return res.status(400).json({ error: 'The linked CRM account does not have valid Meta WhatsApp credentials. Please connect your Meta account first to avoid wasting AI tokens.' });
                 }
@@ -858,7 +858,7 @@ router.post('/actions/:action', superAdmin, async (req, res) => {
                 }
 
                 const SettingsM = require('../models/Settings');
-                const linkedSettings = await SettingsM.findOne({ where: { userId: linkedAdminId } });
+                const linkedSettings = await require('../services/outbound/credentials').resolveSendSettings(linkedAdminId); // WhatsappAccounts (Phase 5a.2)
                 if (!linkedSettings || !linkedSettings.metaAccessToken || !linkedSettings.metaBusinessAccountId) {
                     return res.status(400).json({ error: 'The linked CRM account does not have valid Meta WhatsApp credentials. Please connect your Meta account first to avoid wasting AI tokens.' });
                 }
@@ -946,7 +946,7 @@ router.post('/actions/:action', superAdmin, async (req, res) => {
 
                 const SettingsM = require('../models/Settings');
                 const Template = require('../models/Template');
-                const linkedSettings = await SettingsM.findOne({ where: { userId: linkedAdminId } });
+                const linkedSettings = await require('../services/outbound/credentials').resolveSendSettings(linkedAdminId); // WhatsappAccounts (Phase 5a.2)
                 if (!linkedSettings || !linkedSettings.metaPhoneNumberId || !linkedSettings.metaAccessToken) {
                     return res.status(400).json({ error: 'Linked CRM account does not have WhatsApp credentials configured.' });
                 }
@@ -1029,7 +1029,7 @@ router.post('/actions/:action', superAdmin, async (req, res) => {
                 const Template = require('../models/Template');
                 
                 // First try to delete from Meta
-                const linkedSettings = await SettingsM.findOne({ where: { userId: linkedAdminId } });
+                const linkedSettings = await require('../services/outbound/credentials').resolveSendSettings(linkedAdminId); // WhatsappAccounts (Phase 5a.2)
                 if (linkedSettings && linkedSettings.metaAccessToken && linkedSettings.metaBusinessAccountId) {
                     const token = linkedSettings.metaAccessToken.replace(/[^\x20-\x7E]/g, '').trim();
                     const wabaId = linkedSettings.metaBusinessAccountId;
@@ -1064,7 +1064,7 @@ router.post('/actions/:action', superAdmin, async (req, res) => {
 
                 const SettingsM = require('../models/Settings');
                 const Template = require('../models/Template');
-                const linkedSettings = await SettingsM.findOne({ where: { userId: linkedAdminId } });
+                const linkedSettings = await require('../services/outbound/credentials').resolveSendSettings(linkedAdminId); // WhatsappAccounts (Phase 5a.2)
                 if (!linkedSettings || !linkedSettings.metaPhoneNumberId || !linkedSettings.metaAccessToken) {
                     return res.status(400).json({ error: 'Linked CRM account does not have WhatsApp credentials configured.' });
                 }

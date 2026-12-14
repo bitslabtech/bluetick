@@ -1,7 +1,6 @@
 const axios = require('axios');
 const { Op } = require('sequelize');
 const User = require('../models/User');
-const Settings = require('../models/Settings');
 const WaUsageDaily = require('../models/WaUsageDaily');
 const SystemConfig = require('../models/SystemConfig');
 const { sequelize } = require('../config/database');
@@ -64,7 +63,8 @@ async function getCredentials(userId) {
     const c = await resolveCredentials(userId);
     if (c?.token && c.wabaId) return { token: c.token, wabaId: String(c.wabaId), phoneNumberId: c.phoneNumberId ? String(c.phoneNumberId) : null };
     // No sending number on file, or no WABA id beside it: fall back to any stored WABA (whole account).
-    const settings = await Settings.findOne({ where: { userId }, attributes: ['metaAccessToken', 'metaBusinessAccountId'] });
+    // (A WABA with no number has no WhatsappAccounts row, so this still reads the old columns; Phase 5a.3.)
+    const settings = await require('../models/Settings').findOne({ where: { userId }, attributes: ['metaAccessToken', 'metaBusinessAccountId'] });
     if (settings?.metaAccessToken && settings?.metaBusinessAccountId) {
         return { token: settings.metaAccessToken, wabaId: String(settings.metaBusinessAccountId), phoneNumberId: null };
     }

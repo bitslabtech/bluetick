@@ -327,7 +327,7 @@ router.post('/submit/:id', async (req, res) => {
         if (automation.whatsappEnabled && automation.whatsappTemplate?.name && contactNumber) {
             (async () => {
                 try {
-                    const settings = await Settings.findOne({ where: { userId: form.userId } });
+                    const settings = await require('../services/outbound/credentials').resolveSendSettings(form.userId); // WhatsappAccounts (Phase 5a.2)
                     if (!settings || !settings.metaAccessToken || !settings.metaPhoneNumberId) return;
 
                     const mappings = automation.whatsappTemplate.mappings || {};

@@ -9,7 +9,6 @@ const MessageLog = require('../models/MessageLog');
 const logActivity = require('../utils/logger');
 const Contact = require('../models/Contact');
 const Template = require('../models/Template');
-const Settings = require('../models/Settings');
 const auth = require('../middleware/auth');
 
 router.use(auth);
@@ -24,7 +23,7 @@ router.post('/send', async (req, res) => {
         const userId = req.user.id;
 
         // 1. Get Settings
-        const settings = await Settings.findOne({ where: { userId } });
+        const settings = await require('../services/outbound/credentials').resolveSendSettings(userId); // WhatsappAccounts (Phase 5a.2)
         if (!settings || !settings.metaPhoneNumberId || !settings.metaAccessToken) {
             return res.status(403).json({ error: 'WhatsApp settings not configured.' });
         }

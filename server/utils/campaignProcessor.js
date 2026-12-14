@@ -3,7 +3,6 @@ const Message = require('../models/Message');
 const MessageLog = require('../models/MessageLog');
 const Contact = require('../models/Contact');
 const Template = require('../models/Template');
-const Settings = require('../models/Settings');
 const Conversation = require('../models/Conversation');
 const { findOrCreateRow } = require('../utils/findOrCreateRow');
 const ChatMessage = require('../models/ChatMessage');
@@ -18,7 +17,7 @@ const processCampaign = async (campaignId, isRecovery = false) => {
         if (!message) throw new Error('Campaign not found');
 
         const userId = message.userId;
-        const settings = await Settings.findOne({ where: { userId } });
+        const settings = await require('../services/outbound/credentials').resolveSendSettings(userId); // WhatsappAccounts (Phase 5a.2)
 
         if (!settings || !settings.metaPhoneNumberId || !settings.metaAccessToken) {
             console.error(`Settings missing for user ${userId}`);

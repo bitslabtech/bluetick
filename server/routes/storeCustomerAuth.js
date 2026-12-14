@@ -69,7 +69,7 @@ const loadStore = async (slug) => {
  */
 const sendWhatsAppOtp = async (store, phone, otp) => {
     try {
-        const settings = await Settings.findOne({ where: { userId: store.userId } });
+        const settings = await require('../services/outbound/credentials').resolveSendSettings(store.userId); // WhatsappAccounts (Phase 5a.2)
         if (!settings?.metaPhoneNumberId || !settings?.metaAccessToken) {
             return { sent: false, reason: 'Store WhatsApp not configured' };
         }

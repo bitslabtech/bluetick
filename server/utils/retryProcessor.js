@@ -24,7 +24,6 @@ const MessageLog = require('../models/MessageLog');
 const Message = require('../models/Message');
 const Contact = require('../models/Contact');
 const Template = require('../models/Template');
-const Settings = require('../models/Settings');
 const Conversation = require('../models/Conversation');
 const { findOrCreateRow } = require('../utils/findOrCreateRow');
 const ChatMessage = require('../models/ChatMessage');
@@ -110,7 +109,7 @@ async function processRetries() {
                 const { params } = campaign.targetConfig || {};
 
                 // --- Load settings ---
-                const settings = await Settings.findOne({ where: { userId } });
+                const settings = await require('../services/outbound/credentials').resolveSendSettings(userId); // WhatsappAccounts (Phase 5a.2)
                 if (!settings || !settings.metaAccessToken || !settings.metaPhoneNumberId) {
                     console.error(`[RETRY] Settings missing for user ${userId}. Skipping log ${log.id}.`);
                     return; // Don't permanently fail — settings might be misconfigured temporarily
