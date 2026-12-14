@@ -24,16 +24,13 @@ const { GoogleGenerativeAI } = require('@google/generative-ai');
 const { fireCAPIEvent } = require('../utils/capi');
 const { priceStoreCart } = require('../utils/storeOrderPricing');
 const { publicCustomerAuthConfig, normalizeCustomerAuthConfig } = require('../utils/customerAuthConfig');
-const { projectPublicStore, projectPublicProduct } = require('../utils/publicStoreView'); // #1 — single public-projection source
 const { getStorefront, StorefrontError } = require('../services/storefrontCache'); // Phase 4.4a
+const storeViewCounter = require('../services/storeViewCounter'); // Phase 4.4c
 
-// ?page=&limit= over the cached product list, as the old LIMIT/OFFSET query did (no limit = all)
-const pageOf = (all, query) => {
-    const limit = parseInt(query.limit);
-    if (!(limit > 0)) return { products: all, total: all.length };
-    const page = Math.max(1, parseInt(query.page) || 1);
-    return { products: all.slice((page - 1) * limit, page * limit), total: all.length };
-};
+// The whole store and every product in one reply (GET /public/:slug, /public/domain/:domain) was
+// replaced by the smaller endpoints in routes/storefrontPublic.js (database plan, Phase 4.4b) and
+// removed in 4.4c. 410 tells an old page still open in a browser that it must reload.
+const storefrontMoved = (req, res) => res.status(410).json({ error: 'This address has moved. Please reload the page.' });
 const { syncStoreQuietly: syncCategoryIds, loadCategoryIndex, projectStoreCategories, projectProductCategories } = require('../services/storeCategories');
 const WaCategory = require('../models/WaCategory');
 const { countStoreContents, deleteStores } = require('../services/StoreDeletion');
@@ -249,24 +246,7 @@ const stripProtectedStoreFields = (body) => {
     return clean;
 };
 
-router.get('/public/:slug', async (req, res) => {
-    try {
-        // The browser may keep the reply but must re-check it every time (ETag), so theme and
-        // layout changes still show at once while an unchanged store costs a 304 (Phase 4.4b)
-        res.setHeader('Cache-Control', 'no-cache');
-
-        // Store, owner and plan checks, products and trending come from the storefront cache,
-        // cleared on every store, product or category change (database plan, Phase 4.4a).
-        // The reply is the same as before. Views are counted by POST /public/:slug/view.
-        const sf = await getStorefront({ slug: req.params.slug });
-        const { products, total } = pageOf(sf.products, req.query);
-        res.json({ store: sf.store, products, trendingProducts: sf.trendingProducts, totalProducts: total });
-    } catch (error) {
-        if (error instanceof StorefrontError) return res.status(error.status).json({ error: error.message });
-        console.error("Fetch Public Store error:", error);
-        res.status(500).json({ error: 'Server error fetching store' });
-    }
-});
+router.get('/public/:slug', storefrontMoved);
 
 // GET /api/wastore/public-seo?slug=<slug>|domain=<host>&path=<path inside the store>
 // Head tags for one public store page, used by the Cloudflare Worker to put the right title,
@@ -297,11 +277,18 @@ router.get('/public-seo', async (req, res) => {
 
 // POST /api/wastore/public/:slug/view  — Dedicated view counter (called once per session from frontend)
 // UX-7 FIX: Rate-limited to prevent view-count inflation from bots/scripts.
+// Phase 4.4c: the store is found in the storefront cache and the view is counted in memory,
+// written once a minute for all stores (services/storeViewCounter.js): no query per view.
+// The page only sends this after the store loaded, so a store that is missing, switched off or
+// unavailable on its owner's plan answers 404, as a missing one did.
 router.post('/public/:slug/view', viewLimiter, async (req, res) => {
     try {
-        const store = await WaStore.findOne({ where: { slug: req.params.slug.toLowerCase(), isActive: true } });
-        if (!store) return res.status(404).json({ error: 'Store not found' });
-        await store.increment('views');
+        let sf;
+        try { sf = await getStorefront({ slug: req.params.slug.toLowerCase() }); } catch (err) {
+            if (err instanceof StorefrontError) return res.status(404).json({ error: 'Store not found' });
+            throw err;
+        }
+        storeViewCounter.countView(sf.store.id);
         res.json({ ok: true });
     } catch (error) {
         console.error('View increment error:', error);
@@ -310,22 +297,7 @@ router.post('/public/:slug/view', viewLimiter, async (req, res) => {
 });
 
 
-// Get Public Store by Domain
-router.get('/public/domain/:domain', async (req, res) => {
-    try {
-        // Kept but re-checked every time (ETag), as /public/:slug (Phase 4.4b)
-        res.setHeader('Cache-Control', 'no-cache');
-
-        // Same storefront cache as /public/:slug, looked up by domain (www. or not); no trending
-        const sf = await getStorefront({ domain: req.params.domain });
-        const { products, total } = pageOf(sf.products, req.query);
-        res.json({ store: sf.store, products, totalProducts: total });
-    } catch (error) {
-        if (error instanceof StorefrontError) return res.status(error.status).json({ error: error.message });
-        console.error("Fetch Public Store Domain error:", error);
-        res.status(500).json({ error: 'Server error fetching store by domain' });
-    }
-});
+router.get('/public/domain/:domain', storefrontMoved);
 
 // POST /api/wastore/orders  — Public: record a new order (called from storefront before WhatsApp redirect)
 router.post('/orders', publicOrderLimiter, async (req, res) => {  // #5 — rate limited

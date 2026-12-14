@@ -98,6 +98,7 @@ initSocket(server);
 require('./utils/badgeEvents').registerBadgeHooks();
 // Public storefront cache: cleared on store, product, category and plan changes (database plan, Phase 4.4a)
 require('./services/storefrontCache').registerStorefrontCacheHooks();
+require('./services/storeViewCounter').start(); // store views written once a minute (database plan, Phase 4.4c)
 
 // Middleware
 app.use(helmet({
