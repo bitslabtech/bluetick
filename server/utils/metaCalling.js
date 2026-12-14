@@ -3,8 +3,15 @@ const { GRAPH_URL } = require('../config/metaGraph');
 
 const GRAPH = `${GRAPH_URL}`;
 
-const headers = (settings) => ({
-    Authorization: `Bearer ${settings.metaAccessToken}`,
+// The number and token come from WhatsappAccounts (Phase 5a.3) by the owner on the Settings row the
+// callers pass (they still use that row for the call options); the row's own fields are the fallback.
+async function creds(settings) {
+    const c = settings?.userId ? await require('../services/outbound/credentials').resolveSendSettings(settings.userId) : null;
+    return c || settings;
+}
+
+const headers = (c) => ({
+    Authorization: `Bearer ${c.metaAccessToken}`,
     'Content-Type': 'application/json',
 });
 
@@ -23,8 +30,9 @@ async function setCallingStatus(settings, enabled) {
             sip: { status: 'DISABLED' },
         },
     };
-    const { data } = await axios.post(`${GRAPH}/${settings.metaPhoneNumberId}/settings`, body, {
-        headers: headers(settings),
+    const c = await creds(settings);
+    const { data } = await axios.post(`${GRAPH}/${c.metaPhoneNumberId}/settings`, body, {
+        headers: headers(c),
         timeout: 15000,
     });
     return data;
@@ -32,8 +40,9 @@ async function setCallingStatus(settings, enabled) {
 
 /** Read the number's current calling settings (used to show real status in the app). */
 async function getCallingSettings(settings) {
-    const { data } = await axios.get(`${GRAPH}/${settings.metaPhoneNumberId}/settings`, {
-        headers: headers(settings),
+    const c = await creds(settings);
+    const { data } = await axios.get(`${GRAPH}/${c.metaPhoneNumberId}/settings`, {
+        headers: headers(c),
         params: { fields: 'calling' },
         timeout: 15000,
     });
@@ -44,8 +53,9 @@ async function getCallingSettings(settings) {
 async function callAction(settings, { action, callId, sdp }) {
     const body = { messaging_product: 'whatsapp', call_id: callId, action };
     if (sdp) body.session = { sdp_type: 'answer', sdp };
-    const { data } = await axios.post(`${GRAPH}/${settings.metaPhoneNumberId}/calls`, body, {
-        headers: headers(settings),
+    const c = await creds(settings);
+    const { data } = await axios.post(`${GRAPH}/${c.metaPhoneNumberId}/calls`, body, {
+        headers: headers(c),
         timeout: 15000,
     });
     return data;

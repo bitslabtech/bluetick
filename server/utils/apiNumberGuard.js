@@ -9,7 +9,6 @@
  *
  * Numbers registered on the API through other providers cannot be detected this way.
  */
-const { Op } = require('sequelize');
 const User = require('../models/User');
 
 const API_TO_API_ERROR = "This message cannot be sent because WhatsApp does not support messaging between API accounts.";
@@ -26,16 +25,17 @@ let loading = null;
 function clearApiNumberCache() { numbers = null; loadedAt = 0; }
 
 async function loadNumbers() {
-    const rows = await User.findAll({
-        attributes: ['metaDisplayPhoneNumber'],
-        where: { metaPhoneNumberId: { [Op.ne]: null }, metaDisplayPhoneNumber: { [Op.ne]: null } },
-        raw: true,
-    });
+    // The digits-only display number of every connected number (WhatsappAccounts.phoneDigits, kept in step
+    // with the display number; Phase 5a.3). Owners without a row yet are read from the User columns.
+    const { sequelize } = require('../config/database');
+    const rows = await sequelize.query(
+        `SELECT "phoneDigits" AS d FROM "WhatsappAccounts" WHERE "phoneDigits" IS NOT NULL
+         UNION SELECT regexp_replace("metaDisplayPhoneNumber", '\\D', '', 'g') FROM "Users"
+           WHERE "metaPhoneNumberId" IS NOT NULL AND "metaDisplayPhoneNumber" IS NOT NULL
+             AND "id" NOT IN (SELECT "ownerId" FROM "WhatsappAccounts")`,
+        { type: sequelize.QueryTypes.SELECT });
     const set = new Set();
-    for (const r of rows) {
-        const d = String(r.metaDisplayPhoneNumber || '').replace(/\D/g, '');
-        if (d) set.add(d);
-    }
+    for (const r of rows) if (r.d) set.add(String(r.d));
     return set;
 }
 

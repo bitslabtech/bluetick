@@ -342,10 +342,10 @@ async function publishCampaignToMeta(user, payload) {
                 const primaryText  = creatives?.primary_text || '';
                 const headline     = creatives?.headline     || '';
 
-                let waPhoneNumber = user.metaDisplayPhoneNumber || null;
+                const wa = await require('../services/whatsappAccounts').statusOf(user.id, user); // Phase 5a.3
+                let waPhoneNumber = wa?.metaDisplayPhoneNumber || null;
                 if (!waPhoneNumber) {
                     try {
-                        const Settings = require('../models/Settings');
                         const settings = await require('../services/outbound/credentials').resolveSendSettings(user.id); // WhatsappAccounts (Phase 5a.2)
                         if (settings?.metaPhoneNumberId) {
                             const phoneRes = await axios.get(`${GRAPH_URL}/${settings.metaPhoneNumberId}`, {
@@ -359,7 +359,7 @@ async function publishCampaignToMeta(user, payload) {
                 const waPhoneClean = waPhoneNumber ? waPhoneNumber.replace(/[\s\-().]/g, '') : null;
                 
                 const icebreakerText = automation?.icebreaker || null;
-                const hasPageWabaLink = !!(user.metaPageId && (user.wabaId || user.metaPhoneNumberId));
+                const hasPageWabaLink = !!(user.metaPageId && wa && (wa.signupWabaId || (wa.source !== 'settings' && wa.metaPhoneNumberId)));
 
                 const ctaValue = {};
                 if (waPhoneClean) ctaValue.whatsapp_number = waPhoneClean;

@@ -6,15 +6,19 @@ const path = require('path');
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 
 describe('API-number guard', () => {
-    let User, hooks, guard;
+    let User, sequelize, hooks, guard;
     beforeEach(() => {
         jest.resetModules();
         hooks = {};
         jest.doMock('../models/User', () => ({
-            findAll: jest.fn(async () => [{ metaDisplayPhoneNumber: '+91 98765 43210' }, { metaDisplayPhoneNumber: '1 (555) 010-0000' }]),
             addHook: jest.fn((type, name, fn) => { hooks[type] = fn; }),
         }));
+        // The numbers come from WhatsappAccounts.phoneDigits (Phase 5a.3), digits only
+        jest.doMock('../config/database', () => ({
+            sequelize: { query: jest.fn(async () => [{ d: '919876543210' }, { d: '15550100000' }]), QueryTypes: { SELECT: 'SELECT' } },
+        }));
         User = require('../models/User');
+        sequelize = require('../config/database').sequelize;
         guard = require('../utils/apiNumberGuard');
     });
 
@@ -23,26 +27,26 @@ describe('API-number guard', () => {
         expect(await guard.isWhatsAppApiNumber('+1 555 010 0000')).toBe(true);
         expect(await guard.isWhatsAppApiNumber('919876543211')).toBe(false);
         expect(await guard.isWhatsAppApiNumber('12345')).toBe(false); // too short: not checked
-        expect(User.findAll).toHaveBeenCalledTimes(1);
-        expect(User.findAll.mock.calls[0][0].attributes).toEqual(['metaDisplayPhoneNumber']);
+        expect(sequelize.query).toHaveBeenCalledTimes(1);
+        expect(sequelize.query.mock.calls[0][0]).toMatch(/phoneDigits/);
     });
 
     test('parallel first checks share one load', async () => {
         await Promise.all([guard.isWhatsAppApiNumber('919876543210'), guard.isWhatsAppApiNumber('919876543211')]);
-        expect(User.findAll).toHaveBeenCalledTimes(1);
+        expect(sequelize.query).toHaveBeenCalledTimes(1);
     });
 
     test('a user change (connect / disconnect) reloads it', async () => {
         await guard.isWhatsAppApiNumber('919876543210');
         hooks.afterSave({ id: 'u1' });
-        User.findAll.mockResolvedValueOnce([]);
+        sequelize.query.mockResolvedValueOnce([]);
         expect(await guard.isWhatsAppApiNumber('919876543210')).toBe(false);
-        expect(User.findAll).toHaveBeenCalledTimes(2);
+        expect(sequelize.query).toHaveBeenCalledTimes(2);
     });
 
     test('a failed load never blocks a send, and is retried next time', async () => {
         jest.spyOn(console, 'error').mockImplementation(() => {});
-        User.findAll.mockRejectedValueOnce(new Error('db down'));
+        sequelize.query.mockRejectedValueOnce(new Error('db down'));
         expect(await guard.isWhatsAppApiNumber('919876543210')).toBe(false);
         expect(await guard.isWhatsAppApiNumber('919876543210')).toBe(true);
         console.error.mockRestore();
