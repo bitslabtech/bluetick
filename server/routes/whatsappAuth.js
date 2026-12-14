@@ -1,6 +1,7 @@
 const express = require('express');
 const { GRAPH_URL } = require('../config/metaGraph');
-const { fetchPhoneDetails, findPhoneNumberId, applyPhoneDetails } = require('../utils/waPhoneStatus');
+const { fetchPhoneDetails, findPhoneNumberId, applyPhoneDetails, phoneDetailsPatch } = require('../utils/waPhoneStatus');
+const { statusOf, saveStatus } = require('../services/whatsappAccounts');
 const router = express.Router();
 const axios = require('axios');
 const auth = require('../middleware/auth');
@@ -8,7 +9,7 @@ const requireCapability = require('../middleware/requireCapability');
 const User = require('../models/User');
 const { hasMetaConsent, recordMetaConsent, MISSING_MESSAGE } = require('../utils/metaConsent');
 const { registerPhone } = require('../utils/waRegistration');
-const { clearResolvedAlert } = require('../services/waAccountAlerts');
+const { clearResolvedAlert, isAlertResolved } = require('../services/waAccountAlerts');
 
 // POST /api/whatsapp/exchange-token
 // Exchanges the Facebook OAuth code for a System User Access Token and retrieves the WABA ID
@@ -477,9 +478,12 @@ router.get('/status', auth, async (req, res) => {
         if (phoneId) {
             const phoneData = await fetchPhoneDetails(phoneId, accessToken);
             console.log(`[WA STATUS] ${phoneId}: name_status=${phoneData.name_status || 'not returned'}, limit=${phoneData.whatsapp_business_manager_messaging_limit || 'not returned'}, legacy tier=${phoneData.messaging_limit_tier || 'not returned'}`);
-            applyPhoneDetails(user, phoneData);
-            clearResolvedAlert(user);
-            await user.save();
+            const current = await statusOf(user.id, user);
+            const patch = phoneDetailsPatch(current, phoneData);
+            // A limit alert goes once the limit has gone up since it arrived
+            if (isAlertResolved({ metaAccountAlert: current.metaAccountAlert, metaTier: patch.metaTier })) patch.metaAccountAlert = null;
+            await saveStatus(user.id, patch);
+            await user.reload(); // the response below reads the saved values
         }
 
         // Has the WhatsApp account a payment method on Meta? Without one, paid messages fail.

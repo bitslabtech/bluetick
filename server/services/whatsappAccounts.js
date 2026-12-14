@@ -198,6 +198,27 @@ async function statusOf(ownerId, user) {
     };
 }
 
+const STATUS_FIELDS = [
+    'metaPhoneNumberId', 'metaDisplayPhoneNumber', 'metaQualityRating', 'metaTier', 'metaVerifiedName',
+    'metaNameStatus', 'metaAccountAlert', 'metaConversations24h', 'metaConversationsFetchedAt',
+];
+
+/**
+ * Saves a number's status (the User-shaped names in STATUS_FIELDS; others are ignored): the one place the
+ * webhooks and the status refresh write it. Until the old columns are dropped (Phase 5a.3, last step) it
+ * writes them, and the save hook copies the change to the table before this returns; then only this
+ * function changes. Returns false when nothing was saved.
+ */
+async function saveStatus(ownerId, patch) {
+    const fields = Object.keys(patch || {}).filter((f) => STATUS_FIELDS.includes(f));
+    if (!ownerId || !fields.length) return false;
+    const user = await models().User.findByPk(ownerId, { attributes: ['id', ...USER_FIELDS] });
+    if (!user) return false;
+    for (const f of fields) user.set(f, patch[f] === undefined ? null : patch[f]);
+    await user.save({ fields });
+    return true;
+}
+
 // Number -> owner, read on every webhook event: kept a minute, and dropped when an account changes
 const OWNER_CACHE_MS = 60 * 1000;
 const ownerCache = new Map();
@@ -289,7 +310,7 @@ function registerWhatsappAccountHooks() {
 }
 
 module.exports = {
-    accountOf, statusOf, ownerOfNumber, reportMissingRow, clearOwnerCache,
+    accountOf, statusOf, saveStatus, ownerOfNumber, reportMissingRow, clearOwnerCache,
     accountFromSources, differences, syncOwner, syncAll, registerWhatsappAccountHooks,
     USER_FIELDS, SETTINGS_FIELDS, ACCOUNT_FIELDS,
 };

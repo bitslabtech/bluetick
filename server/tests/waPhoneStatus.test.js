@@ -1,6 +1,6 @@
 jest.mock('axios');
 const axios = require('axios');
-const { fetchPhoneDetails, findPhoneNumberId, applyPhoneDetails } = require('../utils/waPhoneStatus');
+const { fetchPhoneDetails, findPhoneNumberId, applyPhoneDetails, phoneDetailsPatch } = require('../utils/waPhoneStatus');
 
 beforeEach(() => axios.get.mockReset());
 
@@ -39,4 +39,12 @@ test('missing values are kept for the same number only', () => {
     expect(user).toMatchObject({ metaTier: 'TIER_2K', metaNameStatus: 'APPROVED' });
     applyPhoneDetails(user, { id: 'p2' });
     expect(user).toMatchObject({ metaTier: 'UNKNOWN', metaNameStatus: null });
+});
+
+test('phoneDetailsPatch gives the fields to save without touching the current status', () => {
+    const current = { metaPhoneNumberId: 'p1', metaTier: 'TIER_2K', metaNameStatus: 'APPROVED' };
+    expect(phoneDetailsPatch(current, { id: 'p1', quality_rating: 'GREEN' })).toMatchObject({ metaPhoneNumberId: 'p1', metaQualityRating: 'GREEN', metaTier: 'TIER_2K', metaNameStatus: 'APPROVED' });
+    expect(phoneDetailsPatch(current, { id: 'p2' })).toMatchObject({ metaTier: 'UNKNOWN', metaNameStatus: null });
+    expect(phoneDetailsPatch(null, { id: 'p3', messaging_limit_tier: 'TIER_1K' })).toMatchObject({ metaTier: 'TIER_1K' });
+    expect(current.metaTier).toBe('TIER_2K');
 });

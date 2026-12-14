@@ -31,16 +31,28 @@ async function findPhoneNumberId(wabaId, accessToken, connectedId) {
     return ids.includes(connectedId) ? connectedId : (ids[0] || null);
 }
 
-/** Copies Meta's answer onto the user. A value Meta leaves out is kept only for the same number. */
-function applyPhoneDetails(user, data) {
-    const sameNumber = user.metaPhoneNumberId === data.id;
+/**
+ * The status fields Meta's answer sets, given the number's current status (metaPhoneNumberId, metaNameStatus,
+ * metaTier; services/whatsappAccounts statusOf). A value Meta leaves out is kept only for the same number.
+ * Saved with saveStatus() in services/whatsappAccounts.
+ */
+function phoneDetailsPatch(current, data) {
+    const cur = current || {};
+    const sameNumber = cur.metaPhoneNumberId === data.id;
     const kept = (value) => (sameNumber ? value : null);
-    user.metaPhoneNumberId = data.id;
-    user.metaDisplayPhoneNumber = data.display_phone_number;
-    user.metaQualityRating = data.quality_rating;
-    user.metaVerifiedName = data.verified_name;
-    user.metaNameStatus = data.name_status || kept(user.metaNameStatus);
-    user.metaTier = data[LIMIT_FIELD] || data.messaging_limit_tier || kept(user.metaTier) || 'UNKNOWN';
+    return {
+        metaPhoneNumberId: data.id,
+        metaDisplayPhoneNumber: data.display_phone_number,
+        metaQualityRating: data.quality_rating,
+        metaVerifiedName: data.verified_name,
+        metaNameStatus: data.name_status || kept(cur.metaNameStatus),
+        metaTier: data[LIMIT_FIELD] || data.messaging_limit_tier || kept(cur.metaTier) || 'UNKNOWN',
+    };
 }
 
-module.exports = { fetchPhoneDetails, findPhoneNumberId, applyPhoneDetails };
+/** Copies Meta's answer onto a User row (the Facebook sign-up flow, which still saves the row itself). */
+function applyPhoneDetails(user, data) {
+    Object.assign(user, phoneDetailsPatch(user, data));
+}
+
+module.exports = { fetchPhoneDetails, findPhoneNumberId, applyPhoneDetails, phoneDetailsPatch };

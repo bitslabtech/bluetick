@@ -8,7 +8,8 @@ const Settings = require('../models/Settings');
 const SystemNotification = require('../models/SystemNotification');
 const { getIo } = require('../socket');
 const { registerPhone, digits } = require('../utils/waRegistration');
-const { fetchPhoneDetails, applyPhoneDetails } = require('../utils/waPhoneStatus');
+const { fetchPhoneDetails, phoneDetailsPatch } = require('../utils/waPhoneStatus');
+const { statusOf, saveStatus } = require('./whatsappAccounts');
 
 /**
  * The account whose connected number the webhook is about. The payload carries only the WhatsApp
@@ -62,8 +63,8 @@ async function handleNameUpdate(wabaId, value = {}) {
         : null;
 
     try {
-        applyPhoneDetails(user, await fetchPhoneDetails(phoneNumberId, accessToken));
-        await user.save();
+        const details = await fetchPhoneDetails(phoneNumberId, accessToken);
+        await saveStatus(user.id, phoneDetailsPatch(await statusOf(user.id, user), details));
     } catch (err) {
         console.warn('[WA NAME] Could not refresh phone status:', err.response?.data?.error?.message || err.message);
     }

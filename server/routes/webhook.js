@@ -17,6 +17,7 @@ const Template = require('../models/Template');
 const SystemNotification = require('../models/SystemNotification');
 const { handleNameUpdate } = require('../services/waDisplayName');
 const { handleAccountAlert } = require('../services/waAccountAlerts');
+const { saveStatus } = require('../services/whatsappAccounts');
 const UserAddon = require('../models/UserAddon');
 const Addon = require('../models/Addon');
 const Contact = require('../models/Contact'); // NEW
@@ -346,8 +347,7 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
 
                     try {
                         if (user && newRating) {
-                            user.metaQualityRating = newRating;
-                            await user.save();
+                            await saveStatus(user.id, { metaQualityRating: newRating });
 
                             // Build notification based on direction of change
                             let notifType    = 'Info';

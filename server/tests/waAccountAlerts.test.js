@@ -1,6 +1,11 @@
-jest.mock('../models/User', () => ({ findByPk: jest.fn() }));
+jest.mock('../models/User', () => ({ findByPk: jest.fn(), __user: null }));
 jest.mock('../models/SystemNotification', () => ({ create: jest.fn() }));
 jest.mock('../socket', () => ({ getIo: () => ({ to: () => ({ emit: jest.fn() }) }) }));
+// The accounts service reads and writes the fake user below
+jest.mock('../services/whatsappAccounts', () => ({
+    statusOf: jest.fn(async (id, u) => u),
+    saveStatus: jest.fn(async (id, patch) => { Object.assign(require('../models/User').__user, patch); return true; }),
+}));
 
 const User = require('../models/User');
 const SystemNotification = require('../models/SystemNotification');
@@ -15,6 +20,7 @@ let user;
 beforeEach(() => {
     jest.clearAllMocks();
     user = { id: 'u1', email: 'a@b.test', metaTier: 'TIER_250', metaAccountAlert: null, save: jest.fn() };
+    User.__user = user;
     User.findByPk.mockResolvedValue(user);
 });
 
