@@ -10,6 +10,7 @@ import NotificationBell from '../components/NotificationBell';
 import UserDropdown from '../components/UserDropdown';
 import { formatDate, formatRelative } from '../utils/dateFormat';
 import useVisibleInterval from '../hooks/useVisibleInterval';
+import useBadges, { badgeKey, refreshBadges } from '../hooks/useBadges';
 
 const parseInline = (text) => {
     const result = [];
@@ -133,8 +134,6 @@ const Support = () => {
     const [kbArticles, setKbArticles] = useState([]);
     const [roadmap, setRoadmap] = useState([]);
     const [tickets, setTickets] = useState([]);
-    const [unreadTicketsCount, setUnreadTicketsCount] = useState(0);
-    const [unreadRoadmapCount, setUnreadRoadmapCount] = useState(0);
     const [searchTerm, setSearchTerm] = useState('');
     const [categories, setCategories] = useState([]);
     const [selectedArticle, setSelectedArticle] = useState(null);
@@ -167,20 +166,17 @@ const Support = () => {
         });
     }, []);
 
-    // Fetch unread counts
-    // Support counts every minute, only while the tab is visible (database plan, Phase 4.1)
-    useVisibleInterval(() => axios.get(`${import.meta.env.VITE_API_URL}/api/support/tickets/unread-count`)
-        .then(res => {
-            setUnreadTicketsCount(res.data.count || 0);
-            setUnreadRoadmapCount(res.data.roadmapCount || 0);
-        })
-        .catch(() => {}), 60000, { enabled: !!user, key: user?.id || null });
+    // Unread counts come from the shared sidebar badges, updated when the server says they changed
+    // (database plan, Phase 4.2)
+    const badges = useBadges(badgeKey(user));
+    const unreadTicketsCount = badges.support.count || 0;
+    const unreadRoadmapCount = badges.support.roadmapCount || 0;
 
     // Mark roadmap as seen when tab is active
     useEffect(() => {
         if (activeTab === 'roadmap' && user?.isAdmin && unreadRoadmapCount > 0) {
             axios.post(`${import.meta.env.VITE_API_URL}/api/support/roadmap/mark-seen`)
-                .then(() => setUnreadRoadmapCount(0))
+                .then(() => refreshBadges())
                 .catch(() => {});
         }
     }, [activeTab, user, unreadRoadmapCount]);

@@ -12,7 +12,9 @@ export const useNotifications = () => {
     return ctx;
 };
 
-const POLL_INTERVAL_MS = 30_000;
+// The server sends notification_update / badges_changed when notices change, so this poll is only
+// a fallback for missed socket events (database plan, Phase 4.2; was every 30 s)
+const POLL_INTERVAL_MS = 5 * 60_000;
 const ACTIVITY_TYPES = ["USER_REGISTER", "PLAN_CHANGE", "SUPPORT_TICKET"];
 
 export const NotificationProvider = ({ children }) => {

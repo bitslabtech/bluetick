@@ -24,30 +24,9 @@ router.use(auth);
 // User sees count of tickets where admin replied (hasUnreadAdminReply)
 router.get('/tickets/unread-count', async (req, res) => {
     try {
-        const isAdmin = req.user.isAdmin;
-        let where = {};
-
-        if (isAdmin) {
-            // Admin: tickets where a user has replied and admin hasn't read yet
-            where.hasUnreadUserReply = true;
-        } else {
-            // User: their own tickets where admin has replied and they haven't read yet
-            where.userId = req.user.id;
-            where.hasUnreadAdminReply = true;
-        }
-
-        let roadmapCount = 0;
-        if (isAdmin) {
-            // Count unseen roadmap items for admin
-            const roadmapWhere = {};
-            if (req.user.lastSeenRoadmapAt) {
-                roadmapWhere.createdAt = { [Op.gt]: req.user.lastSeenRoadmapAt };
-            }
-            roadmapCount = await RoadmapItem.count({ where: roadmapWhere });
-        }
-
-        const count = await Ticket.count({ where });
-        res.json({ count, roadmapCount });
+        // Shared with GET /api/badges (database plan, Phase 4.2)
+        const { supportUnread } = require('../services/badgeCounts');
+        res.json(await supportUnread(req.user));
     } catch (err) {
         console.error('Ticket Unread Count Error:', err);
         res.status(500).json({ error: 'Server Error' });

@@ -136,20 +136,9 @@ router.get('/conversations', async (req, res) => {
 // GET /unread-count - Total unread messages across all conversations
 router.get('/unread-count', async (req, res) => {
     try {
-        const ownerId = req.user.parentUserId || req.user.id;
-        const isSubMember = !!req.user.parentUserId;
-        
-        let whereClause = { userId: ownerId, unreadCount: { [Op.gt]: 0 } };
-
-        if (isSubMember) {
-            const visibility = req.user.teamPolicy?.inboxVisibility || 'see_all';
-            if (visibility === 'see_assigned') {
-                whereClause.assignedTo = req.user.realId;
-            }
-        }
-
-        const totalUnread = await Conversation.sum('unreadCount', { where: whereClause }) || 0;
-        res.json({ count: totalUnread });
+        // Shared with GET /api/badges (database plan, Phase 4.2)
+        const { chatUnread } = require('../services/badgeCounts');
+        res.json({ count: await chatUnread(req.user) });
     } catch (err) {
         console.error('[CHAT API] Error fetching unread count:', err);
         res.status(500).json({ error: 'Server Error' });

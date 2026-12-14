@@ -4,7 +4,10 @@ import axios from 'axios';
 import { Package, LayoutTemplate, Settings, ArrowLeft, ExternalLink, Phone, Globe, Info, ShoppingBag, Tag, FileText, Search, BarChart2, X, Camera, Loader2, ArrowRight, Bell, ClipboardList, Image, Megaphone, Users, ShoppingCart, ChevronDown, ChevronUp, AlertCircle, Video, Wand2, ReceiptText } from 'lucide-react';
 
 import toast from 'react-hot-toast';
-import useVisibleInterval from '../../hooks/useVisibleInterval';
+import useBadges, { badgeKey } from '../../hooks/useBadges';
+import { useAuth } from '../../context/AuthContext';
+
+const NO_STORE_COUNTS = { orders: 0, customers: 0, abandonedCarts: 0 };
 
 export default function WaStoreLayout() {
     const params = useParams();
@@ -16,7 +19,9 @@ export default function WaStoreLayout() {
     const [coverHover, setCoverHover] = useState(false);
     const [coverDragOver, setCoverDragOver] = useState(false);
     const [debugInfo, setDebugInfo] = useState({});
-    const [unreadStoreCounts, setUnreadStoreCounts] = useState({ orders: 0, customers: 0, abandonedCarts: 0 });
+    // This store's counts come from the shared sidebar badges (database plan, Phase 4.2)
+    const { user } = useAuth();
+    const badges = useBadges(badgeKey(user));
     const coverInputRef = useRef(null);
     const location = useLocation();
 
@@ -125,10 +130,7 @@ export default function WaStoreLayout() {
         fetchStore();
     }, [slug]);
 
-    // Store counts every minute, only while the tab is visible (database plan, Phase 4.1)
-    useVisibleInterval(() => axios.get(`${import.meta.env.VITE_API_URL}/api/wastore/unread-count?storeId=${store.id}`)
-        .then(res => setUnreadStoreCounts(res.data))
-        .catch(() => { }), 60000, { enabled: !!store?.id, key: store?.id || null });
+    const unreadStoreCounts = (store?.id && badges.store.stores[store.id]) || NO_STORE_COUNTS;
 
     // ── Cover image upload handler ──
     const handleCoverFile = async (file) => {

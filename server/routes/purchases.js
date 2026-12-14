@@ -13,10 +13,9 @@ router.use(auth, admin);
 // GET Unread Purchases Count (includes PENDING_APPROVAL for manual payments)
 router.get('/unread-count', async (req, res) => {
     try {
-        const count = await Transaction.count({
-            where: { isRead: false, status: ['COMPLETED', 'PENDING_APPROVAL'] }
-        });
-        res.json({ count });
+        // Shared with GET /api/badges (database plan, Phase 4.2)
+        const { purchasesUnread } = require('../services/badgeCounts');
+        res.json({ count: await purchasesUnread() });
     } catch (err) {
         console.error("Fetch Unread Purchases Error:", err);
         res.status(500).json({ error: 'Server Error' });
