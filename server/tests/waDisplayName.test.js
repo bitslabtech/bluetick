@@ -3,6 +3,10 @@ jest.mock('../models/User', () => ({ findAll: jest.fn(), findByPk: jest.fn() }))
 jest.mock('../models/Settings', () => ({ findAll: jest.fn(), findOne: jest.fn() }));
 jest.mock('../models/SystemNotification', () => ({ create: jest.fn() }));
 jest.mock('../socket', () => ({ getIo: () => ({ to: () => ({ emit: jest.fn() }) }) }));
+jest.mock('../services/whatsappAccounts', () => ({
+    statusOf: jest.fn(async () => ({ metaPhoneNumberId: 'p1', metaNameStatus: 'PENDING', metaTier: 'TIER_1K' })),
+    saveStatus: jest.fn(async () => true),
+}));
 
 const axios = require('axios');
 const User = require('../models/User');
@@ -49,4 +53,11 @@ test('rejected, pending and other numbers never call register', async () => {
 test('a rate limit (80007) is reported as a failure, not as already registered', async () => {
     axios.post.mockRejectedValue({ response: { data: { error: { code: 80007, message: 'Rate limit' } } } });
     await expect(registerPhone({ phoneNumberId: 'p1', accessToken: 't' })).resolves.toMatchObject({ success: false, code: 80007 });
+});
+
+test('an approved name saves the refreshed status through the accounts service, keeping values Meta leaves out', async () => {
+    const { saveStatus } = require('../services/whatsappAccounts');
+    axios.get.mockResolvedValue({ data: { id: 'p1', name_status: 'APPROVED', display_phone_number: '+91 98765 43210' } });
+    await handleNameUpdate('waba1', update('APPROVED'));
+    expect(saveStatus).toHaveBeenCalledWith('u1', expect.objectContaining({ metaPhoneNumberId: 'p1', metaNameStatus: 'APPROVED', metaTier: 'TIER_1K' }));
 });

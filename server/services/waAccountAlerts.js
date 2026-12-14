@@ -5,6 +5,7 @@
  * Needs the "account_alerts" field subscribed in the Meta app dashboard.
  */
 const User = require('../models/User');
+const { statusOf, saveStatus } = require('./whatsappAccounts');
 const SystemNotification = require('../models/SystemNotification');
 const { getIo } = require('../socket');
 
@@ -47,31 +48,30 @@ async function handleAccountAlert(userId, value = {}) {
     const user = await User.findByPk(userId);
     if (!user) return;
 
-    const stored = user.metaAccountAlert;
+    const wa = await statusOf(userId, user);
+    const stored = wa?.metaAccountAlert;
     if (info.alert_status === 'NONE') {
         // Meta says the alert no longer applies.
-        if (stored?.type === type) {
-            user.metaAccountAlert = null;
-            await user.save();
-        }
+        if (stored?.type === type) await saveStatus(userId, { metaAccountAlert: null });
         return;
     }
 
     if (type === 'OBA_APPROVED') {
-        if (stored?.type === 'OBA_REJECTED') user.metaAccountAlert = null;
+        if (stored?.type === 'OBA_REJECTED') await saveStatus(userId, { metaAccountAlert: null });
     } else {
-        user.metaAccountAlert = {
-            type,
-            severity: info.alert_severity || 'WARNING',
-            title: known?.title || 'WhatsApp account alert',
-            action: known?.action || null,
-            description: info.alert_description || null,
-            // The limit when the alert came: a higher limit later means it is resolved.
-            tier: isLimitAlert(type) ? (user.metaTier || null) : null,
-            at: new Date().toISOString()
-        };
+        await saveStatus(userId, {
+            metaAccountAlert: {
+                type,
+                severity: info.alert_severity || 'WARNING',
+                title: known?.title || 'WhatsApp account alert',
+                action: known?.action || null,
+                description: info.alert_description || null,
+                // The limit when the alert came: a higher limit later means it is resolved.
+                tier: isLimitAlert(type) ? (wa?.metaTier || null) : null,
+                at: new Date().toISOString()
+            }
+        });
     }
-    await user.save();
 
     const notifType = type === 'OBA_APPROVED' ? 'Success'
         : info.alert_severity === 'CRITICAL' ? 'Error'
@@ -90,14 +90,19 @@ async function handleAccountAlert(userId, value = {}) {
     getIo().to(userId).emit('account_alert', { type });
 }
 
-/** Drops a limit alert once the messaging limit has gone up since it arrived. */
-function clearResolvedAlert(user) {
-    const alert = user.metaAccountAlert;
+/** True when a limit alert is resolved: the messaging limit has gone up since it arrived. `status` has metaAccountAlert and metaTier. */
+function isAlertResolved(status) {
+    const alert = status && status.metaAccountAlert;
     if (!alert || !isLimitAlert(alert.type)) return false;
-    const tier = user.metaTier;
-    if (!tier || ['UNKNOWN', 'TIER_NOT_SET', 'TIER_250', alert.tier].includes(tier)) return false;
+    const tier = status.metaTier;
+    return !(!tier || ['UNKNOWN', 'TIER_NOT_SET', 'TIER_250', alert.tier].includes(tier));
+}
+
+/** Drops a limit alert from a User row once the limit has gone up (the Facebook sign-up flow, which still saves the row itself). */
+function clearResolvedAlert(user) {
+    if (!isAlertResolved(user)) return false;
     user.metaAccountAlert = null;
     return true;
 }
 
-module.exports = { handleAccountAlert, clearResolvedAlert, ALERTS };
+module.exports = { handleAccountAlert, clearResolvedAlert, isAlertResolved, ALERTS };
