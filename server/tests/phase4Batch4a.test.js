@@ -12,6 +12,7 @@ const mockStore = {
         name: 'Shop', categories: ['Tea', 'Honey', 'Empty'], homepageCollections: ['Honey', 'Tea', 'Nothing'],
         termsConditions: '<p>Terms</p>', privacyPolicy: '<p> </p>', aboutUs: 'About', returnPolicy: null,
         customPages: [{ slug: 'faq', title: 'FAQ', content: '<p>Q</p>' }],
+        shoppableVideos: [{ url: 'v.mp4', productId: 'eeeeeeee-5555-0000-0000-000000000005' }, { url: 'w.mp4', productId: 'gone' }, { url: 'x.mp4' }],
     },
     products: [
         { id: 'aaaaaaaa-1111-0000-0000-000000000001', name: 'Comb Honey', category: 'Honey', price: '500', createdAt: '2026-12-10', description: 'x' },
@@ -133,4 +134,25 @@ test('header by custom domain (Phase 4.4b), for the custom-domain check', async 
 test('search: limit (the header asks for 6), at most 20', async () => {
     expect((await get('/search?q=a&limit=2')).body.products).toHaveLength(2);
     expect((await get('/search?q=a&limit=99')).body.products.length).toBeLessThanOrEqual(20);
+});
+
+test('products all=1 (Phase 4.4b): every match on one page', async () => {
+    const r = await get('/products?all=1&limit=2');
+    expect(r.body.products).toHaveLength(7);
+    expect(r.body).toMatchObject({ total: 7, page: 1 });
+});
+
+test('products in a category: sub-category counts and total over the whole category', async () => {
+    const r = await get('/products?category=Tea&sub=Leaf&all=1');
+    expect(names(r.body.products)).toEqual(['Herbal Tea', 'Green Tea']);
+    expect(r.body.total).toBe(2);
+    expect(r.body.categoryTotal).toBe(3);
+    expect(r.body.subCounts).toEqual({ Leaf: 2, Dust: 1, Bag: 1 });
+    expect((await get('/products')).body.subCounts).toBeUndefined();
+});
+
+test('home: products the shoppable videos link to, by id (missing ones left out)', async () => {
+    const r = await get('/home');
+    expect(Object.keys(r.body.videoProducts)).toEqual(['eeeeeeee-5555-0000-0000-000000000005']);
+    expect(r.body.videoProducts['eeeeeeee-5555-0000-0000-000000000005'].name).toBe('Raw Honey');
 });
