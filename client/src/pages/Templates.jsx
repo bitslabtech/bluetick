@@ -216,7 +216,8 @@ const Templates = () => {
             onConfirm: async () => {
                 try {
                     await axios.delete(`${import.meta.env.VITE_API_URL}/api/templates/${id}`);
-                    fetchTemplates();
+                    // Phase 4.5: take it out of the list rather than loading templates, billing and settings again
+                    setTemplates(prev => prev.filter(t => t.id !== id));
                     showToast({ type: 'success', title: 'Deleted', message: 'Template deleted successfully' });
                 } catch (err) {
                     console.error("Error deleting template:", err);
