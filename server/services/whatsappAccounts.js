@@ -46,9 +46,12 @@ function accountFromSources(user, settings) {
     const s = settings || {};
     let account = null;
     if (clean(s.metaAccessToken) && clean(s.metaPhoneNumberId)) {
+        // A Facebook sign-up copies its token and number into Settings; a Settings copy equal to the sign-up IS
+        // the sign-up, so it keeps source 'user' (and the sign-up's WABA).
+        const fromSignup = clean(u.fbAccessToken) === clean(s.metaAccessToken) && clean(u.metaPhoneNumberId) === clean(s.metaPhoneNumberId);
         account = {
-            source: 'settings', phoneNumberId: clean(s.metaPhoneNumberId),
-            wabaId: orNull(s.metaBusinessAccountId), accessToken: clean(s.metaAccessToken),
+            source: fromSignup ? 'user' : 'settings', phoneNumberId: clean(s.metaPhoneNumberId),
+            wabaId: orNull(fromSignup ? (u.wabaId || s.metaBusinessAccountId) : s.metaBusinessAccountId), accessToken: clean(s.metaAccessToken),
         };
     } else if (clean(u.fbAccessToken) && clean(u.metaPhoneNumberId)) {
         account = {
@@ -243,6 +246,65 @@ async function saveStatus(ownerId, patch) {
     return true;
 }
 
+const NO_STATUS = {
+    metaPhoneNumberId: null, metaDisplayPhoneNumber: null, metaQualityRating: null, metaTier: null,
+    metaVerifiedName: null, metaNameStatus: null, metaAccountAlert: null,
+};
+
+/**
+ * Saves a finished Facebook sign-up (routes/whatsappAuth.js exchange-token): the token, WABA and Meta business
+ * on the owner, the number's status (`status`, the STATUS_FIELDS names; fields left out are cleared, as a new
+ * sign-up starts from nothing), and the token, number and WABA copied into Settings, which is what a sign-up has
+ * always done. A WABA or Meta business the sign-up could not find keeps the old one; a number it could not find
+ * leaves the Settings number as it was. Returns the saved User row. Until the old columns are dropped
+ * (Phase 5a.3, last step) it writes them, and the table is copied before this returns.
+ */
+async function saveSignup(ownerId, { accessToken, wabaId, businessId, status }) {
+    const { User, Settings } = models();
+    const user = await User.findByPk(ownerId);
+    if (!user) return null;
+    const next = { ...NO_STATUS };
+    for (const f of STATUS_FIELDS) if (status && status[f] !== undefined) next[f] = status[f];
+    user.set(next);
+    user.fbAccessToken = accessToken;
+    user.wabaId = wabaId || user.wabaId || null;
+    user.metaBusinessId = businessId || user.metaBusinessId || null;
+    await user.save();
+    try {
+        const { findOrCreateRow } = require('../utils/findOrCreateRow');
+        const [settings] = await findOrCreateRow(Settings, { where: { userId: ownerId }, defaults: { userId: ownerId } });
+        settings.metaAccessToken = accessToken;
+        if (user.metaPhoneNumberId) settings.metaPhoneNumberId = user.metaPhoneNumberId;
+        if (wabaId) settings.metaBusinessAccountId = wabaId;
+        await settings.save();
+    } catch (err) {
+        console.error('[whatsappAccounts] Sign-up saved, but the Settings copy failed:', err.message);
+    }
+    return user;
+}
+
+/** Disconnects WhatsApp: the sign-up fields, the status and the manual keys are all cleared. Returns false when the owner is not found. */
+async function disconnect(ownerId) {
+    const { User } = models();
+    const user = await User.findByPk(ownerId);
+    if (!user) return false;
+    user.set({ ...NO_STATUS, fbAccessToken: null, wabaId: null, metaBusinessId: null });
+    await user.save();
+    return true;
+}
+
+/** Clears the manual keys in Settings (after a disconnect). Returns whether a Settings row existed. */
+async function clearManualKeys(ownerId) {
+    const { Settings } = models();
+    const settings = await Settings.findOne({ where: { userId: ownerId } });
+    if (!settings) return false;
+    settings.metaAccessToken = '';
+    settings.metaPhoneNumberId = '';
+    settings.metaBusinessAccountId = '';
+    await settings.save();
+    return true;
+}
+
 // Number -> owner, read on every webhook event: kept a minute, and dropped when an account changes
 const OWNER_CACHE_MS = 60 * 1000;
 const ownerCache = new Map();
@@ -334,7 +396,7 @@ function registerWhatsappAccountHooks() {
 }
 
 module.exports = {
-    accountOf, statusOf, saveStatus, manualKeysPatch, ownerOfNumber, reportMissingRow, clearOwnerCache,
+    accountOf, statusOf, saveStatus, manualKeysPatch, saveSignup, disconnect, clearManualKeys, ownerOfNumber, reportMissingRow, clearOwnerCache,
     accountFromSources, differences, syncOwner, syncAll, registerWhatsappAccountHooks,
     USER_FIELDS, SETTINGS_FIELDS, ACCOUNT_FIELDS,
 };

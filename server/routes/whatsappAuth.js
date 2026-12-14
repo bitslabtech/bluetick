@@ -1,7 +1,7 @@
 const express = require('express');
 const { GRAPH_URL } = require('../config/metaGraph');
 const { fetchPhoneDetails, findPhoneNumberId, applyPhoneDetails, phoneDetailsPatch } = require('../utils/waPhoneStatus');
-const { statusOf, saveStatus } = require('../services/whatsappAccounts');
+const { statusOf, saveStatus, saveSignup, disconnect: disconnectAccount, clearManualKeys } = require('../services/whatsappAccounts');
 const router = express.Router();
 const axios = require('axios');
 const auth = require('../middleware/auth');
@@ -163,15 +163,13 @@ router.post('/exchange-token', auth, requireCapability('integrations:manage'), a
             return res.status(404).json({ error: 'User not found' });
         }
 
-        // IMPORTANT: Clear stale WhatsApp fields before populating fresh data
-        // This prevents old wrong values (e.g. email-as-phone-id from a previous broken run) from persisting
-        user.metaPhoneNumberId = null;
-        user.metaDisplayPhoneNumber = null;
-        user.metaQualityRating = null;
-        user.metaTier = null;
-        user.metaVerifiedName = null;
-        user.metaNameStatus = null;
-        user.metaAccountAlert = null;
+        // IMPORTANT: Start the number's status from nothing before populating fresh data
+        // This prevents old wrong values (e.g. email-as-phone-id from a previous broken run) from persisting.
+        // Nothing is saved until the sign-up has finished (saveSignup below).
+        const phone = {
+            metaPhoneNumberId: null, metaDisplayPhoneNumber: null, metaQualityRating: null, metaTier: null,
+            metaVerifiedName: null, metaNameStatus: null, metaAccountAlert: null,
+        };
 
         // 4. Fetch Phone Number details using the most reliable available source
         console.log('[WA DEBUG] Step 4: Fetching Phone Number details...');
@@ -184,7 +182,7 @@ router.post('/exchange-token', auth, requireCapability('integrations:manage'), a
                 const phoneData = await fetchPhoneDetails(phoneIdToUse, accessToken);
                 if (phoneData?.id) {
                     console.log('[WA DEBUG] ✅ Phone Data via hintPhoneNumberId:', JSON.stringify(phoneData));
-                    applyPhoneDetails(user, phoneData);
+                    applyPhoneDetails(phone, phoneData);
                 }
             } catch (phoneErr) {
                 console.error('[WA DEBUG] Error fetching by hintPhoneNumberId, falling back to WABA list:', phoneErr.response?.data || phoneErr.message);
@@ -192,14 +190,14 @@ router.post('/exchange-token', auth, requireCapability('integrations:manage'), a
         }
 
         // Fallback: fetch phone list from WABA if hint didn't populate metaPhoneNumberId
-        if (!user.metaPhoneNumberId && wabaId) {
+        if (!phone.metaPhoneNumberId && wabaId) {
             console.log('[WA DEBUG] Fetching phone list from WABA:', wabaId);
             try {
                 const phoneId = await findPhoneNumberId(wabaId, accessToken, phoneIdToUse);
                 if (phoneId) {
                     const phoneData = await fetchPhoneDetails(phoneId, accessToken);
                     console.log('[WA DEBUG] Phone Data fetched from WABA list:', JSON.stringify(phoneData));
-                    applyPhoneDetails(user, phoneData);
+                    applyPhoneDetails(phone, phoneData);
                 } else {
                     console.warn('[WA DEBUG] ⚠️ No phone numbers found under WABA:', wabaId);
                 }
@@ -208,16 +206,16 @@ router.post('/exchange-token', auth, requireCapability('integrations:manage'), a
             }
         }
 
-        if (!user.metaPhoneNumberId) {
+        if (!phone.metaPhoneNumberId) {
             console.warn('[WA DEBUG] ⚠️ metaPhoneNumberId could not be determined. User must set it manually.');
         }
 
         // One number, one OneDash account (otherwise usage, spend and webhooks get split or doubled)
-        if (user.metaPhoneNumberId) {
+        if (phone.metaPhoneNumberId) {
             const { otherAccountUsingNumber, NUMBER_IN_USE } = require('../utils/numberOwner');
-            const otherId = await otherAccountUsingNumber(user.metaPhoneNumberId, user.id);
+            const otherId = await otherAccountUsingNumber(phone.metaPhoneNumberId, user.id);
             if (otherId) {
-                console.warn(`[WA OAUTH] Refused: phone ${user.metaPhoneNumberId} is already connected to account ${otherId}`);
+                console.warn(`[WA OAUTH] Refused: phone ${phone.metaPhoneNumberId} is already connected to account ${otherId}`);
                 return res.status(409).json({ error: NUMBER_IN_USE, code: 'NUMBER_IN_USE' });
             }
         }
@@ -232,8 +230,8 @@ router.post('/exchange-token', auth, requireCapability('integrations:manage'), a
                     }
                 });
                 if (wabaRes.data && wabaRes.data.whatsapp_business_manager_messaging_limit) {
-                    user.metaTier = wabaRes.data.whatsapp_business_manager_messaging_limit.toString();
-                    console.log('[WA DEBUG] Set WABA Portfolio Limit:', user.metaTier);
+                    phone.metaTier = wabaRes.data.whatsapp_business_manager_messaging_limit.toString();
+                    console.log('[WA DEBUG] Set WABA Portfolio Limit:', phone.metaTier);
                 }
             } catch (wabaErr) {
                 console.warn('[WA DEBUG] Could not fetch WABA portfolio limit during OAuth:', wabaErr.response?.data?.error?.message || wabaErr.message);
@@ -310,11 +308,11 @@ router.post('/exchange-token', auth, requireCapability('integrations:manage'), a
         //
         // PIN strategy: see derivePin() in utils/waRegistration.js.
         // =====================================================================
-        if (user.metaPhoneNumberId && finalToken) {
+        if (phone.metaPhoneNumberId && finalToken) {
             const reg = await registerPhone({
-                phoneNumberId: user.metaPhoneNumberId,
+                phoneNumberId: phone.metaPhoneNumberId,
                 accessToken: finalToken,
-                displayPhone: user.metaDisplayPhoneNumber
+                displayPhone: phone.metaDisplayPhoneNumber
             });
             if (reg.success) {
                 console.log('[WA DEBUG] ✅ Phone registration successful:', JSON.stringify(reg.data));
@@ -328,7 +326,8 @@ router.post('/exchange-token', auth, requireCapability('integrations:manage'), a
 
         // Save all fields to User model
         // If the WABA ID changed, clear old templates
-        if (wabaId && user.wabaId && user.wabaId !== wabaId) {
+        const previousWabaId = (await statusOf(user.id, user))?.signupWabaId || null;
+        if (wabaId && previousWabaId && previousWabaId !== wabaId) {
             try {
                 const Template = require('../models/Template');
                 await Template.destroy({ where: { userId: req.user.id } });
@@ -338,38 +337,10 @@ router.post('/exchange-token', auth, requireCapability('integrations:manage'), a
             }
         }
 
-        user.fbAccessToken = finalToken;
-        user.wabaId = wabaId || user.wabaId || null;       // keep existing if we couldn't get a new one
-        user.metaBusinessId = businessId || user.metaBusinessId || null; // reuse from step 3a
-        await user.save();
-        console.log('[WA DEBUG] ✅ User saved → wabaId:', user.wabaId, '| metaPhoneNumberId:', user.metaPhoneNumberId, '| metaBusinessId:', user.metaBusinessId);
-
-        // =====================================================================
-        // CRITICAL: Sync the final token + phone number ID into the Settings table
-        // The entire messaging system (campaigns, chat, FlowRunner, systemMessenger)
-        // reads from Settings.metaAccessToken and Settings.metaPhoneNumberId —
-        // NOT from User.fbAccessToken. Without this sync, messaging will fail silently.
-        // =====================================================================
-        try {
-            const Settings = require('../models/Settings');
-            const { findOrCreateRow } = require('../utils/findOrCreateRow');
-            const [settings] = await findOrCreateRow(Settings, { where: { userId: user.id }, defaults: { userId: user.id } });
-            // Always set the token
-            settings.metaAccessToken = finalToken;
-            // Only overwrite phone number ID if we actually retrieved one —
-            // never write an empty string, which would break all "not configured" guards.
-            if (user.metaPhoneNumberId) {
-                settings.metaPhoneNumberId = user.metaPhoneNumberId;
-            }
-            // Only overwrite WABA ID if we have a fresh value
-            if (wabaId) {
-                settings.metaBusinessAccountId = wabaId;
-            }
-            await settings.save();
-            console.log('[WA DEBUG] ✅ Settings table synced → token set, metaPhoneNumberId:', settings.metaPhoneNumberId || '(kept existing)', ', wabaId:', settings.metaBusinessAccountId || '(kept existing)');
-        } catch (syncErr) {
-            console.error('[WA DEBUG] ⚠️ Failed to sync token to Settings table:', syncErr.message);
-        }
+        // The token, WABA and number go on the owner and are copied into Settings, which the messaging system
+        // used to read (saveSignup in services/whatsappAccounts). A copy that fails is logged, never fatal.
+        const saved = await saveSignup(user.id, { accessToken: finalToken, wabaId, businessId, status: phone });
+        console.log('[WA DEBUG] ✅ Sign-up saved → wabaId:', saved.wabaId, '| metaPhoneNumberId:', saved.metaPhoneNumberId, '| metaBusinessId:', saved.metaBusinessId);
 
         // =====================================================================
         // CRITICAL: Subscribe the app to the WABA's webhooks!
@@ -401,16 +372,16 @@ router.post('/exchange-token', auth, requireCapability('integrations:manage'), a
 
         res.json({
             message: 'WhatsApp Business connected successfully',
-            wabaId: user.wabaId,
+            wabaId: saved.wabaId,
             user: {
-                wabaId: user.wabaId,
-                metaBusinessId: user.metaBusinessId,
-                metaPhoneNumberId: user.metaPhoneNumberId,
-                metaDisplayPhoneNumber: user.metaDisplayPhoneNumber,
-                metaQualityRating: user.metaQualityRating,
-                metaTier: user.metaTier,
-                metaVerifiedName: user.metaVerifiedName,
-                metaNameStatus: user.metaNameStatus
+                wabaId: saved.wabaId,
+                metaBusinessId: saved.metaBusinessId,
+                metaPhoneNumberId: saved.metaPhoneNumberId,
+                metaDisplayPhoneNumber: saved.metaDisplayPhoneNumber,
+                metaQualityRating: saved.metaQualityRating,
+                metaTier: saved.metaTier,
+                metaVerifiedName: saved.metaVerifiedName,
+                metaNameStatus: saved.metaNameStatus
             }
         });
 
@@ -518,23 +489,10 @@ router.get('/status', auth, async (req, res) => {
 // Disconnects WhatsApp by clearing Meta tokens and WABA ID
 router.delete('/disconnect', auth, requireCapability('integrations:manage'), async (req, res) => {
     try {
-        const user = await User.findByPk(req.user.id);
-        if (!user) {
+        // Clear the sign-up fields and the number's status
+        if (!(await disconnectAccount(req.user.id))) {
             return res.status(404).json({ error: 'User not found' });
         }
-
-        // Clear User model fields
-        user.fbAccessToken = null;
-        user.wabaId = null;
-        user.metaPhoneNumberId = null;
-        user.metaDisplayPhoneNumber = null;
-        user.metaQualityRating = null;
-        user.metaTier = null;
-        user.metaVerifiedName = null;
-        user.metaNameStatus = null;
-        user.metaAccountAlert = null;
-        user.metaBusinessId = null;
-        await user.save();
 
         // Clear all cached templates for this user since the WABA is disconnected
         try {
@@ -547,15 +505,7 @@ router.delete('/disconnect', auth, requireCapability('integrations:manage'), asy
 
         // Also clear the Settings table — this is what the messaging system actually reads
         try {
-            const Settings = require('../models/Settings');
-            const settings = await Settings.findOne({ where: { userId: req.user.id } });
-            if (settings) {
-                settings.metaAccessToken = '';
-                settings.metaPhoneNumberId = '';
-                settings.metaBusinessAccountId = '';
-                await settings.save();
-                console.log('[WA DISCONNECT] ✅ Settings table cleared');
-            }
+            if (await clearManualKeys(req.user.id)) console.log('[WA DISCONNECT] ✅ Settings table cleared');
         } catch (settingsErr) {
             console.error('[WA DISCONNECT] Failed to clear Settings table:', settingsErr.message);
         }
@@ -680,10 +630,7 @@ router.post('/register-phone', auth, requireCapability('integrations:manage'), a
 // Hides the Meta account alert box in Settings > WhatsApp. A new alert from Meta shows it again.
 router.post('/account-alert/dismiss', auth, requireCapability('integrations:manage'), async (req, res) => {
     try {
-        const user = await User.findByPk(req.user.id);
-        if (!user) return res.status(404).json({ error: 'User not found' });
-        user.metaAccountAlert = null;
-        await user.save();
+        if (!(await saveStatus(req.user.id, { metaAccountAlert: null }))) return res.status(404).json({ error: 'User not found' });
         res.json({ success: true });
     } catch (err) {
         console.error('[WA ALERT] Dismiss failed:', err.message);
