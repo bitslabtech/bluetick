@@ -18,6 +18,7 @@ const upload = multer({
     fileFilter: generalImageFilter
 });
 const fs = require('fs');
+const { manualKeysPatch } = require('../services/whatsappAccounts');
 
 // ── Security: Mask sensitive values before sending to client ──
 const MASK = '••••••••';
@@ -238,6 +239,12 @@ router.post('/', requireCapability('settings:manage'), async (req, res) => {
         } = req.body;
 
         let settings = await Settings.findOne({ where: { userId: req.user.id } });
+        // The manual WhatsApp keys as sent (a masked token means "unchanged")
+        const manualKeys = {
+            phoneNumberId: metaPhoneNumberId,
+            accessToken: (metaAccessToken !== undefined && isMasked(metaAccessToken)) ? undefined : metaAccessToken,
+            wabaId: metaBusinessAccountId,
+        };
 
         // --- WhatsApp Credentials Validation ---
         let effectivePhoneId = metaPhoneNumberId !== undefined ? String(metaPhoneNumberId).replace(/\s/g, '') : (settings ? settings.metaPhoneNumberId : undefined);
@@ -284,9 +291,7 @@ router.post('/', requireCapability('settings:manage'), async (req, res) => {
         let settingsCreated = false;
         if (!settings) {
             [settings, settingsCreated] = await findOrCreateRow(Settings, { where: { userId: req.user.id }, defaults: {
-                metaPhoneNumberId: metaPhoneNumberId ? String(metaPhoneNumberId).replace(/\s/g, '') : undefined,
-                metaAccessToken: metaAccessToken ? String(metaAccessToken).replace(/\s/g, '') : undefined,
-                metaBusinessAccountId: metaBusinessAccountId ? String(metaBusinessAccountId).replace(/\s/g, '') : undefined,
+                ...(manualKeysPatch({}, manualKeys) || {}),
                 appName, supportEmail, currency, timezone,
                 primaryColor, secondaryColor, logoUrl,
                 theme, language, dateFormat,
@@ -302,9 +307,8 @@ router.post('/', requireCapability('settings:manage'), async (req, res) => {
         // A row a simultaneous request created just now gets this request's values too
         if (!settingsCreated) {
             // Update fields — ignore masked values sent back from frontend
-            settings.metaPhoneNumberId = metaPhoneNumberId !== undefined ? String(metaPhoneNumberId).replace(/\s/g, '') : settings.metaPhoneNumberId;
-            settings.metaAccessToken = (metaAccessToken !== undefined && !isMasked(metaAccessToken)) ? String(metaAccessToken).replace(/\s/g, '') : settings.metaAccessToken;
-            settings.metaBusinessAccountId = metaBusinessAccountId !== undefined ? String(metaBusinessAccountId).replace(/\s/g, '') : settings.metaBusinessAccountId;
+            const keysPatch = manualKeysPatch(settings, manualKeys);
+            if (keysPatch) Object.assign(settings, keysPatch);
 
             settings.appName = appName || settings.appName;
             settings.supportEmail = supportEmail || settings.supportEmail;

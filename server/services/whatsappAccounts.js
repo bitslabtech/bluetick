@@ -198,6 +198,30 @@ async function statusOf(ownerId, user) {
     };
 }
 
+/**
+ * The Settings columns to write when the owner saves the manual WhatsApp keys (Settings page), or null
+ * to leave the keys as they are. `current` has the saved metaPhoneNumberId, metaAccessToken and
+ * metaBusinessAccountId; `keys` has phoneNumberId, accessToken and wabaId as sent (undefined = not sent,
+ * and a masked token is passed as undefined). Whitespace is removed from what was sent.
+ *   - number and token both present: saved (the account can send)
+ *   - all three empty: saved, which disconnects the manual keys
+ *   - anything in between (a part of the keys): left as they were, since the table holds one complete
+ *     account per owner and nothing can send from a part (decision 14 Dec 2026)
+ */
+function manualKeysPatch(current, keys) {
+    const cur = current || {};
+    const k = keys || {};
+    const pick = (given, have) => (given === undefined ? have : String(given).replace(/\s/g, ''));
+    const next = {
+        metaPhoneNumberId: pick(k.phoneNumberId, cur.metaPhoneNumberId),
+        metaAccessToken: pick(k.accessToken, cur.metaAccessToken),
+        metaBusinessAccountId: pick(k.wabaId, cur.metaBusinessAccountId),
+    };
+    if (next.metaPhoneNumberId && next.metaAccessToken) return next;
+    if (!next.metaPhoneNumberId && !next.metaAccessToken && !next.metaBusinessAccountId) return next;
+    return null;
+}
+
 const STATUS_FIELDS = [
     'metaPhoneNumberId', 'metaDisplayPhoneNumber', 'metaQualityRating', 'metaTier', 'metaVerifiedName',
     'metaNameStatus', 'metaAccountAlert', 'metaConversations24h', 'metaConversationsFetchedAt',
@@ -310,7 +334,7 @@ function registerWhatsappAccountHooks() {
 }
 
 module.exports = {
-    accountOf, statusOf, saveStatus, ownerOfNumber, reportMissingRow, clearOwnerCache,
+    accountOf, statusOf, saveStatus, manualKeysPatch, ownerOfNumber, reportMissingRow, clearOwnerCache,
     accountFromSources, differences, syncOwner, syncAll, registerWhatsappAccountHooks,
     USER_FIELDS, SETTINGS_FIELDS, ACCOUNT_FIELDS,
 };
