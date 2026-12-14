@@ -1114,6 +1114,24 @@ column Webhooks.secret character varying(255) NOT NULL
 column Webhooks.updatedAt timestamp with time zone NOT NULL
 column Webhooks.url character varying(255) NOT NULL
 column Webhooks.userId uuid NOT NULL
+column WhatsappAccounts.accessToken text NOT NULL
+column WhatsappAccounts.accountAlert json
+column WhatsappAccounts.conversations24h integer
+column WhatsappAccounts.conversationsFetchedAt timestamp with time zone
+column WhatsappAccounts.createdAt timestamp with time zone NOT NULL
+column WhatsappAccounts.displayPhoneNumber character varying(255)
+column WhatsappAccounts.id uuid NOT NULL
+column WhatsappAccounts.nameStatus character varying(255)
+column WhatsappAccounts.ownerId uuid NOT NULL
+column WhatsappAccounts.phoneDigits character varying(32)
+column WhatsappAccounts.phoneNumberId character varying(500) NOT NULL
+column WhatsappAccounts.qualityRating character varying(255)
+column WhatsappAccounts.source character varying(16) NOT NULL
+column WhatsappAccounts.tier character varying(255)
+column WhatsappAccounts.updatedAt timestamp with time zone NOT NULL
+column WhatsappAccounts.verifiedName character varying(255)
+column WhatsappAccounts.wabaId character varying(500)
+column WhatsappAccounts.webhookVerifyToken character varying(255)
 column blogs.authorId uuid
 column blogs.content text
 column blogs.coverImage character varying(255)
@@ -1253,6 +1271,8 @@ constraint WebhookEvents: p PRIMARY KEY (id) [WebhookEvents_pkey]
 constraint WebhookEvents: u UNIQUE ("eventHash") [WebhookEvents_eventHash_key]
 constraint Webhooks: f FOREIGN KEY ("userId") REFERENCES "Users"(id) ON UPDATE CASCADE ON DELETE CASCADE [Webhooks_userId_fkey]
 constraint Webhooks: p PRIMARY KEY (id) [Webhooks_pkey]
+constraint WhatsappAccounts: f FOREIGN KEY ("ownerId") REFERENCES "Users"(id) ON UPDATE CASCADE ON DELETE CASCADE [WhatsappAccounts_ownerId_fkey]
+constraint WhatsappAccounts: p PRIMARY KEY (id) [WhatsappAccounts_pkey]
 constraint blogs: f FOREIGN KEY ("authorId") REFERENCES "Users"(id) ON UPDATE CASCADE ON DELETE SET NULL [blogs_authorId_fkey]
 constraint blogs: p PRIMARY KEY (id) [blogs_pkey]
 constraint blogs: u UNIQUE (slug) [blogs_slug_key]
@@ -1483,6 +1503,10 @@ index WebhookEvents: CREATE UNIQUE INDEX ON "WebhookEvents" USING btree ("eventH
 index WebhookEvents: CREATE UNIQUE INDEX ON "WebhookEvents" USING btree (id) [WebhookEvents_pkey]
 index Webhooks: CREATE INDEX ON "Webhooks" USING btree ("userId") [webhooks_user_id]
 index Webhooks: CREATE UNIQUE INDEX ON "Webhooks" USING btree (id) [Webhooks_pkey]
+index WhatsappAccounts: CREATE INDEX ON "WhatsappAccounts" USING btree ("phoneDigits") [whatsapp_accounts_phone_digits]
+index WhatsappAccounts: CREATE UNIQUE INDEX ON "WhatsappAccounts" USING btree ("ownerId") [whatsapp_accounts_owner_id_unique]
+index WhatsappAccounts: CREATE UNIQUE INDEX ON "WhatsappAccounts" USING btree ("phoneNumberId") [whatsapp_accounts_phone_number_id_unique]
+index WhatsappAccounts: CREATE UNIQUE INDEX ON "WhatsappAccounts" USING btree (id) [WhatsappAccounts_pkey]
 index blogs: CREATE UNIQUE INDEX ON blogs USING btree (id) [blogs_pkey]
 index blogs: CREATE UNIQUE INDEX ON blogs USING btree (slug) [blogs_slug_key]
 sequence AiTokenLogs_id_seq integer
@@ -1555,4 +1579,5 @@ table WaStores
 table WaUsageDailies
 table WebhookEvents
 table Webhooks
+table WhatsappAccounts
 table blogs

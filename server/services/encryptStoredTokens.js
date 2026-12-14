@@ -29,6 +29,7 @@ async function encryptPlainStringColumns(db, models) {
     const columns = [
         { table: tableOf(models?.Settings || require('../models/Settings')), column: 'metaAccessToken' },
         { table: tableOf(models?.User || require('../models/User')), column: 'fbAccessToken' },
+        { table: 'WhatsappAccounts', column: 'accessToken' }, // copy of the two above (Phase 5a)
     ];
     let encrypted = 0, failed = 0;
     for (const { table, column } of columns) {
