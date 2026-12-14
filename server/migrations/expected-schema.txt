@@ -457,6 +457,7 @@ column OutboundMessages.backfilled boolean NOT NULL DEFAULT false
 column OutboundMessages.billable boolean
 column OutboundMessages.campaignId uuid
 column OutboundMessages.clickedAt timestamp with time zone
+column OutboundMessages.clickedButton character varying(255)
 column OutboundMessages.contactId uuid
 column OutboundMessages.conversationId uuid
 column OutboundMessages.counted boolean NOT NULL DEFAULT false
@@ -468,7 +469,9 @@ column OutboundMessages.errorCode character varying(32)
 column OutboundMessages.errorReason text
 column OutboundMessages.failedAt timestamp with time zone
 column OutboundMessages.id uuid NOT NULL
+column OutboundMessages.inboxPayload text
 column OutboundMessages.messageType character varying(24)
+column OutboundMessages.metaTimestamp bigint
 column OutboundMessages.ownerId uuid NOT NULL
 column OutboundMessages.periodKey character varying(7)
 column OutboundMessages.platform boolean NOT NULL DEFAULT false
@@ -479,6 +482,8 @@ column OutboundMessages.readAt timestamp with time zone
 column OutboundMessages.readInferred boolean NOT NULL DEFAULT false
 column OutboundMessages.refId character varying(255)
 column OutboundMessages.refType character varying(24)
+column OutboundMessages.retryAfter timestamp with time zone
+column OutboundMessages.retryCount integer NOT NULL DEFAULT 0
 column OutboundMessages.retryOf uuid
 column OutboundMessages.sentAt timestamp with time zone
 column OutboundMessages.source character varying(40) NOT NULL

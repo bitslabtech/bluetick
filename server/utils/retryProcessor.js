@@ -21,6 +21,7 @@
 const { Op } = require('sequelize');
 const pLimit = require('p-limit');
 const MessageLog = require('../models/MessageLog');
+const { mirror } = require('../services/outbound/recipientExtras');
 const Message = require('../models/Message');
 const Contact = require('../models/Contact');
 const Template = require('../models/Template');
@@ -119,6 +120,7 @@ async function processRetries() {
                 const { inWindow, nextOpen } = getRetryWindowStatus(settings, now);
                 if (!inWindow) {
                     await log.update({ retryAfter: nextOpen });
+                    await mirror({ wamid: log.messageId }, { retryAfter: nextOpen }); // ledger row too (Phase 5e.1)
                     console.log(`[RETRY] Log ${log.id} deferred — outside delivery window. Next attempt at ${nextOpen.toISOString()}`);
                     return;
                 }
@@ -281,6 +283,11 @@ async function processRetries() {
                     refs: { campaignId: log.campaignId, contactId: log.contactId || null },
                     credentials: { token: settings.metaAccessToken, phoneNumberId: settings.metaPhoneNumberId }
                 });
+                // The retry is a new ledger row: it carries this recipient's retry fields (Phase 5e.1)
+                const retriesBefore = log.retryCount || 0;
+                const cardBefore = log.inboxPayload;
+                const carry = (extra) => mirror({ outboundId: sent.outboundId, wamid: sent.wamid },
+                    { retryCount: retriesBefore, inboxPayload: cardBefore, ...extra });
                 const metaRes = { ok: sent.ok };
                 const data = sent.ok ? sent.data : (sent.data?.error ? sent.data : { error: { message: sent.error, code: sent.errorCode } });
 
@@ -296,6 +303,7 @@ async function processRetries() {
                         error: null,
                         metaTimestamp: Math.floor(Date.now() / 1000).toString()
                     });
+                    await carry({ retryAfter: null, metaTimestamp: log.metaTimestamp });
 
                     // Bug #4 FIX: Removed Message.increment({ sentCount }) — it was a no-op
                     // because the API calculates sentCount directly from MessageLog records.
@@ -416,6 +424,7 @@ async function processRetries() {
                                 errorCode: 131049,
                                 error: `Retry attempt ${currentRetryCount + 1}/${MAX_RETRIES} scheduled in ${delayHours}h. (131049)`
                             });
+                            await carry({ retryCount: currentRetryCount + 1, retryAfter });
                             console.log(`[RETRY] 131049 still active for log ${log.id}. Scheduled retry ${currentRetryCount + 1}/${MAX_RETRIES} in ${delayHours}h at ${retryAfter.toISOString()}`);
                         } else {
                             // All retries exhausted — permanently fail
@@ -425,6 +434,7 @@ async function processRetries() {
                                 errorCode: 131049,
                                 error: `Your contact's daily limit reached. All ${MAX_RETRIES} retries failed. (131049)`
                             });
+                            await carry({ retryAfter: null });
                             console.log(`[RETRY] All ${MAX_RETRIES} retries exhausted for log ${log.id}. Permanently FAILED.`);
                         }
 
@@ -445,6 +455,7 @@ async function processRetries() {
                             errorCode: 131026,
                             error: 'Number not registered on WhatsApp. (131026)'
                         });
+                        await carry({ retryAfter: null });
 
                     } else {
                         // Any other error — don't retry, permanently fail
@@ -464,6 +475,7 @@ async function processRetries() {
                             errorCode: errCode || null,
                             error: friendlyErrors[errCode] || errMsg
                         });
+                        await carry({ retryAfter: null });
                         console.error(`[RETRY] Non-retryable error ${errCode} for log ${log.id}. Permanently FAILED.`);
                     }
                 }

@@ -650,6 +650,9 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                                             });
                                             console.log(`[WEBHOOK 131049] Scheduled retry ${nextRetryCount}/${MAX_RETRIES} for msgId ${metaMessageId} at ${retryAfter.toISOString()} (+${delayHours}h)`);
                                             await outboundStatus.markRetryPending(metaMessageId);
+                                            // Same fields on the ledger row (Phase 5e.1)
+                                            await require('../services/outbound/recipientExtras').mirror(
+                                                { wamid: metaMessageId }, { retryCount: nextRetryCount, retryAfter });
 
                                             // OPTION A: No ChatMessage is created at send time.
                                             // The inbox shows the message only when Meta confirms
@@ -874,6 +877,8 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                                     outboundLog.status = 'CLICKED';
                                     outboundLog.clickedButton = messageBody;
                                     await outboundLog.save();
+                                    await require('../services/outbound/recipientExtras').mirror(
+                                        { wamid: outboundContextId }, { clickedButton: messageBody }); // Phase 5e.1
                                 }
                             } catch (err) {
                                 console.error('[WEBHOOK ERROR] Failed to update MessageLog on button click:', err.message);

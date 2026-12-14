@@ -83,6 +83,7 @@ async function applyStatus(ownerId, statusUpdate, { noHold = false } = {}) {
 
     let released = false;
     if (canMove(row.status, next)) {
+        if (statusUpdate.timestamp) patch.metaTimestamp = statusUpdate.timestamp; // as MessageLog.metaTimestamp (Phase 5e.1)
         if (next === 'failed') {
             const { code, reason } = fromStatusUpdate(statusUpdate);
             Object.assign(patch, { status: 'failed', errorCode: code, errorReason: reason, failedAt: at });

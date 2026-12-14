@@ -1136,6 +1136,11 @@ const startServer = async () => {
         require('./services/whatsappAccounts').syncAll()
             .catch((e) => console.error('[whatsappAccounts] Start-up copy failed:', e.message));
 
+        // Campaign recipient fields (inbox card, retry count, button, Meta time) onto the ledger rows, from
+        // MessageLogs (database plan, Phase 5e.1). Background, one campaign at a time, never fatal.
+        require('./services/outbound/recipientExtras').backfill()
+            .catch((e) => console.error('[ledger] Start-up copy of recipient fields failed:', e.message));
+
         // Encrypt any access tokens still stored as plain text (only when TOKEN_ENCRYPTION_KEY is set).
         // Runs in the background and never blocks or crashes startup.
         require('./services/encryptStoredTokens').encryptStoredTokens()

@@ -440,6 +440,10 @@ const processCampaign = async (campaignId, isRecovery = false) => {
                             metaTimestamp: Math.floor(Date.now() / 1000).toString()
                         });
 
+                        // Same recipient fields on the ledger row (Phase 5e.1)
+                        await require('../services/outbound/recipientExtras').mirror(
+                            { outboundId: sent.outboundId, wamid: sentMessageId }, { metaTimestamp: sentLog.metaTimestamp });
+
                         // 1b. Flip contact status to 'Active' — Meta accepted the message,
                         //     confirming this is a valid WhatsApp number.
                         if (!contact.isTemp && contact.id) markActiveIds.push(contact.id);
@@ -554,15 +558,16 @@ const processCampaign = async (campaignId, isRecovery = false) => {
                             try {
                                 const logForCache = sentLog;
                                 if (logForCache) {
-                                    await logForCache.update({
-                                        inboxPayload: JSON.stringify({
-                                            fullBody,
-                                            contactName: contact.name || 'Unknown',
-                                            templateName: template.name,
-                                            templateLanguage: template.language,
-                                            richComponents: richTemplateComponents
-                                        })
+                                    const inboxPayload = JSON.stringify({
+                                        fullBody,
+                                        contactName: contact.name || 'Unknown',
+                                        templateName: template.name,
+                                        templateLanguage: template.language,
+                                        richComponents: richTemplateComponents
                                     });
+                                    await logForCache.update({ inboxPayload });
+                                    await require('../services/outbound/recipientExtras').mirror(
+                                        { outboundId: sent.outboundId, wamid: sentMessageId }, { inboxPayload });
                                 }
                             } catch (cacheErr) {
                                 // Non-fatal — webhook.js will fall back to a minimal card

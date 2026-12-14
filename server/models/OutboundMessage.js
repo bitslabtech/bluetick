@@ -41,10 +41,19 @@ const OutboundMessage = sequelize.define('OutboundMessage', {
     pricingType: { type: DataTypes.STRING(40), allowNull: true },
     pricingCategory: { type: DataTypes.STRING(40), allowNull: true },
     billable: { type: DataTypes.BOOLEAN, allowNull: true },
-    backfilled: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false }
+    backfilled: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    // Campaign recipient fields moved here from MessageLogs (Phase 5e, migration 0009)
+    inboxPayload: { type: DataTypes.TEXT, allowNull: true },         // rendered inbox card cached at send time
+    retryCount: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 }, // 131049 retries done
+    retryAfter: { type: DataTypes.DATE, allowNull: true },           // earliest next retry
+    clickedButton: { type: DataTypes.STRING, allowNull: true },      // quick-reply button pressed
+    metaTimestamp: { type: DataTypes.BIGINT, allowNull: true }       // Meta's latest status time, Unix seconds
 }, {
     timestamps: true,
     paranoid: true, // soft delete only: deleting a campaign or chat never changes counts
+    // The cached inbox card is large and only read on a recipient's first delivery: left out unless asked for
+    // (OutboundMessage.unscoped().findOne(...) or attributes: ['inboxPayload'])
+    defaultScope: { attributes: { exclude: ['inboxPayload'] } },
     indexes: [
         { fields: ['ownerId', 'createdAt'] },
         { fields: ['ownerId', 'periodKey'] },
