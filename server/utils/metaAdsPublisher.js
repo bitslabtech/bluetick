@@ -346,7 +346,7 @@ async function publishCampaignToMeta(user, payload) {
                 if (!waPhoneNumber) {
                     try {
                         const Settings = require('../models/Settings');
-                        const settings = await Settings.findOne({ where: { userId: user.id } });
+                        const settings = await require('../services/outbound/credentials').resolveSendSettings(user.id); // WhatsappAccounts (Phase 5a.2)
                         if (settings?.metaPhoneNumberId) {
                             const phoneRes = await axios.get(`${GRAPH_URL}/${settings.metaPhoneNumberId}`, {
                                 params: { fields: 'display_phone_number', access_token: settings.metaAccessToken },

@@ -1075,7 +1075,7 @@ class FlowRunner {
                 source: 'flowbot',
                 payload,
                 refs: { conversationId: this.conversation.id, refType: 'flow', refId: this.flow?.id },
-                credentials: { token: this.settings.metaAccessToken, phoneNumberId: this.settings.metaPhoneNumberId },
+                // no credentials: the gateway takes the owner's number and token from WhatsappAccounts (Phase 5a.2)
                 skipApiGuard: true // checked above
             });
             const metaRes = sent.data || {};

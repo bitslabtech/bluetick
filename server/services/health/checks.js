@@ -258,7 +258,7 @@ async function checkWhatsApp() {
     const config = await SystemConfig.getCachedConfig();
     const adminId = config?.settings?.linkedAdminUserId;
     if (!adminId) return notConfigured('No platform WhatsApp account linked');
-    const s = await Settings.findOne({ where: { userId: adminId } });
+    const s = await require('../outbound/credentials').resolveSendSettings(adminId); // WhatsappAccounts (Phase 5a.2)
     if (!s || !s.metaPhoneNumberId || !s.metaAccessToken) return notConfigured('Platform WhatsApp number is not connected');
 
     const fields = 'display_phone_number,verified_name,quality_rating,messaging_limit_tier,status';

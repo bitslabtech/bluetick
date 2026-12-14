@@ -5,7 +5,6 @@ const { fetchAllMetaTemplates } = require('../utils/metaTemplateList');
 const router = express.Router();
 const multer = require('multer');
 const Template = require('../models/Template');
-const Settings = require('../models/Settings');
 const SystemNotification = require('../models/SystemNotification');
 const auth = require('../middleware/auth');
 const admin = require('../middleware/admin');
@@ -99,7 +98,7 @@ router.post('/system-sync', admin, async (req, res) => {
 
         if (!linkedUserId) return res.json({ synced: 0, templates: [] });
 
-        const crmSettings = await Settings.findOne({ where: { userId: linkedUserId } });
+        const crmSettings = await require('../services/outbound/credentials').resolveSendSettings(linkedUserId); // WhatsappAccounts (Phase 5a.2)
         if (!crmSettings?.metaAccessToken || !crmSettings?.metaBusinessAccountId) {
             // No credentials — just return local templates as-is, don't error
             const localTemplates = await Template.findAll({
@@ -214,7 +213,7 @@ router.post('/upload', upload.single('file'), async (req, res) => {
     try {
         if (!req.file) return res.status(400).json({ error: 'No file provided' });
 
-        const settings = await Settings.findOne({ where: { userId: req.user.id } });
+        const settings = await require('../services/outbound/credentials').resolveSendSettings(req.user.id); // WhatsappAccounts (Phase 5a.2)
         if (!settings || !settings.metaAccessToken) {
             return res.status(403).json({ error: 'Please configure your WhatsApp API settings first.' });
         }
@@ -279,7 +278,7 @@ router.post('/upload-url', async (req, res) => {
         const { url } = req.body;
         if (!url) return res.status(400).json({ error: 'No URL provided' });
 
-        const settings = await Settings.findOne({ where: { userId: req.user.id } });
+        const settings = await require('../services/outbound/credentials').resolveSendSettings(req.user.id); // WhatsappAccounts (Phase 5a.2)
         if (!settings || !settings.metaAccessToken) {
             return res.status(403).json({ error: 'Please configure your WhatsApp API settings first.' });
         }
@@ -376,7 +375,7 @@ router.post('/upload-message-media', storageProvider('campaign-media', { fileFil
     try {
         if (!req.file) return res.status(400).json({ error: 'No file provided' });
 
-        const settings = await Settings.findOne({ where: { userId: req.user.id } });
+        const settings = await require('../services/outbound/credentials').resolveSendSettings(req.user.id); // WhatsappAccounts (Phase 5a.2)
         if (!settings || !settings.metaAccessToken || !settings.metaPhoneNumberId) {
             return res.status(403).json({ error: 'Please configure your WhatsApp API settings first.' });
         }
@@ -422,7 +421,7 @@ router.post('/upload-message-media-url', async (req, res) => {
         let { url } = req.body;
         if (!url) return res.status(400).json({ error: 'No url provided' });
 
-        const settings = await Settings.findOne({ where: { userId: req.user.id } });
+        const settings = await require('../services/outbound/credentials').resolveSendSettings(req.user.id); // WhatsappAccounts (Phase 5a.2)
         if (!settings || !settings.metaAccessToken || !settings.metaPhoneNumberId) {
             return res.status(403).json({ error: 'Please configure your WhatsApp API settings first.' });
         }
@@ -480,7 +479,7 @@ router.post('/', async (req, res) => {
         }
 
         // Check if user has configured WhatsApp settings
-        const settings = await Settings.findOne({ where: { userId: req.user.id } });
+        const settings = await require('../services/outbound/credentials').resolveSendSettings(req.user.id); // WhatsappAccounts (Phase 5a.2)
         if (!settings || !settings.metaPhoneNumberId || !settings.metaAccessToken || !settings.metaBusinessAccountId) {
             return res.status(403).json({ error: 'Please configure your WhatsApp API settings before creating templates.' });
         }
@@ -691,7 +690,7 @@ router.put('/:id', async (req, res) => {
         if (!template.metaTemplateId) return res.status(400).json({ error: 'Template is missing Meta ID, cannot edit.' });
 
         // Check if user has configured WhatsApp settings
-        const settings = await Settings.findOne({ where: { userId: req.user.id } });
+        const settings = await require('../services/outbound/credentials').resolveSendSettings(req.user.id); // WhatsappAccounts (Phase 5a.2)
         if (!settings || !settings.metaAccessToken) {
             return res.status(403).json({ error: 'Please configure your WhatsApp API settings before editing templates.' });
         }
@@ -887,7 +886,7 @@ router.delete('/:id', async (req, res) => {
 
         if (!template) return res.status(404).json({ error: 'Template not found' });
 
-        const settings = await Settings.findOne({ where: { userId: req.user.id } });
+        const settings = await require('../services/outbound/credentials').resolveSendSettings(req.user.id); // WhatsappAccounts (Phase 5a.2)
         if (settings && settings.metaBusinessAccountId && settings.metaAccessToken) {
             try {
                 // Meta API for deleting template requires the name parameter
@@ -924,7 +923,7 @@ router.delete('/:id', async (req, res) => {
 // SYNC templates from Meta
 router.post('/sync', async (req, res) => {
     try {
-        const settings = await Settings.findOne({ where: { userId: req.user.id } });
+        const settings = await require('../services/outbound/credentials').resolveSendSettings(req.user.id); // WhatsappAccounts (Phase 5a.2)
         if (!settings || !settings.metaBusinessAccountId || !settings.metaAccessToken) {
             return res.status(403).json({ error: 'WhatsApp settings not configured.' });
         }

@@ -8,6 +8,8 @@ const mockConfig = { settings: {} };
 jest.mock('../models/SystemConfig', () => ({ getCachedConfig: jest.fn(async () => mockConfig) }));
 const mockSettingsFindOne = jest.fn();
 jest.mock('../models/Settings', () => ({ findOne: (...a) => mockSettingsFindOne(...a) }));
+// The admin's number and token come from WhatsappAccounts through the credentials helper (Phase 5a.2)
+jest.mock('../services/outbound/credentials', () => ({ resolveSendSettings: (...a) => mockSettingsFindOne(...a) }));
 jest.mock('../models/User', () => ({ findByPk: jest.fn() }));
 jest.mock('../services/outbound', () => ({ sendMessage: jest.fn(), sendWithoutLedger: (...a) => mockSendWithoutLedger(...a) }));
 jest.mock('../utils/inboxRecord', () => ({ buildTemplateData: jest.fn() }));

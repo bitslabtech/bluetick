@@ -169,7 +169,7 @@ router.get('/status', async (req, res) => {
         let hasWhatsApp = !!(user.metaPhoneNumberId || user.wabaId || user.fbAccessToken);
         if (!hasWhatsApp) {
             try {
-                const settings = await Settings.findOne({ where: { userId: req.user.id } });
+                const settings = await require('../services/outbound/credentials').resolveSendSettings(req.user.id); // WhatsappAccounts (Phase 5a.2)
                 hasWhatsApp = !!(settings?.metaPhoneNumberId && settings?.metaAccessToken);
             } catch (e) {
                 // Settings table may not exist — non-fatal

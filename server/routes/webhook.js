@@ -218,6 +218,13 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
             if (eventSettings === null) eventSettings = await Settings.findOne({ where: { userId } });
             return eventSettings;
         };
+        // The number and token to reply with, from WhatsappAccounts (Phase 5a.2), once per event;
+        // { metaAccessToken, metaPhoneNumberId, metaBusinessAccountId } or null when not connected
+        let eventCreds;
+        const getEventCreds = async () => {
+            if (eventCreds === undefined) eventCreds = await require('../services/outbound/credentials').resolveSendSettings(userId);
+            return eventCreds;
+        };
         const logsByMessageId = new Map();
         const findLogByMessageId = async (messageId) => {
             if (!messageId) return null;
@@ -734,12 +741,13 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                         if (['image', 'document', 'audio', 'video', 'sticker'].includes(messageType)) {
                             try {
                                 const mediaObj = message[messageType];
-                                if (mediaObj && mediaObj.id && foundSettings && foundSettings.metaAccessToken) {
+                                const mediaToken = (await getEventCreds())?.metaAccessToken;
+                                if (mediaObj && mediaObj.id && mediaToken) {
                                     console.log(`[WEBHOOK] Downloading ${messageType} media ID: ${mediaObj.id}`);
                                     
                                     // 1. Get Media URL from Meta
                                     const mediaUrlRes = await axios.get(`${GRAPH_URL}/${mediaObj.id}`, {
-                                        headers: { 'Authorization': `Bearer ${foundSettings.metaAccessToken}` }
+                                        headers: { 'Authorization': `Bearer ${mediaToken}` }
                                     });
                                     
                                     if (mediaUrlRes.data && mediaUrlRes.data.url) {
@@ -747,7 +755,7 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                                         
                                         // 2. Download Binary Data
                                         const fileRes = await axios.get(metaMediaUrl, {
-                                            headers: { 'Authorization': `Bearer ${foundSettings.metaAccessToken}` },
+                                            headers: { 'Authorization': `Bearer ${mediaToken}` },
                                             responseType: 'arraybuffer'
                                         });
                                         
@@ -1042,7 +1050,7 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                                     }
 
                                     // Send acknowledgement reply using the free 24h conversation window (no template credits used)
-                                    if (optSettings?.metaAccessToken && optSettings?.metaPhoneNumberId) {
+                                    if (await getEventCreds()) {
                                         const automations = optSettings.whatsappAutomations || {};
                                         const defaultOptOutAck = "You've been unsubscribed from our messages. Reply START to re-subscribe at any time.";
                                         const defaultOptInAck  = "You've been re-subscribed! You'll receive our messages again. Reply STOP at any time to opt out.";
@@ -1106,7 +1114,7 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                             let flowHandled = false;
                             try {
                                 const settings = await getEventSettings();
-                                if (!isLimitHit && settings && settings.metaAccessToken && settings.metaPhoneNumberId) {
+                                if (!isLimitHit && settings && (await getEventCreds())) {
                                     
                                     // 0. Check for EXACT trigger keyword match to auto-unpause bot
                                     let exactKeywordFlow = null;
@@ -1179,7 +1187,8 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                                                 // ── CTWA AUTO-REPLY: Fire instant welcome message within the 72h free window ──
                                                 try {
                                                     const ctwaTemplate = settings?.ctwaAutoReplyTemplate;
-                                                    if (ctwaTemplate && ctwaTemplate.enabled && ctwaTemplate.templateName && settings.metaAccessToken && settings.metaPhoneNumberId) {
+                                                    const ctwaCreds = await getEventCreds();
+                                                    if (ctwaTemplate && ctwaTemplate.enabled && ctwaTemplate.templateName && ctwaCreds) {
                                                         console.log(`[WEBHOOK][CTWA] Firing auto-reply template: "${ctwaTemplate.templateName}" to ${contactWaId}`);
 
                                                         const templateComponents = [];
@@ -1204,8 +1213,8 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                                                         const { sendWhatsAppAndLog } = require('../utils/whatsappSender');
                                                         const autoReplyRes = await sendWhatsAppAndLog({
                                                             userId: settings.userId,
-                                                            metaPhoneNumberId: settings.metaPhoneNumberId,
-                                                            metaAccessToken: settings.metaAccessToken,
+                                                            metaPhoneNumberId: ctwaCreds.metaPhoneNumberId,
+                                                            metaAccessToken: ctwaCreds.metaAccessToken,
                                                             toPhone: contactWaId,
                                                             type: 'template',
                                                             payload: ctwaAutoReplyPayload,
@@ -1427,7 +1436,7 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                             if (!isLimitHit && !flowHandled && isNewConversationWindow) {
                                 try {
                                     const settings = await getEventSettings();
-                                    if (settings && settings.metaAccessToken && settings.metaPhoneNumberId && settings.whatsappAutomations) {
+                                    if (settings && (await getEventCreds()) && settings.whatsappAutomations) {
                                         let replyText = null;
                                         const { welcomeMessage, offHoursMessage } = settings.whatsappAutomations;
 
@@ -1530,7 +1539,7 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                             // ------ PLUGIN HOOK: AI CHATBOT (Ongoing Chat Run) ------
                             try {
                                 const settings = await getEventSettings();
-                                if (!isLimitHit && !flowHandled && conversation.botStatus !== 'paused' && settings && settings.metaAccessToken && settings.metaPhoneNumberId && settings.whatsappAutomations) {
+                                if (!isLimitHit && !flowHandled && conversation.botStatus !== 'paused' && settings && (await getEventCreds()) && settings.whatsappAutomations) {
                                     
                                     // Check if user has ai_bot active
                                     let aiReplyText = null;

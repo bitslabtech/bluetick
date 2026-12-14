@@ -8,7 +8,6 @@ const MessageLog = require('../models/MessageLog');
 const User = require('../models/User');
 const Plan = require('../models/Plan');
 const AiTokenLog = require('../models/AiTokenLog');
-const Settings = require('../models/Settings');
 const Conversation = require('../models/Conversation');
 const ChatMessage = require('../models/ChatMessage');
 const auth = require('../middleware/auth');
@@ -61,7 +60,7 @@ router.get('/stats', async (req, res) => {
         const contactLimit = baseContactLimit + (user.extraTopupContacts || 0);
 
         // Fetch Settings to check WhatsApp Configuration
-        const settings = await Settings.findOne({ where: { userId } });
+        const settings = await require('../services/outbound/credentials').resolveSendSettings(userId); // WhatsappAccounts (Phase 5a.2)
         const isWhatsappConfigured = Boolean(
             (settings && settings.metaAccessToken && settings.metaPhoneNumberId) ||
             (user.fbAccessToken && user.metaPhoneNumberId)

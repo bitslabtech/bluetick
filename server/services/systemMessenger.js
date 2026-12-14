@@ -1,7 +1,6 @@
 const axios = require('axios');
 const SystemConfig = require('../models/SystemConfig');
 const User = require('../models/User');
-const Settings = require('../models/Settings');
 const { findOrCreateRow } = require('../utils/findOrCreateRow');
 const outbound = require('./outbound');
 const { buildTemplateData } = require('../utils/inboxRecord');
@@ -84,7 +83,7 @@ const sendSystemMessage = async (to, type, payload, opts = {}) => {
             return { success: false, error: 'Linked account not found' };
         }
 
-        const adminSettings = await Settings.findOne({ where: { userId: linkedAdminId } });
+        const adminSettings = await require('./outbound/credentials').resolveSendSettings(linkedAdminId); // WhatsappAccounts (Phase 5a.2)
         if (!adminSettings || !adminSettings.metaPhoneNumberId || !adminSettings.metaAccessToken) {
             console.warn('System Messenger: Linked account lacks WhatsApp configuration. Aborting message.');
             return { success: false, error: 'Linked account not configured' };
@@ -299,9 +298,7 @@ const refreshAlertRoute = async () => {
     rememberAlertSettings(settings);
     const linkedAdminId = settings.linkedAdminUserId;
     if (!linkedAdminId) return false;
-    const adminSettings = await Settings.findOne({
-        where: { userId: linkedAdminId }, attributes: ['metaPhoneNumberId', 'metaAccessToken']
-    });
+    const adminSettings = await require('./outbound/credentials').resolveSendSettings(linkedAdminId); // WhatsappAccounts (Phase 5a.2)
     if (!adminSettings || !adminSettings.metaPhoneNumberId || !adminSettings.metaAccessToken) return false;
     rememberSender(
         adminSettings.metaPhoneNumberId.replace(/[^\x20-\x7E]/g, '').trim(),

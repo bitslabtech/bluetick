@@ -625,7 +625,7 @@ Extract the phone number starting with the country code (e.g. +1234567890) and s
 
                     // 3. Auto Trigger Template
                     if (aiConfig.autoTriggerTemplate && aiConfig.templateName) {
-                        const ownerSettings = await Settings.findOne({ where: { userId: primaryOwnerId } });
+                        const ownerSettings = await require('../services/outbound/credentials').resolveSendSettings(primaryOwnerId); // WhatsappAccounts (Phase 5a.2)
                         const template = await Template.findOne({ where: { userId: primaryOwnerId, name: aiConfig.templateName } });
 
                         if (ownerSettings && ownerSettings.metaPhoneNumberId && ownerSettings.metaAccessToken && template) {
