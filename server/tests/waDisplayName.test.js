@@ -1,16 +1,16 @@
 jest.mock('axios');
 jest.mock('../models/User', () => ({ findAll: jest.fn(), findByPk: jest.fn() }));
-jest.mock('../models/Settings', () => ({ findAll: jest.fn(), findOne: jest.fn() }));
 jest.mock('../models/SystemNotification', () => ({ create: jest.fn() }));
 jest.mock('../socket', () => ({ getIo: () => ({ to: () => ({ emit: jest.fn() }) }) }));
 jest.mock('../services/whatsappAccounts', () => ({
+    accountsOfWaba: jest.fn(),
     statusOf: jest.fn(async () => ({ metaPhoneNumberId: 'p1', metaNameStatus: 'PENDING', metaTier: 'TIER_1K' })),
     saveStatus: jest.fn(async () => true),
 }));
 
 const axios = require('axios');
 const User = require('../models/User');
-const Settings = require('../models/Settings');
+const { accountsOfWaba } = require('../services/whatsappAccounts');
 const SystemNotification = require('../models/SystemNotification');
 const { handleNameUpdate } = require('../services/waDisplayName');
 const { registerPhone } = require('../utils/waRegistration');
@@ -20,8 +20,7 @@ const update = (decision, phone = '919876543210') => ({ decision, display_phone_
 
 beforeEach(() => {
     jest.clearAllMocks();
-    Settings.findAll.mockResolvedValue([{ userId: 'u1' }]);
-    User.findAll.mockResolvedValue([]);
+    accountsOfWaba.mockResolvedValue([{ ownerId: 'u1', phoneNumberId: 'p1', accessToken: 't', displayPhoneNumber: '+91 98765 43210' }]);
     User.findByPk.mockResolvedValue({ ...user });
     axios.get.mockResolvedValue({ data: { id: 'p1', name_status: 'APPROVED' } });
     axios.post.mockResolvedValue({ data: { success: true } });

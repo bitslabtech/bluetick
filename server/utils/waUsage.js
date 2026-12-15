@@ -62,14 +62,10 @@ async function getCredentials(userId) {
     const { resolveCredentials } = require('../services/outbound/credentials');
     const c = await resolveCredentials(userId);
     if (c?.token && c.wabaId) return { token: c.token, wabaId: String(c.wabaId), phoneNumberId: c.phoneNumberId ? String(c.phoneNumberId) : null };
-    // No sending number on file, or no WABA id beside it: fall back to any stored WABA (whole account).
-    // (A WABA with no number has no WhatsappAccounts row, so this still reads the old columns; Phase 5a.3.)
-    const settings = await require('../models/Settings').findOne({ where: { userId }, attributes: ['metaAccessToken', 'metaBusinessAccountId'] });
-    if (settings?.metaAccessToken && settings?.metaBusinessAccountId) {
-        return { token: settings.metaAccessToken, wabaId: String(settings.metaBusinessAccountId), phoneNumberId: null };
-    }
-    const user = await User.findByPk(userId, { attributes: ['id', 'fbAccessToken', 'wabaId'] });
-    if (user?.fbAccessToken && user?.wabaId) return { token: user.fbAccessToken, wabaId: String(user.wabaId), phoneNumberId: null };
+    // No sending number on file, or no WABA id beside it: fall back to a stored WABA with a token (whole
+    // account). A row may exist without a number (a Facebook sign-up that stopped half way; migration 0010).
+    const row = await require('../services/whatsappAccounts').accountOf(userId);
+    if (row?.accessToken && row?.wabaId) return { token: row.accessToken, wabaId: String(row.wabaId), phoneNumberId: null };
     return null;
 }
 

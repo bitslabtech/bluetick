@@ -348,6 +348,25 @@ const OWNER_CACHE_MS = 60 * 1000;
 const ownerCache = new Map();
 const clearOwnerCache = () => ownerCache.clear();
 
+/** The owner of another account (not `exceptOwnerId`) that has this phone number connected, or null. */
+async function otherOwnerOfNumber(phoneNumberId, exceptOwnerId) {
+    const id = clean(phoneNumberId);
+    if (!id) return null;
+    const { Op } = require('sequelize');
+    const row = await models().WhatsappAccount.findOne({
+        where: { phoneNumberId: id, ownerId: { [Op.ne]: exceptOwnerId } }, attributes: ['ownerId'],
+    });
+    return row ? row.ownerId : null;
+}
+
+/** The accounts (model instances, token decrypted) that use this WhatsApp Business Account id and have a number. */
+async function accountsOfWaba(wabaId) {
+    const id = clean(wabaId);
+    if (!id) return [];
+    const { Op } = require('sequelize');
+    return models().WhatsappAccount.findAll({ where: { wabaId: id, phoneNumberId: { [Op.ne]: null } } });
+}
+
 /** The owner of a phone number id (or of a WABA id when no number matches), or null. */
 async function ownerOfNumber(phoneNumberId, wabaId) {
     const num = clean(phoneNumberId), waba = clean(wabaId);
@@ -434,7 +453,7 @@ function registerWhatsappAccountHooks() {
 }
 
 module.exports = {
-    accountOf, statusOf, userFieldsOf, settingsKeysOf, saveStatus, manualKeysPatch, saveSignup, disconnect, clearManualKeys, ownerOfNumber, reportMissingRow, clearOwnerCache,
+    accountOf, otherOwnerOfNumber, accountsOfWaba, statusOf, userFieldsOf, settingsKeysOf, saveStatus, manualKeysPatch, saveSignup, disconnect, clearManualKeys, ownerOfNumber, reportMissingRow, clearOwnerCache,
     accountFromSources, differences, syncOwner, syncAll, registerWhatsappAccountHooks,
     USER_FIELDS, SETTINGS_FIELDS, ACCOUNT_FIELDS,
 };
