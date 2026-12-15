@@ -236,8 +236,10 @@ describe('0005-0007 Phase 2 indexes', () => {
     test('index names are unique, fit Postgres (63 chars) and are all in expected-schema.txt', () => {
         const names = [...m5.INDEXES, ...m6.INDEXES].map((i) => i.name);
         expect(new Set(names).size).toBe(names.length);
+        const droppedWithTheirColumns = ['settings_meta_phone_number_id', 'settings_meta_business_account_id']; // migration 0015
         for (const n of names) {
             expect(n.length).toBeLessThanOrEqual(63);
+            if (droppedWithTheirColumns.includes(n)) { expect(expected).not.toContain(`[${n}]`); continue; }
             expect(expected).toContain(`[${n}]`);
         }
         for (const { name } of m7.DROPS) expect(expected).not.toContain(`[${name}]`);
