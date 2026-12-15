@@ -360,7 +360,8 @@ export default function CampaignDetails() {
             (log.phone || '').includes(searchTerm);
         let matchesStatus = false;
         if (statusFilter === 'all') matchesStatus = true;
-        else if (statusFilter.startsWith('btn_')) matchesStatus = log.clickedButton === statusFilter.substring(4);
+        else if (statusFilter.startsWith('btn_')) matchesStatus = log.status === 'CLICKED' && log.clickedButton === statusFilter.substring(4);
+        else if (statusFilter === 'CLICKED_OTHER') matchesStatus = log.status === 'CLICKED' && !log.clickedButton; // clicks saved without the button's name
         // Hierarchical matching: DELIVERED includes READ & CLICKED; READ includes CLICKED
         else if (statusFilter === 'DELIVERED') matchesStatus = log.status === 'DELIVERED';
         else if (statusFilter === 'READ') matchesStatus = ['READ', 'CLICKED'].includes(log.status);
@@ -395,21 +396,29 @@ export default function CampaignDetails() {
             }
         });
 
-        const dynamicTabs = Object.entries(buttonCounts).map(([btnName, count]) => ({
+        // One tab per button that was pressed, right after Read, so each count reads as an answer
+        // ("Yes" 12, "No" 3). Clicks saved without the button's name get one "Other" tab; "All clicked"
+        // appears only when there are two or more of these tabs (with one it would be the same list).
+        const namedTotal = Object.values(buttonCounts).reduce((a, b) => a + b, 0);
+        const unnamedClicks = totalClicks - namedTotal;
+        const clickTabs = Object.entries(buttonCounts).map(([btnName, count]) => ({
             id: `btn_${btnName}`,
             label: `👆 ${btnName}`,
             icon: Tag,
             count: count,
             color: 'text-purple-600 dark:text-purple-400',
+            hint: `People who pressed "${btnName}"`,
             isDynamic: true
         }));
-        
-        // Add a generic Clicked tab if there are any clicks
-        if (totalClicks > 0) {
-             baseTabs.splice(2, 0, { id: 'CLICKED', label: 'Clicked', icon: Tags, count: totalClicks, color: 'text-purple-500' });
+        if (unnamedClicks > 0) {
+            clickTabs.push({ id: 'CLICKED_OTHER', label: '👆 Other', icon: Tag, count: unnamedClicks, color: 'text-purple-600 dark:text-purple-400', hint: 'Pressed a button, but which one was not saved', isDynamic: true });
         }
+        if (clickTabs.length >= 2) {
+            clickTabs.unshift({ id: 'CLICKED', label: 'All clicked', icon: Tags, count: totalClicks, color: 'text-purple-500', hint: 'Everyone who pressed any button', isDynamic: true });
+        }
+        baseTabs.splice(2, 0, ...clickTabs);
 
-        return [...baseTabs, ...dynamicTabs];
+        return baseTabs;
     };
 
     const { timeSeries, readDistribution, peakSummary } = generateChartData();
@@ -698,14 +707,13 @@ export default function CampaignDetails() {
                                 <button
                                     onClick={() => {
                                         let retStatus = statusFilter;
-                                        if (statusFilter === 'CLICKED') retStatus = 'CLICKED';
-                                        else if (statusFilter.startsWith('btn_')) retStatus = 'ALL'; // Handle subset properly below
-                                        
-                                        // If retargeting a specific button, pass exactly those logs to subset lock.
+                                        let retargetLabel = null; // shown in the new broadcast's name, e.g. [Retarget - Yes]
+                                        // A button tab (or Other) retargets exactly the people on it (or the ticked ones)
                                         let explicitlySelectedLogIds = selectedLogs.length > 0 ? selectedLogs : null;
-                                        if (statusFilter.startsWith('btn_') && !explicitlySelectedLogIds) {
-                                             explicitlySelectedLogIds = filteredLogs.map(l => l.id);
-                                             retStatus = 'CLICKED';
+                                        if (statusFilter.startsWith('btn_') || statusFilter === 'CLICKED_OTHER') {
+                                            retStatus = 'CLICKED';
+                                            retargetLabel = statusFilter.startsWith('btn_') ? statusFilter.substring(4) : 'Clicked, other';
+                                            if (!explicitlySelectedLogIds) explicitlySelectedLogIds = filteredLogs.map(l => l.id);
                                         }
                                         // "Not sent" rows are FAILED logs with the plan-limit reason: pass them by id
                                         if (statusFilter === 'NOT_SENT') {
@@ -714,13 +722,13 @@ export default function CampaignDetails() {
                                         }
 
                                         navigate(`/campaigns?retargetCampaignId=${campaign.id}&retargetStatus=${retStatus}&sourceName=${encodeURIComponent(campaign.campaignName || '')}`, {
-                                            state: { retargetLogIds: explicitlySelectedLogIds }
+                                            state: { retargetLogIds: explicitlySelectedLogIds, retargetLabel }
                                         });
                                     }}
                                     className="flex items-center gap-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white px-4 py-2.5 rounded-xl text-sm font-bold hover:shadow-lg hover:shadow-blue-500/30 transition-all active:scale-95 whitespace-nowrap"
                                 >
                                     <Tag className="w-4 h-4" />
-                                    Retarget {statusFilter.startsWith('btn_') ? 'Selection' : statusFilter.toLowerCase()} ({selectedLogs.length > 0 ? selectedLogs.length : filteredLogs.length})
+                                    Retarget {statusFilter.startsWith('btn_') ? statusFilter.substring(4) : statusFilter === 'CLICKED_OTHER' ? 'Other' : statusFilter === 'CLICKED' ? 'all clicked' : statusFilter.toLowerCase()} ({selectedLogs.length > 0 ? selectedLogs.length : filteredLogs.length})
                                 </button>
                             )}
                             <div className="relative">

@@ -54,7 +54,7 @@ const Campaigns = () => {
                 retargetCampaignId,
                 retargetStatus,
                 retargetLogIds,
-                name: `[Retarget - ${retargetStatus}] ${sourceName || 'Campaign'}`
+                name: `[Retarget - ${location.state?.retargetLabel || retargetStatus}] ${sourceName || 'Campaign'}`
             }));
         }
     }, [location.search, location.state]);

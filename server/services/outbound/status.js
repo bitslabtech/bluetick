@@ -116,7 +116,7 @@ async function markRetryPending(wamid) {
  * A reply or button click proves the customer saw our messages, even when Meta never sends
  * "read" (read receipts turned off). contextWamid = the message they replied to, if any.
  */
-async function inferReadFromReply(ownerId, phone, { contextWamid = null, isClick = false, at = new Date() } = {}) {
+async function inferReadFromReply(ownerId, phone, { contextWamid = null, isClick = false, clickedButton = null, at = new Date() } = {}) {
     try {
         const OutboundMessage = require('../../models/OutboundMessage');
         const digits = String(phone || '').replace(/\D/g, '');
@@ -131,7 +131,8 @@ async function inferReadFromReply(ownerId, phone, { contextWamid = null, isClick
                         deliveredAt: row.deliveredAt || at,
                         readAt: row.readAt || at,
                         readInferred: row.readAt ? row.readInferred : true,
-                        ...(isClick ? { clickedAt: at } : {})
+                        // the button text goes in the same write, so the live page update that follows already has it
+                        ...(isClick ? { clickedAt: at, ...(clickedButton ? { clickedButton } : {}) } : {})
                     }, { where: { id: row.id, status: row.status } });
                     if (n && row.campaignId) require('./campaignLive').notifyCampaign(row.ownerId, row.campaignId);
                 }
