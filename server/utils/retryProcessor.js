@@ -1,7 +1,7 @@
 /**
  * retryProcessor.js
  *
- * Handles retrying MessageLog entries that have status = 'RETRY_PENDING' and
+ * Handles retrying campaign messages (outbound ledger rows) that have status = 'retry_pending' and
  * whose retryAfter timestamp has passed.
  *
  * This is triggered by the scheduler (scheduler.js) every 30 minutes.
@@ -20,8 +20,8 @@
 
 const { Op } = require('sequelize');
 const pLimit = require('p-limit');
-const MessageLog = require('../models/MessageLog');
 const { mirror } = require('../services/outbound/recipientExtras');
+const { phoneVariants } = require('./normalizePhone');
 const Message = require('../models/Message');
 const Contact = require('../models/Contact');
 const Template = require('../models/Template');
@@ -74,19 +74,42 @@ function getRetryWindowStatus(settings, now) {
 const CONCURRENCY = 3;   // Low concurrency to avoid Meta rate limits during retries
 const BATCH_LIMIT = 500; // Bug #10 — cap per-run to prevent memory overload on large platforms
 
+// A due retry as the code below uses it, from its outbound-ledger row (Phase 5e.2b). The ledger rows are written by
+// the gateway (markRetried, the new send) and by mirror(); `update()` only keeps this object current (the old
+// MessageLogs row is no longer written, Phase 5e.3).
+function retryJob(row) {
+    const job = {
+        id: row.id, ownerId: row.ownerId, campaignId: row.campaignId, phone: row.toPhone, contactId: row.contactId,
+        retryCount: row.retryCount || 0, inboxPayload: row.inboxPayload, messageId: row.wamid, metaTimestamp: row.metaTimestamp,
+    };
+    job.update = async (patch) => { Object.assign(job, patch); };
+    return job;
+}
+
+// The retry cannot be sent at all (campaign or template gone): the message fails and leaves the queue
+async function failRetry(job, reason) {
+    await OutboundMessage.update({ status: 'failed', errorReason: reason, retryAfter: null, failedAt: new Date() },
+        { where: { id: job.id, status: 'retry_pending' } });
+    try { require('../services/outbound/campaignLive').notifyCampaign(job.ownerId, job.campaignId); } catch (_) { /* live feed is optional */ }
+}
+
 async function processRetries() {
     try {
         const now = new Date();
 
         // Bug #10: Capped at BATCH_LIMIT + ordered oldest-due first
-        const dueLogs = await MessageLog.findAll({
+        // The queue is the ledger rows waiting for a retry (the unscoped model also loads the cached inbox card)
+        const dueRows = await OutboundMessage.unscoped().findAll({
             where: {
-                status: 'RETRY_PENDING',
-                retryAfter: { [Op.lte]: now }
+                status: 'retry_pending',
+                retryAfter: { [Op.lte]: now },
+                campaignId: { [Op.ne]: null },
+                source: { [Op.in]: ['campaign', 'campaign_retry'] }
             },
             limit: BATCH_LIMIT,
             order: [['retryAfter', 'ASC']]
         });
+        const dueLogs = dueRows.map(retryJob);
 
         if (dueLogs.length === 0) {
             return; // Nothing to do — skip silently
@@ -103,6 +126,7 @@ async function processRetries() {
                 if (!campaign) {
                     console.error(`[RETRY] Campaign ${log.campaignId} not found for log ${log.id}. Marking FAILED.`);
                     await log.update({ status: 'FAILED', error: 'Parent campaign not found during retry.' });
+                    await failRetry(log, 'Parent campaign not found during retry.');
                     return;
                 }
 
@@ -130,6 +154,7 @@ async function processRetries() {
                 if (!template) {
                     console.error(`[RETRY] Template ${campaign.templateId} not found. Marking log ${log.id} FAILED.`);
                     await log.update({ status: 'FAILED', error: 'Template not found during retry.' });
+                    await failRetry(log, 'Template not found during retry.');
                     return;
                 }
 
@@ -306,7 +331,7 @@ async function processRetries() {
                     await carry({ retryAfter: null, metaTimestamp: log.metaTimestamp });
 
                     // Bug #4 FIX: Removed Message.increment({ sentCount }) — it was a no-op
-                    // because the API calculates sentCount directly from MessageLog records.
+                    // because the API calculates sentCount directly from the outbound ledger.
 
                     // Bug #8 FIX: Mark contact as Active on retry success
                     if (log.contactId) {
@@ -442,9 +467,10 @@ async function processRetries() {
                         // Bug #9 FIX: 131026 = recipient not on WhatsApp — mark contact permanently
                         console.log(`[RETRY] 131026 for log ${log.id} — marking contact as "Not on WhatsApp"`);
                         try {
+                            // The ledger keeps digits only; contacts may be saved with or without a country code or '+'
                             await Contact.update(
                                 { status: 'Not on WhatsApp' },
-                                { where: { phone: log.phone, userId } }
+                                { where: { phone: { [Op.in]: phoneVariants(log.phone) }, userId } }
                             );
                         } catch (contactErr) {
                             console.error(`[RETRY] Failed to update contact status:`, contactErr.message);

@@ -3,7 +3,6 @@ const router = express.Router();
 const { Op, Sequelize } = require('sequelize');
 const { sequelize } = require('../config/database');
 const User = require('../models/User');
-const MessageLog = require('../models/MessageLog');
 const ChatMessage = require('../models/ChatMessage');
 const Contact = require('../models/Contact');
 const Transaction = require('../models/Transaction');

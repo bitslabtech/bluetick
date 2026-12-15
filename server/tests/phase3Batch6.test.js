@@ -90,11 +90,11 @@ test('product import checks slugs in memory', () => {
     expect(src).not.toMatch(/await WaProduct\.findOne\(\{ where: \{ storeId: store\.id, slug \} \}\)/);
 });
 
-test('campaign: contact statuses written once per chunk, logs still at once', () => {
+test('campaign: contact statuses written once per chunk; the recipient is the ledger row (no MessageLogs write, Phase 5e.3)', () => {
     const src = read('utils/campaignProcessor.js');
     expect(src).toMatch(/markActiveIds\.push\(contact\.id\)/);
     expect(src).toMatch(/markNotOnWaIds\.push\(contact\.id\)/);
     expect(src).toMatch(/await Contact\.update\(\{ status: 'Not on WhatsApp' \}, \{ where: \{ id: markNotOnWaIds \} \}\)/);
     expect(src).toMatch(/where: \{ id: markActiveIds, status: \{ \[require\('sequelize'\)\.Op\.ne\]: 'Active' \} \}/);
-    expect(src).toMatch(/const sentLog = await MessageLog\.create\(/);
+    expect(src).not.toMatch(/MessageLog\.create\(/);
 });
