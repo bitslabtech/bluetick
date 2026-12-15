@@ -175,66 +175,12 @@ const User = sequelize.define('User', {
         allowNull: true,
         comment: 'Set when user registered via a ?partner=CODE link'
     },
-    // WhatsApp Integration Fields
-    fbAccessToken: {
-        type: DataTypes.TEXT, // Access tokens can be long
-        allowNull: true,
-        // Encrypted at rest when TOKEN_ENCRYPTION_KEY is set (utils/secretBox.js).
-        ...encryptedAttribute('fbAccessToken'),
-    },
-    wabaId: {
-        type: DataTypes.STRING,
-        allowNull: true
-    },
-    metaPhoneNumberId: {
-        type: DataTypes.STRING,
-        allowNull: true
-    },
-    metaDisplayPhoneNumber: {
-        type: DataTypes.STRING,
-        allowNull: true
-    },
+    // The WhatsApp number, WABA, token and number status are in WhatsappAccounts (Phase 5a); the Meta business stays here
     // Time zone used to count days and months in reports and the plan message limit
     timezone: {
         type: DataTypes.STRING(64),
         allowNull: false,
         defaultValue: 'Asia/Kolkata'
-    },
-    metaQualityRating: {
-        type: DataTypes.STRING,
-        allowNull: true
-    },
-    metaTier: {
-        type: DataTypes.STRING,
-        allowNull: true
-    },
-    metaVerifiedName: {
-        type: DataTypes.STRING,
-        allowNull: true
-    },
-    metaNameStatus: {
-        type: DataTypes.STRING,
-        allowNull: true
-    },
-    // Latest Meta account_alerts warning that needs action (limit increase deferred, OBA rejected...).
-    // Shown in Settings > WhatsApp until resolved or dismissed. See services/waAccountAlerts.js.
-    metaAccountAlert: {
-        type: DataTypes.JSON,
-        allowNull: true,
-        defaultValue: null
-    },
-    // Cached 24-hour conversation count fetched live from Meta conversation_analytics API
-    metaConversations24h: {
-        type: DataTypes.INTEGER,
-        allowNull: true,
-        defaultValue: null,
-        comment: 'Number of unique business-initiated conversations opened in the last 24 hrs (from Meta analytics)'
-    },
-    metaConversationsFetchedAt: {
-        type: DataTypes.DATE,
-        allowNull: true,
-        defaultValue: null,
-        comment: 'When metaConversations24h was last fetched from Meta'
     },
     // Meta Ads Integration Fields (CTWA)
     metaAdsToken: {

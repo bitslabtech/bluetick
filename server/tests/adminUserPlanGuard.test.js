@@ -19,7 +19,6 @@ jest.mock('../models/User', () => ({ findByPk: jest.fn(), findOne: jest.fn(async
 jest.mock('../models/Plan', () => ({ findOne: jest.fn(async () => null) }));
 const User = require('../models/User');
 const Plan = require('../models/Plan');
-jest.mock('../models/MessageLog', () => ({}));
 jest.mock('../models/ChatMessage', () => ({}));
 jest.mock('../models/Contact', () => ({ findOne: jest.fn(async () => null) }));
 jest.mock('../models/Transaction', () => ({}));

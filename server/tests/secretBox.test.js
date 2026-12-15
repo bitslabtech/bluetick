@@ -48,21 +48,12 @@ test('a wrong key does not return garbage as a token: the stored value is kept u
     spy.mockRestore();
 });
 
-test('Settings.metaAccessToken and User.fbAccessToken are stored encrypted and read back plain', () => {
+test('WhatsappAccounts.accessToken is stored encrypted and read back plain', () => {
     load('a-long-test-key-for-tokens-0001');
-    const Settings = require('../models/Settings');
-    const User = require('../models/User');
+    const WhatsappAccount = require('../models/WhatsappAccount');
 
-    const s = Settings.build({ metaAccessToken: TOKEN });
-    expect(s.getDataValue('metaAccessToken').startsWith('enc:v1:')).toBe(true);
-    expect(s.metaAccessToken).toBe(TOKEN);
-    expect(s.toJSON().metaAccessToken).toBe(TOKEN);
-
-    const u = User.build({ email: 'x@y.com', fbAccessToken: TOKEN });
-    expect(u.getDataValue('fbAccessToken').startsWith('enc:v1:')).toBe(true);
-    expect(u.fbAccessToken).toBe(TOKEN);
-
-    // Copying one into the other (as settings.js "auto-heal" does) stores a valid encrypted copy.
-    s.metaAccessToken = u.fbAccessToken;
-    expect(s.metaAccessToken).toBe(TOKEN);
+    const a = WhatsappAccount.build({ ownerId: 'o1', source: 'settings', accessToken: TOKEN });
+    expect(a.getDataValue('accessToken').startsWith('enc:v1:')).toBe(true);
+    expect(a.accessToken).toBe(TOKEN);
+    expect(a.toJSON().accessToken).toBe(TOKEN);
 });

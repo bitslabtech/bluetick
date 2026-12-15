@@ -378,21 +378,6 @@ column MessageBillings.source character varying(32)
 column MessageBillings.status character varying(16)
 column MessageBillings.updatedAt timestamp with time zone NOT NULL
 column MessageBillings.userId uuid NOT NULL
-column MessageLogs.campaignId uuid NOT NULL
-column MessageLogs.clickedButton character varying(255)
-column MessageLogs.contactId uuid
-column MessageLogs.createdAt timestamp with time zone NOT NULL
-column MessageLogs.error text
-column MessageLogs.errorCode integer
-column MessageLogs.id uuid NOT NULL
-column MessageLogs.inboxPayload text
-column MessageLogs.messageId character varying(255)
-column MessageLogs.metaTimestamp bigint
-column MessageLogs.phone character varying(255) NOT NULL
-column MessageLogs.retryAfter timestamp with time zone
-column MessageLogs.retryCount integer NOT NULL DEFAULT 0
-column MessageLogs.status character varying(255) DEFAULT 'PENDING'::character varying
-column MessageLogs.updatedAt timestamp with time zone NOT NULL
 column Messages.campaignName character varying(255)
 column Messages.createdAt timestamp with time zone NOT NULL
 column Messages.createdById uuid
@@ -1207,9 +1192,6 @@ constraint LandingPages: p PRIMARY KEY (id) [LandingPages_pkey]
 constraint MediaFiles: p PRIMARY KEY (id) [MediaFiles_pkey]
 constraint MessageBillings: p PRIMARY KEY (id) [MessageBillings_pkey]
 constraint MessageBillings: u UNIQUE ("messageId") [MessageBillings_messageId_key]
-constraint MessageLogs: f FOREIGN KEY ("campaignId") REFERENCES "Messages"(id) ON UPDATE CASCADE ON DELETE CASCADE [MessageLogs_campaignId_fkey]
-constraint MessageLogs: p PRIMARY KEY (id) [MessageLogs_pkey]
-constraint MessageLogs: u UNIQUE ("messageId") [MessageLogs_messageId_key]
 constraint Messages: f FOREIGN KEY ("templateId") REFERENCES "Templates"(id) ON UPDATE CASCADE ON DELETE SET NULL [Messages_templateId_fkey]
 constraint Messages: p PRIMARY KEY (id) [Messages_pkey]
 constraint MetaAdCampaigns: f FOREIGN KEY ("userId") REFERENCES "Users"(id) ON UPDATE CASCADE ON DELETE CASCADE [MetaAdCampaigns_userId_fkey]
@@ -1402,9 +1384,6 @@ index MessageBillings: CREATE INDEX ON "MessageBillings" USING btree ("userId", 
 index MessageBillings: CREATE INDEX ON "MessageBillings" USING btree ("userId", source) [message_billings_user_id_source]
 index MessageBillings: CREATE UNIQUE INDEX ON "MessageBillings" USING btree ("messageId") [MessageBillings_messageId_key]
 index MessageBillings: CREATE UNIQUE INDEX ON "MessageBillings" USING btree (id) [MessageBillings_pkey]
-index MessageLogs: CREATE INDEX ON "MessageLogs" USING btree ("campaignId", "updatedAt") [message_logs_campaign_id_updated_at]
-index MessageLogs: CREATE UNIQUE INDEX ON "MessageLogs" USING btree ("messageId") [MessageLogs_messageId_key]
-index MessageLogs: CREATE UNIQUE INDEX ON "MessageLogs" USING btree (id) [MessageLogs_pkey]
 index Messages: CREATE INDEX ON "Messages" USING btree ("campaignName") [messages_campaign_name]
 index Messages: CREATE INDEX ON "Messages" USING btree ("createdById") [messages_created_by_id]
 index Messages: CREATE INDEX ON "Messages" USING btree ("userId", "createdAt") [messages_user_id_created_at]
@@ -1554,7 +1533,6 @@ table Labels
 table LandingPages
 table MediaFiles
 table MessageBillings
-table MessageLogs
 table Messages
 table MetaAdCampaigns
 table NfcCards

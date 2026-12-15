@@ -1,6 +1,6 @@
 /**
  * Database plan, Phase 5a.2: sending credentials and the webhook's number lookup read
- * WhatsappAccounts, and fall back to the old columns (copying the row) when it has none.
+ * WhatsappAccounts (the only place the account is kept since the old columns were dropped).
  * (Checked on a real Postgres too.)
  */
 const mockAccountFind = jest.fn();
@@ -32,14 +32,11 @@ test('a row without a number (a sign-up that stopped half way) is not connected,
     expect(mockSettingsFind).not.toHaveBeenCalled();
 });
 
-test('no row: the old columns are used and the row is copied', async () => {
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+test('no row: not connected (the old columns are gone)', async () => {
     mockAccountFind.mockResolvedValue(null);
-    mockSettingsFind.mockResolvedValue({ metaAccessToken: 'TOK-S', metaPhoneNumberId: '222', metaBusinessAccountId: 'W2' });
-    mockUserFind.mockResolvedValue({ id: 'o2' });
-    expect(await resolveCredentials('o2')).toEqual({ token: 'TOK-S', phoneNumberId: '222', wabaId: 'W2', from: 'settings' });
-    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/No WhatsappAccounts row for owner o2/));
-    warn.mockRestore();
+    expect(await resolveCredentials('o2')).toBeNull();
+    expect(mockSettingsFind).not.toHaveBeenCalled();
+    expect(mockUserFind).not.toHaveBeenCalled();
 });
 
 test('number lookup: by number, else by a WABA with one number, cached', async () => {

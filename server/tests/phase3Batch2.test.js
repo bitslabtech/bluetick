@@ -6,18 +6,13 @@ const path = require('path');
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 
 describe('API-number guard', () => {
-    let User, sequelize, hooks, guard;
+    let sequelize, guard;
     beforeEach(() => {
         jest.resetModules();
-        hooks = {};
-        jest.doMock('../models/User', () => ({
-            addHook: jest.fn((type, name, fn) => { hooks[type] = fn; }),
-        }));
         // The numbers come from WhatsappAccounts.phoneDigits (Phase 5a.3), digits only
         jest.doMock('../config/database', () => ({
             sequelize: { query: jest.fn(async () => [{ d: '919876543210' }, { d: '15550100000' }]), QueryTypes: { SELECT: 'SELECT' } },
         }));
-        User = require('../models/User');
         sequelize = require('../config/database').sequelize;
         guard = require('../utils/apiNumberGuard');
     });
@@ -36,9 +31,9 @@ describe('API-number guard', () => {
         expect(sequelize.query).toHaveBeenCalledTimes(1);
     });
 
-    test('a user change (connect / disconnect) reloads it', async () => {
+    test('an account change (connect / disconnect) reloads it', async () => {
         await guard.isWhatsAppApiNumber('919876543210');
-        hooks.afterSave({ id: 'u1' });
+        guard.clearApiNumberCache(); // the WhatsappAccount hooks call this
         sequelize.query.mockResolvedValueOnce([]);
         expect(await guard.isWhatsAppApiNumber('919876543210')).toBe(false);
         expect(sequelize.query).toHaveBeenCalledTimes(2);

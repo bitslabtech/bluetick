@@ -22,12 +22,10 @@ test('manual-keys row: no sign-up WABA, the number is the account number', async
     expect(await userFieldsOf('o1')).toMatchObject({ wabaId: null, metaPhoneNumberId: 'P2', metaQualityRating: 'YELLOW', metaTier: null });
 });
 
-test('no row: the User row is used, and an owner with nothing gets nulls', async () => {
+test('no row: every field is null', async () => {
     mockRow.mockResolvedValue(null);
-    mockUser.mockResolvedValue({ fbAccessToken: 'T', wabaId: 'WU', metaPhoneNumberId: null, metaTier: 'TIER_250' });
-    expect(await userFieldsOf('o1')).toMatchObject({ wabaId: 'WU', metaPhoneNumberId: null, metaTier: 'TIER_250' });
-    mockUser.mockResolvedValue(null);
-    expect(await userFieldsOf('gone')).toEqual({});
+    expect(await userFieldsOf('o1')).toMatchObject({ wabaId: null, metaPhoneNumberId: null, metaTier: null, metaQualityRating: null });
+    expect(mockUser).not.toHaveBeenCalled();
 });
 
 test('Settings keys come from the row, token masked by the caller; no row leaves them to the caller', async () => {

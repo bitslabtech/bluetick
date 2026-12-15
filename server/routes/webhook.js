@@ -160,8 +160,7 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
         // The webhook URL might be hardcoded to an admin's userId in the App Dashboard.
         // So we must dynamically route the webhook to the correct User based on the phone_number_id or WABA ID in the payload.
         let foundSettings = null;
-        // Phase 5a.2: the owner of the number (or WABA) from WhatsappAccounts; the old Settings lookup
-        // below only runs when no row matches, in case the copy missed it
+        // The owner of the number (or WABA) from WhatsappAccounts; when none matches, the :userId in the URL is used
         let ownerFound = false;
         try {
             const wa = require('../services/whatsappAccounts');
@@ -180,28 +179,6 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
         } catch (e) {
             console.error('[WEBHOOK ERROR] Could not look up the number in WhatsappAccounts:', e.message);
         }
-        try {
-            for (const entry of ownerFound ? [] : body.entry) {
-                const wabaId = entry.id;
-                for (const change of entry.changes) {
-                    const phoneNumberId = change.value?.metadata?.phone_number_id;
-                    if (phoneNumberId) {
-                        foundSettings = await Settings.findOne({ where: { metaPhoneNumberId: String(phoneNumberId) } });
-                    }
-                    if (!foundSettings && wabaId) {
-                        foundSettings = await Settings.findOne({ where: { metaBusinessAccountId: String(wabaId) } });
-                    }
-                    if (foundSettings) {
-                        userId = foundSettings.userId;
-                        break;
-                    }
-                }
-                if (foundSettings) break;
-            }
-        } catch (e) {
-            console.error('[WEBHOOK ERROR] Failed to dynamically resolve userId:', e.message);
-        }
-        if (!ownerFound && foundSettings) require('../services/whatsappAccounts').reportMissingRow(foundSettings.userId, 'webhook');
 
         user = await User.findByPk(userId);
         if (!user) {

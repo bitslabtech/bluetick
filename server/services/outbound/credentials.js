@@ -1,10 +1,7 @@
-// One place that decides which WhatsApp number and token an account sends with.
-// Manual keys (Settings) win; the embedded-signup token on User is the fallback.
+// One place that decides which WhatsApp number and token an account sends with: the owner's
+// WhatsappAccounts row (a Facebook sign-up or the manual keys, whichever was saved last).
 const clean = (v) => String(v || '').replace(/[^\x20-\x7E]/g, '').trim();
 
-// Since Phase 5a.2 the account comes from WhatsappAccounts (services/whatsappAccounts.js), which is
-// kept as a copy of the columns below. If the owner has no row there, the old rule is used and the
-// row is copied, so a missed copy cannot stop sending.
 async function resolveCredentials(ownerId) {
     if (!ownerId) return null;
     const wa = require('../whatsappAccounts');
@@ -13,23 +10,6 @@ async function resolveCredentials(ownerId) {
     if (account && !clean(account.phoneNumberId)) return null;
     if (account) {
         return { token: clean(account.accessToken), phoneNumberId: clean(account.phoneNumberId), wabaId: account.wabaId || null, from: account.source };
-    }
-    const old = await resolveFromOldColumns(ownerId);
-    if (old) wa.reportMissingRow(ownerId, 'credentials');
-    return old;
-}
-
-// The rule before Phase 5a.2: manual keys in Settings win, then the Facebook sign-up fields.
-async function resolveFromOldColumns(ownerId) {
-    const Settings = require('../../models/Settings');
-    const User = require('../../models/User');
-    const s = await Settings.findOne({ where: { userId: ownerId }, attributes: ['userId', 'metaAccessToken', 'metaPhoneNumberId', 'metaBusinessAccountId'] });
-    if (s?.metaAccessToken && s?.metaPhoneNumberId) {
-        return { token: clean(s.metaAccessToken), phoneNumberId: clean(s.metaPhoneNumberId), wabaId: s.metaBusinessAccountId || null, from: 'settings' };
-    }
-    const u = await User.findByPk(ownerId, { attributes: ['id', 'fbAccessToken', 'metaPhoneNumberId', 'wabaId'] });
-    if (u?.fbAccessToken && u?.metaPhoneNumberId) {
-        return { token: clean(u.fbAccessToken), phoneNumberId: clean(u.metaPhoneNumberId), wabaId: u.wabaId || null, from: 'user' };
     }
     return null;
 }

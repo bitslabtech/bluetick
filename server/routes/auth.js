@@ -995,7 +995,7 @@ router.post('/logout', (req, res) => {
 router.get('/me', require('../middleware/auth'), async (req, res) => {
     try {
         const user = await User.findByPk(req.user.realId || req.user.id, {
-            attributes: { exclude: ['password', 'fbAccessToken', 'metaAdsToken', 'inviteToken'] }
+            attributes: { exclude: ['password', 'metaAdsToken', 'inviteToken'] }
         });
         if (!user) {
             return res.status(404).json({ error: 'User not found' });
@@ -1062,7 +1062,7 @@ router.put('/profile', require('../middleware/auth'), async (req, res) => {
 
         // Return updated user without password
         const updatedUser = await User.findByPk(req.user.realId || req.user.id, {
-            attributes: { exclude: ['password', 'fbAccessToken', 'metaAdsToken', 'inviteToken'] }
+            attributes: { exclude: ['password', 'metaAdsToken', 'inviteToken'] }
         });
 
         const userData = updatedUser.toJSON();

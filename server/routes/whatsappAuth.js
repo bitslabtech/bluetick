@@ -1,7 +1,7 @@
 const express = require('express');
 const { GRAPH_URL } = require('../config/metaGraph');
 const { fetchPhoneDetails, findPhoneNumberId, applyPhoneDetails, phoneDetailsPatch } = require('../utils/waPhoneStatus');
-const { statusOf, userFieldsOf, saveStatus, saveSignup, disconnect: disconnectAccount, clearManualKeys, accountOf, syncOwner } = require('../services/whatsappAccounts');
+const { statusOf, userFieldsOf, saveStatus, saveSignup, disconnect: disconnectAccount, accountOf } = require('../services/whatsappAccounts');
 const router = express.Router();
 const axios = require('axios');
 const auth = require('../middleware/auth');
@@ -9,7 +9,7 @@ const requireCapability = require('../middleware/requireCapability');
 const User = require('../models/User');
 const { hasMetaConsent, recordMetaConsent, MISSING_MESSAGE } = require('../utils/metaConsent');
 const { registerPhone } = require('../utils/waRegistration');
-const { clearResolvedAlert, isAlertResolved } = require('../services/waAccountAlerts');
+const { isAlertResolved } = require('../services/waAccountAlerts');
 
 // POST /api/whatsapp/exchange-token
 // Exchanges the Facebook OAuth code for a System User Access Token and retrieves the WABA ID
@@ -337,8 +337,7 @@ router.post('/exchange-token', auth, requireCapability('integrations:manage'), a
             }
         }
 
-        // The token, WABA and number go on the owner and are copied into Settings, which the messaging system
-        // used to read (saveSignup in services/whatsappAccounts). A copy that fails is logged, never fatal.
+        // The token, WABA and number become the owner's WhatsApp account (saveSignup in services/whatsappAccounts)
         const saved = await saveSignup(user.id, { accessToken: finalToken, wabaId, businessId, status: phone });
         console.log('[WA DEBUG] ✅ Sign-up saved → wabaId:', saved.wabaId, '| metaPhoneNumberId:', saved.metaPhoneNumberId, '| metaBusinessId:', saved.metaBusinessId);
 
@@ -401,8 +400,8 @@ router.post('/exchange-token', auth, requireCapability('integrations:manage'), a
 // GET /api/whatsapp/status
 // Fetches the latest tier and quality rating from Meta
 // Supports both setup paths:
-//   A) Embedded Signup (OAuth) → fbAccessToken + wabaId on User model
-//   B) Manual Settings page  → metaAccessToken + metaBusinessAccountId on Settings model
+//   A) Embedded Signup (OAuth) → saved as the owner's account in WhatsappAccounts
+//   B) Manual Settings page  → saved as the owner's account in WhatsappAccounts
 /**
  * GET /api/whatsapp/payment-method[?force=1]
  * Whether the workspace's WhatsApp account has a payment method on Meta (primary_funding_id).
@@ -496,13 +495,6 @@ router.delete('/disconnect', auth, requireCapability('integrations:manage'), asy
             console.error('[WA DISCONNECT] Failed to clear templates:', templateErr.message);
         }
 
-        // Also clear the Settings table — this is what the messaging system actually reads
-        try {
-            if (await clearManualKeys(req.user.id)) console.log('[WA DISCONNECT] ✅ Settings table cleared');
-        } catch (settingsErr) {
-            console.error('[WA DISCONNECT] Failed to clear Settings table:', settingsErr.message);
-        }
-
         res.json({ message: 'WhatsApp disconnected successfully' });
     } catch (error) {
         console.error('WhatsApp Disconnect Error:', error);
@@ -512,44 +504,26 @@ router.delete('/disconnect', auth, requireCapability('integrations:manage'), asy
 
 
 // POST /api/whatsapp/heal-settings
-// One-shot repair: if a user completed Embedded Signup but their Settings table is missing
-// the phone number ID or access token (due to the old overwrite-with-empty bug), this
-// endpoint re-syncs the User model data into Settings without requiring a full re-connect.
+// Reports whether the WhatsApp account on file is complete (token, number and WABA). Since the account is
+// kept in one table (Phase 5a), there is nothing left to copy between tables; an incomplete account needs a reconnect.
 router.post('/heal-settings', auth, requireCapability('integrations:manage'), async (req, res) => {
     try {
         const user = await User.findByPk(req.user.id);
         if (!user) return res.status(404).json({ error: 'User not found' });
 
-        // Rebuild the account row from the sign-up and the saved keys, then report what is on file
         const { keysOf } = require('../services/whatsappAccounts');
-        const before = await keysOf(user.id);
-        await syncOwner(user.id);
         const now = await keysOf(user.id);
 
-        const healed = [];
-        if (!before.metaAccessToken && now.metaAccessToken) healed.push('metaAccessToken');
-        if (!before.metaPhoneNumberId && now.metaPhoneNumberId) healed.push('metaPhoneNumberId');
-        if (!before.metaBusinessAccountId && now.metaBusinessAccountId) healed.push('metaBusinessAccountId');
-
-        if (healed.length > 0) {
-            console.log(`[WA HEAL] ✅ Healed account for user ${user.id}:`, healed);
-            return res.json({
-                success: true,
-                message: `Settings repaired successfully. Fields synced: ${healed.join(', ')}.`,
-                healed
-            });
-        }
-
-        // Check what is still missing after the repair attempt
+        // What is missing from the account on file
         const missing = [];
-        if (!now.metaAccessToken) missing.push('Access Token (not found in User model either — please reconnect)');
-        if (!now.metaPhoneNumberId) missing.push('Phone Number ID (not found in User model — please reconnect)');
-        if (!now.metaBusinessAccountId) missing.push('WABA ID (not found in User model — please reconnect)');
+        if (!now.metaAccessToken) missing.push('Access Token (please reconnect)');
+        if (!now.metaPhoneNumberId) missing.push('Phone Number ID (please reconnect)');
+        if (!now.metaBusinessAccountId) missing.push('WABA ID (please reconnect)');
 
         if (missing.length > 0) {
             return res.status(400).json({
                 success: false,
-                message: 'Could not fully repair — some values are missing from the User model too.',
+                message: 'Could not repair: some values are missing from the account on file.',
                 missing
             });
         }
@@ -714,7 +688,7 @@ router.get('/quality-insights', auth, async (req, res) => {
         console.error('[QUALITY INSIGHTS] Error:', error.response?.data || error.message);
         // Graceful degradation: return cached data from DB if Meta API call fails
         try {
-            const userFallback = await User.findByPk(req.user.id);
+            const userFallback = await statusOf(req.user.id);
             const Template = require('../models/Template');
             let pausedTemplates = [];
             try {

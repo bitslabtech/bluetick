@@ -9,7 +9,7 @@ jest.mock('../services/whatsappAccounts', () => ({
 
 const User = require('../models/User');
 const SystemNotification = require('../models/SystemNotification');
-const { handleAccountAlert, clearResolvedAlert } = require('../services/waAccountAlerts');
+const { handleAccountAlert } = require('../services/waAccountAlerts');
 
 const alertValue = (alert_type, extra = {}) => ({
     entity_type: 'BUSINESS', entity_id: 'b1',
@@ -44,10 +44,3 @@ test('Meta closing the alert (status NONE) clears it without a notification', as
     expect(SystemNotification.create).not.toHaveBeenCalled();
 });
 
-test('a limit alert clears once the limit goes up, not before', () => {
-    user.metaAccountAlert = { type: 'INCREASED_CAPABILITIES_ELIGIBILITY_DEFERRED', tier: 'TIER_250' };
-    expect(clearResolvedAlert(user)).toBe(false);
-    user.metaTier = 'TIER_2K';
-    expect(clearResolvedAlert(user)).toBe(true);
-    expect(user.metaAccountAlert).toBeNull();
-});

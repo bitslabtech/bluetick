@@ -52,7 +52,6 @@ async function runLegacySchemaPatches(sequelize) {
     try { await sequelize.query(`ALTER TABLE "StoreItems" ADD COLUMN IF NOT EXISTS "validityMonths" INTEGER DEFAULT 12;`); } catch (e) { /* ignore */ }
     try { await sequelize.query(`ALTER TABLE "Users" ADD COLUMN IF NOT EXISTS "extraTopupTeamMembers" INTEGER DEFAULT 0;`); } catch (e) { /* ignore */ }
     try { await sequelize.query(`ALTER TABLE "Users" ADD COLUMN IF NOT EXISTS "teamMemberTopupExpiry" TIMESTAMP WITH TIME ZONE DEFAULT NULL;`); } catch (e) { /* ignore */ }
-    try { await sequelize.query(`ALTER TABLE "Users" ADD COLUMN IF NOT EXISTS "metaAccountAlert" JSON DEFAULT NULL;`); } catch (e) { /* ignore */ }
 
     // WhatsApp usage rows now record their WhatsApp account and number: the old unique index without
     // those columns would block a second account's rows, so drop it (sync adds the new one).
@@ -67,16 +66,10 @@ async function runLegacySchemaPatches(sequelize) {
     //    overflowed 255 chars and were truncated. varchar→text is a safe, no-rewrite
     //    change in Postgres.
     try { await sequelize.query(`ALTER TABLE "ChatMessages" ALTER COLUMN "mediaUrl" TYPE TEXT;`); } catch (e) { /* already text / table not created yet — ignore */ }
-    // 2) MessageLogs.metaTimestamp: VARCHAR → BIGINT (Unix epoch seconds). The USING
-    //    expression coerces any non-numeric/empty legacy value to NULL so the cast can
-    //    never fail on bad data (and so sync's own uncastable ALTER never runs). If the
-    //    column is already BIGINT the `~` match errors and the catch makes it a no-op.
-    try { await sequelize.query(`ALTER TABLE "MessageLogs" ALTER COLUMN "metaTimestamp" TYPE BIGINT USING (CASE WHEN "metaTimestamp" ~ '^[0-9]+$' THEN "metaTimestamp"::bigint ELSE NULL END);`); } catch (e) { /* already bigint / table not created yet — ignore */ }
-    // 3) Drop the duplicate secondary indexes on messageId. Each table keeps the
+    // 2) Drop the duplicate secondary indexes on messageId. Each table keeps the
     //    unique index created by the column's `unique: true`; these redundant copies
     //    (Sequelize default names) are removed. IF EXISTS → safe no-op if absent.
     try { await sequelize.query(`DROP INDEX IF EXISTS "chat_messages_message_id";`); } catch (e) { /* ignore */ }
-    try { await sequelize.query(`DROP INDEX IF EXISTS "message_logs_message_id";`); } catch (e) { /* ignore */ }
 }
 
 module.exports = { runLegacySchemaPatches };

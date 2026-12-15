@@ -24,7 +24,8 @@ describe('routes/whatsappAuth.js', () => {
         expect(src).not.toMatch(/user\.fbAccessToken/);
         expect((src.match(/await accountOf\(req\.user\.id\)/g) || []).length).toBe(3);
     });
-    test('heal-settings rebuilds the row with syncOwner', () => {
-        expect(src).toMatch(/await syncOwner\(user\.id\)/);
+    test('heal-settings only reports what the account on file is missing (nothing is copied between tables any more)', () => {
+        expect(src).not.toMatch(/syncOwner/);
+        expect(src).toMatch(/const now = await keysOf\(user\.id\)/);
     });
 });

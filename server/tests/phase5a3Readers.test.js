@@ -1,7 +1,6 @@
 /**
- * Database plan, Phase 5a.3 part 1: number status (tier, quality, name, display number) is read from
- * WhatsappAccounts, with the User columns as the fallback for owners without a row (a partial Facebook
- * sign-up has a token and a WABA but no number yet). Checked on a real Postgres too.
+ * Database plan, Phase 5a.3: number status (tier, quality, name, display number) is read from
+ * WhatsappAccounts only (the old User columns are gone). Checked on a real Postgres too.
  */
 const mockAccountFind = jest.fn();
 const mockUserFind = jest.fn();
@@ -38,24 +37,13 @@ test('manual keys are not a Facebook sign-up: no signup WABA', async () => {
     expect(s.wabaId).toBe('W2');
 });
 
-test('no row: the User columns answer, with a partial sign-up counted as having a token', async () => {
+test('no row: nothing connected, all null', async () => {
     mockAccountFind.mockResolvedValue(null);
-    mockUserFind.mockResolvedValue({ id: 'o1', fbAccessToken: 'tok', wabaId: 'W3', metaPhoneNumberId: null, metaTier: null });
     const s = await wa.statusOf('o1');
-    expect(s).toMatchObject({ hasAccount: false, hasToken: true, signupWabaId: 'W3', metaPhoneNumberId: null });
+    expect(s).toMatchObject({ hasAccount: false, hasToken: false, signupWabaId: null, metaPhoneNumberId: null, metaTier: null });
+    expect(mockUserFind).not.toHaveBeenCalled(); // the old User columns are gone
 });
 
-test('a User row the caller already loaded is used without another query', async () => {
-    mockAccountFind.mockResolvedValue(null);
-    const s = await wa.statusOf('o1', { id: 'o1', fbAccessToken: null, wabaId: null, metaPhoneNumberId: 'P9', metaTier: 'TIER_250' });
-    expect(s.metaPhoneNumberId).toBe('P9');
-    expect(s.metaTier).toBe('TIER_250');
-    expect(mockUserFind).not.toHaveBeenCalled();
-});
-
-test('unknown owner: null', async () => {
-    mockAccountFind.mockResolvedValue(null);
-    mockUserFind.mockResolvedValue(null);
-    expect(await wa.statusOf('nobody')).toBeNull();
+test('no owner id: null', async () => {
     expect(await wa.statusOf(null)).toBeNull();
 });

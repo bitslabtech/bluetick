@@ -1,10 +1,9 @@
 /**
  * One-time copy of past messages into the OutboundMessage ledger, from the tables used before the
- * gateway existed: MessageLog (campaigns), ChatMessage (inbox, flowbot, auto-replies, AI, store ...)
+ * gateway existed: ChatMessage (inbox, flowbot, auto-replies, AI, store ...)
  * and MessageBilling (usage-page tags, the only record of OTP / form / ad messages).
  *
- * Safe to run again: rows whose Meta id is already in the ledger are skipped, and campaign rows are
- * matched by MessageLog id. Statuses lost by the old code cannot be recovered, so numbers before the
+ * Safe to run again: rows whose Meta id is already in the ledger are skipped. Statuses lost by the old code cannot be recovered, so numbers before the
  * switch-over keep the old gaps; everything from the switch-over on is exact.
  *
  * Run automatically on startup when the ledger is empty (see utils/scheduler.js), or by hand:
@@ -30,37 +29,7 @@ async function run() {
     const t0 = Date.now();
     const result = {};
 
-    // 1. Campaign messages (one row per recipient attempt kept in MessageLog)
-    const [, c1] = await sequelize.query(`
-        INSERT INTO "OutboundMessages" ("id","ownerId","platform","source","wamid","toPhone","messageType","templateName",
-            "campaignId","contactId","status","errorCode","errorReason","countsTowardPlan","counted","periodKey",
-            "sentAt","deliveredAt","readAt","clickedAt","failedAt","pricingModel","pricingType","pricingCategory","billable",
-            "backfilled","readInferred","createdAt","updatedAt")
-        SELECT ${UUID}, m."userId", false, 'campaign', ml."messageId", regexp_replace(COALESCE(ml."phone",''), '[^0-9]', '', 'g'), 'template', NULL,
-            ml."campaignId", ml."contactId",
-            CASE upper(ml."status") WHEN 'SENT' THEN 'sent' WHEN 'DELIVERED' THEN 'delivered' WHEN 'READ' THEN 'read'
-                 WHEN 'CLICKED' THEN 'clicked' WHEN 'RETRY_PENDING' THEN 'retry_pending' WHEN 'FAILED' THEN 'failed' ELSE 'sent' END,
-            ml."errorCode"::text, ml."error", true,
-            upper(ml."status") NOT IN ('FAILED','RETRY_PENDING'),
-            ${PERIOD('ml."createdAt"', 'u')},
-            CASE WHEN upper(ml."status") NOT IN ('FAILED') THEN ml."createdAt" END,
-            CASE WHEN upper(ml."status") IN ('DELIVERED','READ','CLICKED') THEN ml."updatedAt" END,
-            CASE WHEN upper(ml."status") IN ('READ','CLICKED') THEN ml."updatedAt" END,
-            CASE WHEN upper(ml."status") = 'CLICKED' THEN ml."updatedAt" END,
-            CASE WHEN upper(ml."status") = 'FAILED' THEN ml."updatedAt" END,
-            mb."pricingModel", mb."pricingType", mb."pricingCategory", mb."billable",
-            true, false, ml."createdAt", NOW()
-          FROM "MessageLogs" ml
-          JOIN "Messages" m ON m."id" = ml."campaignId"
-          LEFT JOIN "Users" u ON u."id" = m."userId"
-          LEFT JOIN "MessageBillings" mb ON mb."messageId" = ml."messageId"
-         WHERE (ml."messageId" IS NULL OR NOT EXISTS (SELECT 1 FROM "OutboundMessages" o WHERE o."wamid" = ml."messageId"))
-           AND NOT EXISTS (SELECT 1 FROM "OutboundMessages" o2 WHERE o2."backfilled" = true AND o2."campaignId" = ml."campaignId"
-                            AND o2."toPhone" = regexp_replace(COALESCE(ml."phone",''), '[^0-9]', '', 'g') AND o2."createdAt" = ml."createdAt")
-        ON CONFLICT ("wamid") DO NOTHING`, { type: QueryTypes.INSERT });
-    result.campaign = c1;
-
-    // 2. Every other outbound inbox message (campaign copies in ChatMessage are already covered above)
+    // 1. Every other outbound inbox message (campaign messages are ledger rows already)
     const [, c2] = await sequelize.query(`
         INSERT INTO "OutboundMessages" ("id","ownerId","platform","source","wamid","toPhone","messageType","templateName",
             "conversationId","status","errorCode","errorReason","countsTowardPlan","counted","periodKey",
@@ -94,7 +63,7 @@ async function run() {
         ON CONFLICT ("wamid") DO NOTHING`, { type: QueryTypes.INSERT });
     result.inbox = c2;
 
-    // 3. Messages known only from usage-page tags (store OTP, forms, checkout, ad retargeting, tests ...)
+    // 2. Messages known only from usage-page tags (store OTP, forms, checkout, ad retargeting, tests ...)
     const [, c3] = await sequelize.query(`
         INSERT INTO "OutboundMessages" ("id","ownerId","platform","source","wamid","status","countsTowardPlan","counted","periodKey",
             "sentAt","deliveredAt","readAt","failedAt","pricingModel","pricingType","pricingCategory","billable",
@@ -120,7 +89,7 @@ async function run() {
     // External (untagged) rows never count toward a plan
     await sequelize.query(`UPDATE "OutboundMessages" SET "countsTowardPlan" = false, "counted" = false WHERE "source" = 'external' AND "counted" = true`);
 
-    // 4. Rebuild every plan counter from the ledger
+    // 3. Rebuild every plan counter from the ledger
     await require('./allowance').recountAll();
     result.ms = Date.now() - t0;
     return result;

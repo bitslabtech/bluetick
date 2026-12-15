@@ -233,8 +233,6 @@ router.post('/complete', async (req, res) => {
             techPartnerBalance: { type: DataTypes.FLOAT, defaultValue: 0 },
             techPartnerNotes: { type: DataTypes.TEXT, allowNull: true },
             techPartnerId: { type: DataTypes.UUID, allowNull: true },
-            fbAccessToken: { type: DataTypes.STRING(2048), allowNull: true },
-            wabaId: { type: DataTypes.STRING, allowNull: true },
             metaAdsToken: { type: DataTypes.STRING(2048), allowNull: true },
             metaAdAccountId: { type: DataTypes.STRING, allowNull: true },
             metaBusinessId: { type: DataTypes.STRING, allowNull: true },
