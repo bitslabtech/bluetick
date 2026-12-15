@@ -181,11 +181,9 @@ async function purgeUser(user) {
     user.inviteToken = null;
     user.referralCode = null;
     await user.save();
-    // The WhatsApp connection goes with the account: sign-up token, WABA, number, status (and so the account row)
+    // The WhatsApp connection goes with the account: the account row (token, WABA, number, status) and the Meta business
     try {
-        const wa = require('./whatsappAccounts');
-        await wa.disconnect(user.id);
-        await wa.clearManualKeys(user.id);
+        await require('./whatsappAccounts').disconnect(user.id);
     } catch (e) { console.error('[AccountDeletion] Could not clear the WhatsApp connection of', user.id, '-', e.message); }
     try { require('../socket').disconnectUser(user.id); } catch (e) { /* live connections end on their own */ }
 }

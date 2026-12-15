@@ -4,7 +4,7 @@
  * Canonical format: "enc:v1:<iv>:<tag>:<ciphertext>" (base64 parts), AES-256-GCM, so tampering
  * or a wrong key is DETECTED (authenticated) instead of returning garbage.
  *
- * Covers: WhatsApp / Meta access tokens (User.fbAccessToken, Settings.metaAccessToken),
+ * Covers: WhatsApp / Meta access tokens (WhatsappAccounts.accessToken),
  * the Meta Ads token (User.metaAdsToken), and the secret fields inside the JSON config blobs
  * (Settings.paymentGateways gateway secrets, Settings.smtpConfig.pass, User.capiConfig.accessToken,
  * WaStore.paymentConfig gateway secrets) — via encryptedAttribute / encryptedJsonAttribute.
@@ -212,8 +212,6 @@ function encryptedJsonAttribute(name, secretPaths) {
 // Canonical map of every encrypted secret location, so the boot backfill and the migration script
 // stay in lock-step with the models. Keep this in sync with the model definitions.
 const SECRET_STRING_COLUMNS = [
-    { model: 'Settings', column: 'metaAccessToken' },
-    { model: 'User', column: 'fbAccessToken' },
     { model: 'User', column: 'metaAdsToken', legacyCbc: true },
 ];
 const SECRET_JSON_COLUMNS = [

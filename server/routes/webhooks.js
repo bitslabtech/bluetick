@@ -35,16 +35,6 @@ router.post('/', async (req, res, next) => {
             : null;
         let ownerId = null;
         if (phoneNumberId) ownerId = await require('../services/whatsappAccounts').ownerOfNumber(phoneNumberId);
-        if (phoneNumberId && !ownerId) { // old columns, in case the copy missed this number (Phase 5a.2)
-            const Settings = require('../models/Settings');
-            const User = require('../models/User');
-            const s1 = await Settings.findOne({ where: { metaPhoneNumberId: String(phoneNumberId) }, attributes: ['userId'] });
-            ownerId = s1?.userId || null;
-            if (!ownerId) {
-                const u = await User.findOne({ where: { metaPhoneNumberId: String(phoneNumberId) }, attributes: ['id'] });
-                ownerId = u?.id || null;
-            }
-        }
         if (ownerId) {
             console.warn(`[LEGACY WEBHOOK] Payload for phone ${phoneNumberId} forwarded to /api/webhook/${ownerId}. Please update the callback URL in the Meta app to /api/webhook/${ownerId}.`);
             req.url = `/${ownerId}`;

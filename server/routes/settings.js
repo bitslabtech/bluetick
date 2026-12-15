@@ -18,7 +18,7 @@ const upload = multer({
     fileFilter: generalImageFilter
 });
 const fs = require('fs');
-const { manualKeysPatch, settingsKeysOf, keysOf } = require('../services/whatsappAccounts');
+const { manualKeysPatch, saveManualKeys, settingsKeysOf, keysOf } = require('../services/whatsappAccounts');
 
 // ── Security: Mask sensitive values before sending to client ──
 const MASK = '••••••••';
@@ -255,7 +255,6 @@ router.post('/', requireCapability('settings:manage'), async (req, res) => {
             const createdKeys = manualKeysPatch({}, manualKeys);
             if (createdKeys) keysNow = createdKeys;
             [settings, settingsCreated] = await findOrCreateRow(Settings, { where: { userId: req.user.id }, defaults: {
-                ...(createdKeys || {}),
                 appName, supportEmail, currency, timezone,
                 primaryColor, secondaryColor, logoUrl,
                 theme, language, dateFormat,
@@ -272,7 +271,7 @@ router.post('/', requireCapability('settings:manage'), async (req, res) => {
         if (!settingsCreated) {
             // Update fields — ignore masked values sent back from frontend
             const keysPatch = manualKeysPatch(savedKeys, manualKeys);
-            if (keysPatch) { Object.assign(settings, keysPatch); keysNow = keysPatch; }
+            if (keysPatch) keysNow = keysPatch;
 
             settings.appName = appName || settings.appName;
             settings.supportEmail = supportEmail || settings.supportEmail;
@@ -368,6 +367,9 @@ router.post('/', requireCapability('settings:manage'), async (req, res) => {
 
             await settings.save();
         }
+
+        // The manual WhatsApp keys go to the account table (a part of the keys, or none sent, changes nothing)
+        if (keysNow !== savedKeys) await saveManualKeys(req.user.id, keysNow);
 
         // Invalidate the public settings cache so changes are reflected immediately
         invalidatePublicSettingsCache();

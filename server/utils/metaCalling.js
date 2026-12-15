@@ -4,7 +4,7 @@ const { GRAPH_URL } = require('../config/metaGraph');
 const GRAPH = `${GRAPH_URL}`;
 
 // The number and token come from WhatsappAccounts (Phase 5a.3) by the owner on the Settings row the
-// callers pass (they still use that row for the call options); the row's own fields are the fallback.
+// callers pass (they still use that row for the call options).
 async function creds(settings) {
     const c = settings?.userId ? await require('../services/outbound/credentials').resolveSendSettings(settings.userId) : null;
     return c || settings;

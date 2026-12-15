@@ -8,20 +8,6 @@ const Settings = sequelize.define('Settings', {
         defaultValue: DataTypes.UUIDV4,
         primaryKey: true
     },
-    metaPhoneNumberId: {
-        type: DataTypes.STRING(500),
-        defaultValue: ''
-    },
-    metaAccessToken: {
-        type: DataTypes.TEXT, // Permanent System User tokens can be 400-600+ chars; TEXT avoids DB limits
-        defaultValue: '',
-        // Encrypted at rest when TOKEN_ENCRYPTION_KEY is set (utils/secretBox.js).
-        ...encryptedAttribute('metaAccessToken'),
-    },
-    metaBusinessAccountId: {
-        type: DataTypes.STRING(500),
-        defaultValue: ''
-    },
     webhookVerifyToken: {
         type: DataTypes.STRING,
         defaultValue: ''

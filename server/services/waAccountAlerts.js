@@ -98,11 +98,4 @@ function isAlertResolved(status) {
     return !(!tier || ['UNKNOWN', 'TIER_NOT_SET', 'TIER_250', alert.tier].includes(tier));
 }
 
-/** Drops a limit alert from a User row once the limit has gone up (the Facebook sign-up flow, which still saves the row itself). */
-function clearResolvedAlert(user) {
-    if (!isAlertResolved(user)) return false;
-    user.metaAccountAlert = null;
-    return true;
-}
-
-module.exports = { handleAccountAlert, clearResolvedAlert, isAlertResolved, ALERTS };
+module.exports = { handleAccountAlert, isAlertResolved, ALERTS };

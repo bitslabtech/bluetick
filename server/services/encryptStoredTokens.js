@@ -4,7 +4,7 @@
  * scheme for every stored secret).
  *
  * Covers:
- *  - Plain-text access-token string columns: Settings.metaAccessToken, User.fbAccessToken (raw-SQL pass).
+ *  - Plain-text access-token string columns: WhatsappAccounts.accessToken (raw-SQL pass).
  *  - User.metaAdsToken: legacy AES-CBC (or plain) -> AES-GCM (model pass, decrypt-verify-then-write).
  *  - JSON secret blobs: Settings.paymentGateways gateway secrets, Settings.smtpConfig.pass,
  *    User.capiConfig.accessToken, WaStore.paymentConfig gateway secrets (model pass).
@@ -27,9 +27,7 @@ const tableOf = (model) => { const t = model.getTableName(); return typeof t ===
 // ── Pass 1: plain-text token string columns (efficient raw SQL, unchanged) ─────────────────────
 async function encryptPlainStringColumns(db, models) {
     const columns = [
-        { table: tableOf(models?.Settings || require('../models/Settings')), column: 'metaAccessToken' },
-        { table: tableOf(models?.User || require('../models/User')), column: 'fbAccessToken' },
-        { table: 'WhatsappAccounts', column: 'accessToken' }, // copy of the two above (Phase 5a)
+        { table: 'WhatsappAccounts', column: 'accessToken' }, // the WhatsApp token (Phase 5a)
     ];
     let encrypted = 0, failed = 0;
     for (const { table, column } of columns) {
