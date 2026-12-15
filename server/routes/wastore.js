@@ -1695,6 +1695,10 @@ router.post('/', async (req, res) => {
             userId: req.user.id
         });
 
+        // A new store starts on category ids (rows built from any categories it was created with), so no
+        // store depends on the old name fields from the day it exists
+        if (await syncCategoryIds(newStore.id, { force: true })) await newStore.reload();
+
         res.status(201).json(maskStoreSecrets(newStore));
     } catch (error) {
         console.error("Create store error:", error);

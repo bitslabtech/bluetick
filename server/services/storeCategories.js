@@ -347,10 +347,14 @@ const syncStore = async (storeId, { apply = false, force = false } = {}) => {
     return apply ? sequelize.transaction(run) : run(null);
 };
 
-/** For save hooks: refresh a converted store and never fail the request that triggered it. */
-const syncStoreQuietly = async (storeId) => {
+/**
+ * For save hooks: refresh a converted store and never fail the request that triggered it.
+ * `force` also converts a store that is not converted yet: a new store starts on category ids from the day
+ * it is created (routes/wastore.js). If that fails the store simply stays on names, as before.
+ */
+const syncStoreQuietly = async (storeId, { force = false } = {}) => {
     try {
-        return await syncStore(storeId, { apply: true });
+        return await syncStore(storeId, { apply: true, force });
     } catch (err) {
         console.error('[storeCategories] Could not refresh category ids for store', storeId, '-', err.message);
         return null;
