@@ -240,6 +240,18 @@ const maskStoreSecrets = (store) => {
     return json;
 };
 
+/**
+ * maskStoreSecrets, then for a converted store, overwrite the category name fields and add
+ * categoryTree from its WaCategory rows (services/storeCategories.projectStoreCategories), so a
+ * page never depends on the stored names being in step with the rows (database plan, step 2 of
+ * retiring the old category name fields). A store not converted yet is returned as masked.
+ */
+const withCategoryRows = async (storeJson) => {
+    if (!storeJson) return storeJson;
+    const idx = await loadCategoryIndex(storeJson);
+    return idx ? projectStoreCategories(storeJson, idx) : storeJson;
+};
+
 const stripProtectedStoreFields = (body) => {
     const clean = { ...body };
     for (const f of STORE_PROTECTED_FIELDS) delete clean[f];
@@ -1574,7 +1586,8 @@ router.get('/', async (req, res) => {
             where: { userId: req.user.id },
             order: [['createdAt', 'DESC']]
         });
-        res.json(stores.map(maskStoreSecrets)); // #67 — never ship payment secrets to the browser
+        // #67 — never ship payment secrets to the browser
+        res.json(await Promise.all(stores.map((s) => withCategoryRows(maskStoreSecrets(s)))));
     } catch (error) {
         res.status(500).json({ error: 'Failed to fetch stores' });
     }
@@ -1644,7 +1657,7 @@ router.get('/by-slug/:slug', async (req, res) => {
         
         const store = await WaStore.findOne({ where });
         if (!store) return res.status(404).json({ error: 'Store not found' });
-        res.json(maskStoreSecrets(store)); // #67
+        res.json(await withCategoryRows(maskStoreSecrets(store))); // #67
     } catch (error) {
         res.status(500).json({ error: 'Failed to fetch store' });
     }
@@ -2598,7 +2611,10 @@ router.get('/:storeId/products', auth, async (req, res) => {
             where: { storeId: req.params.storeId },
             order: [['createdAt', 'DESC']]
         });
-        res.json(products);
+        // The category and subCategories names on each product: from its row's id, not the
+        // stored name (database plan, step 2 of retiring the old category name fields)
+        const idx = await loadCategoryIndex(store);
+        res.json(idx ? products.map((p) => projectProductCategories(p.toJSON(), idx)) : products);
     } catch (error) {
         res.status(500).json({ error: 'Failed to fetch products' });
     }
