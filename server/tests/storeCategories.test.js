@@ -27,12 +27,13 @@ jest.mock('../models/WaProduct', () => ({
 }));
 jest.mock('../models/WaCategory', () => ({
     findAll: async ({ where }) => mockDb.categories.filter((c) => c.storeId === where.storeId).map((c) => ({ ...c })),
+    create: async (row) => { mockDb.writes += 1; const r = { id: `new-${++mockSeq}`, ...row }; mockDb.categories.push(r); return r; },
     destroy: async ({ where }) => { mockDb.writes += 1; mockDb.categories = mockDb.categories.filter((c) => !(c.storeId === where.storeId && mockIn(where.id, c.id))); },
     bulkCreate: async (rows) => { mockDb.writes += 1; rows.forEach((r) => mockDb.categories.push({ ...r })); },
     update: async (f, { where }) => { mockDb.writes += 1; mockDb.categories.filter((c) => c.id === where.id).forEach((c) => Object.assign(c, f)); },
 }));
 
-const { planStore, diffStore, syncStore, syncStoreQuietly, slugify } = require('../services/storeCategories');
+const { planStore, diffStore, syncStore, syncStoreQuietly, slugify, resolveCategoryIds } = require('../services/storeCategories');
 
 const SEP = '\u0000';
 const ids = () => { mockSeq += 1; return `id-${mockSeq}`; };
@@ -312,5 +313,111 @@ describe('store and product screens read the rows (database plan, step 2)', () =
         } finally {
             WaCategory.findAll = origFindAll;
         }
+    });
+});
+
+describe('resolveCategoryIds (database plan, step 3: writing by id directly)', () => {
+    beforeEach(() => {
+        mockDb.stores = [{ id: 's1' }];
+        mockDb.categories = [
+            { id: 'c1', storeId: 's1', parentId: null, name: 'Honey', slug: 'honey', position: 0 },
+            { id: 's1sub', storeId: 's1', parentId: 'c1', name: 'Raw', slug: 'raw', position: 0 },
+        ];
+        mockDb.writes = 0;
+    });
+
+    test('no category: nulls, nothing written', async () => {
+        expect(await resolveCategoryIds('s1', {})).toEqual({ categoryId: null, subCategoryIds: [] });
+        expect(await resolveCategoryIds('s1', { category: '   ' })).toEqual({ categoryId: null, subCategoryIds: [] });
+        expect(mockDb.writes).toBe(0);
+    });
+
+    test('an existing category (any case/spacing) and subcategory: found, nothing created', async () => {
+        const r = await resolveCategoryIds('s1', { category: ' honey ', subCategories: ['RAW'] });
+        expect(r).toEqual({ categoryId: 'c1', subCategoryIds: ['s1sub'] });
+        expect(mockDb.writes).toBe(0);
+        expect(mockDb.categories).toHaveLength(2);
+    });
+
+    test('a new category and a new subcategory under it are created, slugs kept unique', async () => {
+        const r = await resolveCategoryIds('s1', { category: 'Jam', subCategories: ['Fruit', 'fruit', ''] });
+        const jam = mockDb.categories.find((c) => c.name === 'Jam');
+        const fruit = mockDb.categories.find((c) => c.name === 'Fruit');
+        expect(jam).toMatchObject({ storeId: 's1', parentId: null, slug: 'jam', position: 1 });
+        expect(fruit).toMatchObject({ parentId: jam.id, slug: 'fruit', position: 0 });
+        expect(r).toEqual({ categoryId: jam.id, subCategoryIds: [fruit.id] }); // "fruit" and "" didn't add a second id
+        expect(mockDb.categories).toHaveLength(4);
+
+        // Running again with the same names finds the rows just created, creates nothing more
+        mockDb.writes = 0;
+        const again = await resolveCategoryIds('s1', { category: 'jam', subCategories: ['Fruit'] });
+        expect(again).toEqual(r);
+        expect(mockDb.writes).toBe(0);
+        expect(mockDb.categories).toHaveLength(4);
+    });
+
+    test('a new subcategory slug is unique among its own siblings, not against the top category', async () => {
+        const r = await resolveCategoryIds('s1', { category: 'Honey', subCategories: ['Raw', 'honey'] });
+        // "Raw" already exists; "honey" has no sibling using that slug, even though the top
+        // category itself is also "Honey"/slug "honey" -- they are different, unrelated slugs
+        const newSub = mockDb.categories.find((c) => c.name === 'honey' && c.parentId === 'c1');
+        expect(newSub).toMatchObject({ slug: 'honey', position: 1 });
+        expect(r).toEqual({ categoryId: 'c1', subCategoryIds: ['s1sub', newSub.id] });
+    });
+
+    test('by categoryId (a product update that only changed subcategories): no name is read, a new sub is created under it', async () => {
+        const r = await resolveCategoryIds('s1', { categoryId: 'c1', subCategories: ['Raw', 'Creamed'] });
+        const creamed = mockDb.categories.find((c) => c.name === 'Creamed');
+        expect(r).toEqual({ categoryId: 'c1', subCategoryIds: ['s1sub', creamed.id] });
+        expect(mockDb.categories.filter((c) => !c.parentId)).toHaveLength(1); // no second top row
+    });
+
+    test('by categoryId that no longer exists: nulls, nothing created (the category was dropped mid-request)', async () => {
+        expect(await resolveCategoryIds('s1', { categoryId: 'gone', subCategories: ['Raw'] })).toEqual({ categoryId: null, subCategoryIds: [] });
+        expect(mockDb.writes).toBe(0);
+    });
+});
+
+describe('product and store writes stop writing the names (database plan, step 3)', () => {
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'routes', 'wastore.js'), 'utf8');
+    const slice = (from, to) => src.slice(src.indexOf(from), to ? src.indexOf(to) : undefined);
+
+    // The one thing every one of these must never do: call the whole-store, name-based sync on
+    // a store that is already converted. Its own name fields can no longer be trusted to match
+    // the rows (storeCategoryEdits.js stopped keeping them in step), so running that sync on one
+    // could rename a row back, or delete one that only ever existed by id.
+    test('the general store update route drops the retired fields and never syncs a converted store from them', () => {
+        const part = slice("router.put('/:id', async", '// ── Verify Custom Domain DNS');
+        expect(part).toMatch(/if \(store\.categoryIdsSyncedAt\) \{\s*delete updates\.categories; delete updates\.categoryImages;/);
+        expect(part).toMatch(/if \(!store\.categoryIdsSyncedAt && CATEGORY_FIELDS\.some/);
+    });
+
+    test('product create resolves ids directly for a converted store; the old write-and-sync only runs for one that is not', () => {
+        const part = slice('// Create product', '// Update product');
+        expect(part).toMatch(/if \(store\.categoryIdsSyncedAt\) \{[\s\S]*?resolveCategoryIds\(store\.id, \{ category: payload\.category, subCategories: payload\.subCategories \}\)[\s\S]*?delete payload\.category; delete payload\.subCategories;[\s\S]*?\} else \{[\s\S]*?await syncCategoryIds\(product\.storeId\);[\s\S]*?\}/);
+    });
+
+    test('product update never writes category/subCategories text for a converted store, resolves a category change by name, a subcategory-only change by the product\'s own id, and only syncs a store that is not converted', () => {
+        const part = slice('// Update product', "router.delete('/products/:productId'");
+        expect(part).toMatch(/if \(store\.categoryIdsSyncedAt\) \{ delete payload\.category; delete payload\.subCategories; \}\s*await product\.update\(payload\);\s*if \(store\.categoryIdsSyncedAt\) \{\s*if \(touchesCategory\) \{[\s\S]*?resolveCategoryIds\(store\.id, \{ category: sentCategory, subCategories: touchesSubs \? sentSubCategories : \[\] \}\)[\s\S]*?\} else if \(touchesSubs\) \{[\s\S]*?resolveCategoryIds\(store\.id, \{ categoryId: product\.categoryId, subCategories: sentSubCategories \}\)[\s\S]*?\}\s*\} else \{\s*await syncCategoryIds\(product\.storeId\);\s*\}/);
+    });
+
+    test('deleting a product (one or in bulk) only syncs a store that is not converted', () => {
+        expect(slice("router.delete('/products/:productId'", '// PATCH /:storeId/products/bulk-subcategory'))
+            .toMatch(/await product\.destroy\(\);\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*if \(!store\.categoryIdsSyncedAt\) await syncCategoryIds\(store\.id\);/);
+        expect(slice("router.post('/:storeId/products/bulk-delete'", null).slice(0, 900))
+            .toMatch(/if \(!store\.categoryIdsSyncedAt\) await syncCategoryIds\(store\.id\);/);
+    });
+
+    test('bulk category/subcategory assignment resolves once for the batch; the old per-product write-and-sync only runs for a store that is not converted', () => {
+        const part = slice('// PATCH /:storeId/products/bulk-subcategory', "router.patch('/:storeId/products/bulk-inventory'");
+        expect(part).toMatch(/if \(store\.categoryIdsSyncedAt\) \{[\s\S]*?if \(category\) \{[\s\S]*?resolveCategoryIds\(store\.id, \{ category, subCategories: validSubCategories \}\)[\s\S]*?\}\s*\} else \{[\s\S]*?await syncCategoryIds\(store\.id\);[\s\S]*?\}/);
+    });
+
+    test('import confirm resolves every distinct category once and sets ids before the insert; the old merge-and-sync only runs for a store that is not converted', () => {
+        const part = slice('// POST /:storeId/products/import/confirm', '// Create product');
+        expect(part).toMatch(/if \(store\.categoryIdsSyncedAt\) \{[\s\S]*?resolveCategoryIds\(store\.id, \{ category: name, subCategories: subNames \}\)[\s\S]*?delete p\.category;\s*delete p\.subCategories;[\s\S]*?\}/);
+        expect(part.indexOf('p.categoryId = ')).toBeLessThan(part.indexOf('WaProduct.bulkCreate'));
+        expect(part).toMatch(/if \(!store\.categoryIdsSyncedAt\) \{[\s\S]*?await syncCategoryIds\(store\.id\);[\s\S]*?\}/);
     });
 });
