@@ -206,7 +206,16 @@ router.get('/', async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 const WaStore = require('../models/WaStore');
 const WaProduct = require('../models/WaProduct');
+const WaCategory = require('../models/WaCategory');
 const Vcard = require('../models/Vcard');
+
+// A converted store's category image lives on the WaCategory row (database plan, step 3): the
+// store's own categoryImages column is retired and stays frozen at whatever it said before the
+// store converted, so it is never the source for one of those.
+const categoryImagesOf = async (convertedStoreIds) => {
+    if (!convertedStoreIds.length) return [];
+    return WaCategory.findAll({ where: { storeId: { [Op.in]: convertedStoreIds }, image: { [Op.ne]: null } }, attributes: ['storeId', 'name', 'image'], raw: true });
+};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helper: Find every place a given media URL is referenced
@@ -236,6 +245,8 @@ async function getFileUsages(url, userId) {
     }
 
     // ── WaStore: logo, coverImage, seoImage, heroSlides, categoryImages ── (reuse allStores)
+    const convertedIds = allStores.filter((s) => s.categoryIdsSyncedAt).map((s) => s.id);
+    const categoryRows = await categoryImagesOf(convertedIds);
     for (const s of allStores) {
         if (s.logo === url)       usages.push({ type: 'store_logo',   id: s.id, label: 'Store logo',   detail: s.name || s.slug });
         if (s.coverImage === url) usages.push({ type: 'store_cover',  id: s.id, label: 'Store cover',  detail: s.name || s.slug });
@@ -247,11 +258,17 @@ async function getFileUsages(url, userId) {
                 usages.push({ type: 'hero_slide', id: s.id, label: 'Hero slide', detail: slide.title || `Slide ${i + 1}` });
         });
 
-        const catImgs = (typeof s.categoryImages === 'string' ? JSON.parse(s.categoryImages || '{}') : (s.categoryImages || {}));
-        Object.entries(catImgs).forEach(([cat, catUrl]) => {
-            if (catUrl === url)
-                usages.push({ type: 'category_image', id: s.id, label: 'Category image', detail: cat });
-        });
+        if (s.categoryIdsSyncedAt) {
+            for (const r of categoryRows) {
+                if (r.storeId === s.id && r.image === url) usages.push({ type: 'category_image', id: s.id, label: 'Category image', detail: r.name });
+            }
+        } else {
+            const catImgs = (typeof s.categoryImages === 'string' ? JSON.parse(s.categoryImages || '{}') : (s.categoryImages || {}));
+            Object.entries(catImgs).forEach(([cat, catUrl]) => {
+                if (catUrl === url)
+                    usages.push({ type: 'category_image', id: s.id, label: 'Category image', detail: cat });
+            });
+        }
     }
 
     // ── Vcard: profileImage, coverImage, services[], portfolio[], testimonials[] ──
@@ -310,14 +327,22 @@ async function scrubFileUsages(url, userId) {
         const newSlides = slides.filter(slide => slide?.imageUrl !== url);
         if (newSlides.length !== slides.length) { s.heroSlides = newSlides; dirty = true; }
 
-        // Fix #7: Remove the key entirely (delete) instead of setting to null,
-        // so no ghost null-value entry remains in the categoryImages JSON
-        const catImgs = (typeof s.categoryImages === 'string' ? JSON.parse(s.categoryImages || '{}') : (s.categoryImages || {}));
-        let catDirty = false;
-        Object.keys(catImgs).forEach(cat => { if (catImgs[cat] === url) { delete catImgs[cat]; catDirty = true; } });
-        if (catDirty) { s.categoryImages = catImgs; dirty = true; }
+        if (!s.categoryIdsSyncedAt) {
+            // Fix #7: Remove the key entirely (delete) instead of setting to null,
+            // so no ghost null-value entry remains in the categoryImages JSON
+            const catImgs = (typeof s.categoryImages === 'string' ? JSON.parse(s.categoryImages || '{}') : (s.categoryImages || {}));
+            let catDirty = false;
+            Object.keys(catImgs).forEach(cat => { if (catImgs[cat] === url) { delete catImgs[cat]; catDirty = true; } });
+            if (catDirty) { s.categoryImages = catImgs; dirty = true; }
+        }
 
         if (dirty) await s.save();
+    }
+
+    // A converted store's category image lives on the row; clear it there instead
+    const convertedIds = allStores.filter((s) => s.categoryIdsSyncedAt).map((s) => s.id);
+    if (convertedIds.length) {
+        await WaCategory.update({ image: null }, { where: { storeId: { [Op.in]: convertedIds }, image: url } });
     }
 
     // ── Vcard ──
