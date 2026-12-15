@@ -46,7 +46,8 @@ const OutboundMessage = sequelize.define('OutboundMessage', {
     inboxPayload: { type: DataTypes.TEXT, allowNull: true },         // rendered inbox card cached at send time
     retryCount: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 }, // 131049 retries done
     retryAfter: { type: DataTypes.DATE, allowNull: true },           // earliest next retry
-    clickedButton: { type: DataTypes.STRING, allowNull: true },      // quick-reply button pressed
+    clickedButton: { type: DataTypes.STRING, allowNull: true },      // quick-reply button pressed (the latest)
+    clicks: { type: DataTypes.JSONB, allowNull: true },              // every press, in order: [{ b: button, at: time }] (migration 0011)
     metaTimestamp: { type: DataTypes.BIGINT, allowNull: true }       // Meta's latest status time, Unix seconds
 }, {
     timestamps: true,

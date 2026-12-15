@@ -458,6 +458,7 @@ column OutboundMessages.billable boolean
 column OutboundMessages.campaignId uuid
 column OutboundMessages.clickedAt timestamp with time zone
 column OutboundMessages.clickedButton character varying(255)
+column OutboundMessages.clicks jsonb
 column OutboundMessages.contactId uuid
 column OutboundMessages.conversationId uuid
 column OutboundMessages.counted boolean NOT NULL DEFAULT false

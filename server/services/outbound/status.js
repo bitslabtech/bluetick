@@ -124,6 +124,13 @@ async function inferReadFromReply(ownerId, phone, { contextWamid = null, isClick
             const row = await OutboundMessage.findOne({ where: { wamid: contextWamid } });
             if (row) {
                 const next = isClick ? 'clicked' : 'read';
+                // The press is saved before the status changes, so the page update that follows already has it.
+                // Every press is kept (a second press on another button too), see migrations/0011
+                const pressSaved = isClick && clickedButton
+                    ? await require('./recipientExtras').addClick(contextWamid, clickedButton, at) : false;
+                if (pressSaved && !canMove(row.status, next) && row.campaignId) {
+                    require('./campaignLive').notifyCampaign(row.ownerId, row.campaignId); // a later press: the status stays clicked
+                }
                 if (canMove(row.status, next)) {
                     const [n] = await OutboundMessage.update({
                         status: next,
@@ -131,8 +138,7 @@ async function inferReadFromReply(ownerId, phone, { contextWamid = null, isClick
                         deliveredAt: row.deliveredAt || at,
                         readAt: row.readAt || at,
                         readInferred: row.readAt ? row.readInferred : true,
-                        // the button text goes in the same write, so the live page update that follows already has it
-                        ...(isClick ? { clickedAt: at, ...(clickedButton ? { clickedButton } : {}) } : {})
+                        ...(isClick ? { clickedAt: at } : {})
                     }, { where: { id: row.id, status: row.status } });
                     if (n && row.campaignId) require('./campaignLive').notifyCampaign(row.ownerId, row.campaignId);
                 }

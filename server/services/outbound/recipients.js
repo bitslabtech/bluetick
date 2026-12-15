@@ -18,6 +18,14 @@ const { Op } = require('sequelize');
 
 const HIDDEN_FROM_LIST = ['retried', 'queued'];
 
+/** Every button the customer pressed, in order: [{ button, at }]. Rows from before migration 0011 have only the latest. */
+function pressesOf(r) {
+    if (Array.isArray(r.clicks) && r.clicks.length) {
+        return r.clicks.filter((c) => c && c.b).map((c) => ({ button: String(c.b), at: c.at || null }));
+    }
+    return r.clickedButton ? [{ button: String(r.clickedButton), at: r.clickedAt || null }] : [];
+}
+
 function toRecipient(row) {
     const r = row.toJSON ? row.toJSON() : row;
     const status = String(r.status || '').toLowerCase();
@@ -31,7 +39,8 @@ function toRecipient(row) {
         campaignId: r.campaignId,
         error: r.errorReason || null,
         metaTimestamp: r.metaTimestamp ?? null,
-        clickedButton: r.clickedButton || null,
+        clickedButton: r.clickedButton || null,   // the latest press
+        clickedButtons: pressesOf(r),             // all presses, in order
         retryCount: r.retryCount || 0,
         retryAfter: r.retryAfter || null,
         errorCode: Number.isFinite(code) ? code : null,

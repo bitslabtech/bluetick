@@ -13,13 +13,20 @@ describe('toRecipient', () => {
     test('gives the fields the web app reads, status in upper case', () => {
         expect(toRecipient(row)).toEqual({
             id: 'i1', messageId: 'wamid.1', status: 'DELIVERED', phone: '919800000001', contactId: 'c1', campaignId: 'k1',
-            error: null, metaTimestamp: '1790000000', clickedButton: null, retryCount: 0, retryAfter: null, errorCode: null,
+            error: null, metaTimestamp: '1790000000', clickedButton: null, clickedButtons: [], retryCount: 0, retryAfter: null, errorCode: null,
             createdAt: 'c', updatedAt: 'u',
         });
     });
     test('failure reason, numeric error code, retry fields and button', () => {
         const r = toRecipient({ ...row, status: 'retry_pending', errorCode: '131049', errorReason: 'Meta frequency cap', retryCount: 2, retryAfter: 'later', clickedButton: 'Yes' });
         expect(r).toMatchObject({ status: 'RETRY_PENDING', errorCode: 131049, error: 'Meta frequency cap', retryCount: 2, retryAfter: 'later', clickedButton: 'Yes' });
+    });
+    test('every press is listed in order; a row from before the history column has just the latest', () => {
+        const many = toRecipient({ ...row, status: 'clicked', clickedButton: 'Kerala', clicks: [{ b: 'Delhi', at: 't1' }, { b: 'Goa', at: 't2' }, { b: 'Kerala', at: 't3' }] });
+        expect(many.clickedButtons).toEqual([{ button: 'Delhi', at: 't1' }, { button: 'Goa', at: 't2' }, { button: 'Kerala', at: 't3' }]);
+        expect(many.clickedButton).toBe('Kerala');
+        const old = toRecipient({ ...row, status: 'clicked', clickedButton: 'Yes', clickedAt: 'ct' });
+        expect(old.clickedButtons).toEqual([{ button: 'Yes', at: 'ct' }]);
     });
     test('a non-numeric error code (e.g. NETWORK) becomes null; a queued row is PENDING', () => {
         expect(toRecipient({ ...row, errorCode: 'NETWORK' }).errorCode).toBeNull();
@@ -63,9 +70,17 @@ describe('5e.2b: the retry queue and the webhook read the ledger', () => {
 });
 
 describe('the pressed button reaches the campaign page', () => {
-    test('it is written in the same update as the clicked status, before the page is told', () => {
+    test('the press is saved (appended to the history) before the status changes and the page is told', () => {
         const st = read('services/outbound/status.js');
-        expect(st).toMatch(/clickedAt: at, \.\.\.\(clickedButton \? \{ clickedButton \} : \{\}\)/);
+        const press = st.indexOf("recipientExtras').addClick(");
+        expect(press).toBeGreaterThan(0);
+        expect(press).toBeLessThan(st.indexOf('status: next,'));
         expect(read('routes/webhook.js')).toMatch(/isClick: [^\n]+\n\s+clickedButton: messageBody,/);
+    });
+    test('the history is one atomic statement on campaign messages only, capped', () => {
+        const src = read('services/outbound/recipientExtras.js');
+        expect(src).toMatch(/COALESCE\("clicks", '\[\]'::jsonb\) \|\| CAST\(:entry AS jsonb\)/);
+        expect(src).toMatch(/"campaignId" IS NOT NULL/);
+        expect(src).toMatch(/MAX_CLICKS = 100/);
     });
 });

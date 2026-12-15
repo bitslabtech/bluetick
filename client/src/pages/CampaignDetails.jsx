@@ -36,6 +36,16 @@ import { campaignBreakdown } from '../utils/campaignCounts';
 // but they were never sent, so they belong under "Not sent", not "Failed"
 const isPlanLimitLog = (log) => /message limit/i.test(log.error || '');
 
+// The buttons a recipient pressed, each once, in the order first pressed. With latestOnly: just the last one pressed
+// (right for a Yes / No question; the default keeps every answer, right for "pick the cities you like")
+const pressedNames = (log, latestOnly = false) => {
+    const all = [...new Set((log.clickedButtons || []).map(c => c.button).filter(Boolean))];
+    if (!all.length && log.clickedButton) all.push(log.clickedButton);
+    if (!latestOnly) return all;
+    const last = log.clickedButton || all[all.length - 1];
+    return last ? [last] : [];
+};
+
 
 export default function CampaignDetails() {
     const { id } = useParams();
@@ -50,6 +60,7 @@ export default function CampaignDetails() {
     const [statusFilter, setStatusFilter] = useState('all');
     const [isFilterOpen, setIsFilterOpen] = useState(false);
     const [selectedLogs, setSelectedLogs] = useState([]);
+    const [latestOnly, setLatestOnly] = useState(false); // button tabs: only each person's last answer
     const [visibleLines, setVisibleLines] = useState({
         delivered: true,
         read: true,
@@ -360,8 +371,8 @@ export default function CampaignDetails() {
             (log.phone || '').includes(searchTerm);
         let matchesStatus = false;
         if (statusFilter === 'all') matchesStatus = true;
-        else if (statusFilter.startsWith('btn_')) matchesStatus = log.status === 'CLICKED' && log.clickedButton === statusFilter.substring(4);
-        else if (statusFilter === 'CLICKED_OTHER') matchesStatus = log.status === 'CLICKED' && !log.clickedButton; // clicks saved without the button's name
+        else if (statusFilter.startsWith('btn_')) matchesStatus = log.status === 'CLICKED' && pressedNames(log, latestOnly).includes(statusFilter.substring(4));
+        else if (statusFilter === 'CLICKED_OTHER') matchesStatus = log.status === 'CLICKED' && pressedNames(log).length === 0; // clicks saved without the button's name
         // Hierarchical matching: DELIVERED includes READ & CLICKED; READ includes CLICKED
         else if (statusFilter === 'DELIVERED') matchesStatus = log.status === 'DELIVERED';
         else if (statusFilter === 'READ') matchesStatus = ['READ', 'CLICKED'].includes(log.status);
@@ -370,6 +381,9 @@ export default function CampaignDetails() {
         else matchesStatus = log.status === statusFilter;
         return matchesSearch && matchesStatus;
     });
+
+    // True when someone pressed more than one different button: only then does the switch matter
+    const multiPress = campaign.processedLogs.some(l => l.status === 'CLICKED' && pressedNames(l).length > 1);
 
     const getTabsConfigs = () => {
         const st = campaign.stats;
@@ -390,17 +404,15 @@ export default function CampaignDetails() {
         campaign.processedLogs.forEach(l => {
             if (l.status === 'CLICKED') {
                 totalClicks++;
-                if (l.clickedButton) {
-                    buttonCounts[l.clickedButton] = (buttonCounts[l.clickedButton] || 0) + 1;
-                }
+                // each person counts once per button, however many times they pressed it
+                for (const name of pressedNames(l, latestOnly)) buttonCounts[name] = (buttonCounts[name] || 0) + 1;
             }
         });
 
         // One tab per button that was pressed, right after Read, so each count reads as an answer
         // ("Yes" 12, "No" 3). Clicks saved without the button's name get one "Other" tab; "All clicked"
         // appears only when there are two or more of these tabs (with one it would be the same list).
-        const namedTotal = Object.values(buttonCounts).reduce((a, b) => a + b, 0);
-        const unnamedClicks = totalClicks - namedTotal;
+        const unnamedClicks = campaign.processedLogs.filter(l => l.status === 'CLICKED' && pressedNames(l).length === 0).length;
         const clickTabs = Object.entries(buttonCounts).map(([btnName, count]) => ({
             id: `btn_${btnName}`,
             label: `👆 ${btnName}`,
@@ -731,6 +743,17 @@ export default function CampaignDetails() {
                                     Retarget {statusFilter.startsWith('btn_') ? statusFilter.substring(4) : statusFilter === 'CLICKED_OTHER' ? 'Other' : statusFilter === 'CLICKED' ? 'all clicked' : statusFilter.toLowerCase()} ({selectedLogs.length > 0 ? selectedLogs.length : filteredLogs.length})
                                 </button>
                             )}
+                            {multiPress && (
+                                <label className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-text-secondary cursor-pointer whitespace-nowrap" title="Some people pressed more than one button. On: each person appears only under the last button they pressed (a Yes / No question). Off: under every button they pressed.">
+                                    <input type="checkbox" className="w-4 h-4 rounded accent-primary cursor-pointer" checked={latestOnly}
+                                        onChange={(e) => {
+                                            setLatestOnly(e.target.checked);
+                                            if (statusFilter.startsWith('btn_')) setStatusFilter('all'); // the tab may no longer exist
+                                            setSelectedLogs([]);
+                                        }} />
+                                    Latest answer only
+                                </label>
+                            )}
                             <div className="relative">
                                 <Search className="absolute left-3 top-3 w-4 h-4 text-slate-400 dark:text-text-secondary" />
                                 <input
@@ -832,6 +855,12 @@ export default function CampaignDetails() {
                                                             const tzStr = getDateConfig().timeZone;
                                                             return `Retry at ${timeStr} · ${dateStr} (${tzStr})`;
                                                         })() : 'Retry scheduled'}
+                                                    </span>
+                                                ) : log.status === 'CLICKED' && pressedNames(log).length > 0 ? (
+                                                    <span className="text-xs text-purple-600 dark:text-purple-400" title="Every button this person pressed (the last one in bold)">
+                                                        👆 {pressedNames(log).map((n, i) => (
+                                                            <span key={n}>{i > 0 && ', '}{n === (log.clickedButton || pressedNames(log).slice(-1)[0]) && pressedNames(log).length > 1 ? <strong>{n}</strong> : n}</span>
+                                                        ))}
                                                     </span>
                                                 ) : (
                                                     <span className="text-xs text-slate-300 dark:text-text-secondary">-</span>

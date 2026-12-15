@@ -62,7 +62,7 @@ describe('webhook: one lookup per event', () => {
     });
     test('campaign messages go through the per-event map, from the ledger (Phase 5e.2b/5e.3)', () => {
         expect(src).not.toMatch(/MessageLog\./);
-        expect(src.match(/findCampaignMessage\(/g).length).toBe(4); // inbox card, 131049, button click, opt-out count
+        expect(src.match(/findCampaignMessage\(/g).length).toBe(3); // inbox card, 131049, opt-out count
     });
     test('the inbound limit check uses the sender\'s cached limit', () => {
         expect(src).toMatch(/require\('\.\.\/services\/outbound\/allowance'\)\.getMessageLimit\(userId\)/);

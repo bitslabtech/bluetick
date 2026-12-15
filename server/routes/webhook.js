@@ -838,21 +838,7 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                             clickedButton: messageBody,
                             at: new Date(timestamp || Date.now())
                         });
-                        if (outboundContextId && (messageType === 'button' || messageType === 'interactive')) {
-                            try {
-                                // The button pressed goes on the campaign message's ledger row (its status became
-                                // 'clicked' in inferReadFromReply above); a message that is not a campaign one has no button to show
-                                const outboundMsg = await findCampaignMessage(outboundContextId);
-                                if (outboundMsg) {
-                                    console.log(`[WEBHOOK] Button click detected for outbound message ${outboundMsg.id}. Button: ${messageBody}`);
-                                    await require('../services/outbound/recipientExtras').mirror(
-                                        { wamid: outboundContextId }, { clickedButton: messageBody });
-                                    require('../services/outbound/campaignLive').notifyCampaign(userId, outboundMsg.campaignId); // a second tap on another button
-                                }
-                            } catch (err) {
-                                console.error('[WEBHOOK ERROR] Failed to save the clicked button:', err.message);
-                            }
-                        }
+                        // (the pressed button is saved on the campaign message's ledger row by inferReadFromReply above)
 
                         // Find or create Conversation
                         const [conversation, convCreated] = await findOrCreateRow(Conversation, {

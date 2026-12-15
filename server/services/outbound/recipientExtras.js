@@ -65,4 +65,30 @@ async function backfill({ log = console } = {}) {
     return { campaigns: campaigns.length, rows };
 }
 
-module.exports = { FIELDS, mirror, backfill };
+const MAX_CLICKS = 100; // a customer cannot grow one row without limit
+
+/**
+ * A customer pressed a quick-reply button on a campaign message: keep the press in the row's history and make it
+ * the latest one. One statement, so two presses arriving together are both kept. Only campaign messages keep
+ * presses. Returns true when a campaign message was found.
+ */
+async function addClick(wamid, button, at = new Date()) {
+    if (!wamid || !button) return false;
+    try {
+        const sequelize = require('../../config/database').sequelize;
+        const entry = JSON.stringify([{ b: String(button).slice(0, 255), at: new Date(at).toISOString() }]);
+        const [, meta] = await sequelize.query(
+            `UPDATE "OutboundMessages"
+                SET "clicks" = CASE WHEN COALESCE(jsonb_array_length("clicks"), 0) < ${MAX_CLICKS}
+                                    THEN COALESCE("clicks", '[]'::jsonb) || CAST(:entry AS jsonb) ELSE "clicks" END,
+                    "clickedButton" = :button, "updatedAt" = NOW()
+              WHERE "wamid" = :wamid AND "campaignId" IS NOT NULL`,
+            { replacements: { entry, button: String(button).slice(0, 255), wamid } });
+        return (meta && (meta.rowCount ?? 0)) > 0;
+    } catch (err) {
+        console.error('[OUTBOUND] Could not save the pressed button -', err.message);
+        return false;
+    }
+}
+
+module.exports = { addClick, FIELDS, mirror, backfill };

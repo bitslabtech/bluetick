@@ -118,6 +118,8 @@ async function purgeUser(user) {
     // or recipient lists. purgeExpiredLogs() removes them for good afterwards.
     try {
         await sequelize.query(`UPDATE "MessageLogs" SET "inboxPayload" = NULL, "clickedButton" = NULL WHERE "campaignId" IN (SELECT id FROM "Messages" WHERE "userId" = :uid)`, { replacements: { uid } });
+        // The same content on the outbound ledger rows of those campaigns (rendered card, pressed buttons)
+        await sequelize.query(`UPDATE "OutboundMessages" SET "inboxPayload" = NULL, "clickedButton" = NULL, "clicks" = NULL WHERE "campaignId" IN (SELECT id FROM "Messages" WHERE "userId" = :uid)`, { replacements: { uid } });
         await sequelize.query(`UPDATE "Messages" SET "targetConfig" = '{}'::jsonb, "logs" = '[]'::jsonb, "referral" = NULL WHERE "userId" = :uid`, { replacements: { uid } });
     } catch (e) {
         console.warn('[ACCOUNT DELETE] Could not strip delivery log content (non-fatal):', e.message);
