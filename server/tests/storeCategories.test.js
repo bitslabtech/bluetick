@@ -278,3 +278,39 @@ describe('reading by id (stage 2)', () => {
         expect(projectStoreCategories(raw, null)).toEqual({ categories: ['A'] });
     });
 });
+
+describe('store and product screens read the rows (database plan, step 2)', () => {
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'routes', 'wastore.js'), 'utf8');
+
+    test('the store list, by-slug and product list routes project from the rows before replying', () => {
+        expect(src).toMatch(/const withCategoryRows = async \(storeJson\) => \{/);
+        const list = src.slice(src.indexOf("router.get('/', async"), src.indexOf("router.get('/payment-gateway-status'"));
+        expect(list).toMatch(/stores\.map\(\(s\) => withCategoryRows\(maskStoreSecrets\(s\)\)\)/);
+        const bySlug = src.slice(src.indexOf("router.get('/by-slug/:slug'"), src.indexOf('// Create new store'));
+        expect(bySlug).toMatch(/await withCategoryRows\(maskStoreSecrets\(store\)\)/);
+        const products = src.slice(src.indexOf("router.get('/:storeId/products', auth"), src.indexOf('// Create product'));
+        expect(products).toMatch(/products\.map\(\(p\) => projectProductCategories\(p\.toJSON\(\), idx\)\)/);
+    });
+
+    test('withCategoryRows projects a converted store and leaves one not converted alone', async () => {
+        jest.resetModules();
+        const WaCategory = require('../models/WaCategory');
+        const rows = [{ id: 'c1', parentId: null, name: 'Tea', slug: 'tea', hidden: false, position: 0 }];
+        const origFindAll = WaCategory.findAll;
+        WaCategory.findAll = async () => rows;
+        try {
+            const { loadCategoryIndex, projectStoreCategories } = require('../services/storeCategories');
+            const withCategoryRows = async (storeJson) => {
+                const idx = await loadCategoryIndex(storeJson);
+                return idx ? projectStoreCategories(storeJson, idx) : storeJson;
+            };
+            const converted = await withCategoryRows({ id: 's1', categoryIdsSyncedAt: new Date(), categories: ['old name'] });
+            expect(converted.categories).toEqual(['Tea']);
+            expect(converted.categoryTree[0]).toMatchObject({ name: 'Tea', slug: 'tea' });
+            const notConverted = await withCategoryRows({ id: 's2', categoryIdsSyncedAt: null, categories: ['Kept as is'] });
+            expect(notConverted).toEqual({ id: 's2', categoryIdsSyncedAt: null, categories: ['Kept as is'] });
+        } finally {
+            WaCategory.findAll = origFindAll;
+        }
+    });
+});
