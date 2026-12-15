@@ -13,9 +13,10 @@ const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 
 describe('settings GET', () => {
     const src = read('routes/settings.js');
-    test('the user row is read only when a field is missing, and only 3 columns', () => {
-        expect(src).toMatch(/const needsHeal = !settings\.metaPhoneNumberId \|\| !settings\.metaBusinessAccountId \|\| !settings\.metaAccessToken;/);
-        expect(src).toMatch(/needsHeal\s*\?\s*await User\.findByPk\(req\.user\.id, \{ attributes: \['id', 'metaPhoneNumberId', 'wabaId', 'fbAccessToken'\] \}\)\s*:\s*null/);
+    test('the GET reads no User row: the keys come from the account table (Phase 5a.3)', () => {
+        const get = src.slice(src.indexOf("router.get('/', async"), src.indexOf("router.post('/', requireCapability('settings:manage')"));
+        expect(get).not.toMatch(/User\.findByPk/);
+        expect(get).toMatch(/settingsKeysOf\(req\.user\.id, maskSecret\)/);
     });
     test('profile sync is a POST; the GET stays for old tabs; silent skips the log', () => {
         expect(src).toMatch(/router\.post\('\/sync-whatsapp-profile', auth, syncWhatsAppProfile\)/);
