@@ -7,7 +7,6 @@ const requireCapability = require('../middleware/requireCapability');
 const adminMiddleware = require('../middleware/admin');
 const User = require('../models/User');
 const Transaction = require('../models/Transaction');
-const MessageLog = require('../models/MessageLog');
 const Plan = require('../models/Plan');
 const Settings = require('../models/Settings');
 const Coupon = require('../models/Coupon');
@@ -696,16 +695,8 @@ router.get('/usage-breakdown', async (req, res) => {
         const campaignIds = campaigns.map(c => c.id);
         let countMap = {};
         if (campaignIds.length > 0) {
-            const campaignCounts = await MessageLog.findAll({
-                where: {
-                    campaignId: { [Op.in]: campaignIds },
-                    status: { [Op.notIn]: ['FAILED', 'RETRY_PENDING'] }
-                },
-                attributes: ['campaignId', [db.fn('COUNT', db.col('id')), 'count']],
-                group: ['campaignId'],
-                raw: true
-            });
-            campaignCounts.forEach(r => { countMap[r.campaignId] = parseInt(r.count); });
+            // Messages sent (not failed, not waiting for a retry), from the outbound ledger (Phase 5e.2)
+            countMap = await require('../services/outbound/recipients').countedByCampaign(campaignIds);
         }
 
         // Delivered / failed come from the outbound ledger, like Broadcast History. The campaign's own
