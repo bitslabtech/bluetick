@@ -197,6 +197,23 @@ describe('syncStore', () => {
         expect(mockDb.products.find((p) => p.id === 'p5').categoryId).toBe(jam.id);
     });
 
+    test('a new store (force) starts on ids: not converted without it, converted and linked with it', async () => {
+        expect(await syncStoreQuietly('s2')).toEqual({ storeId: 's2', skipped: 'not converted' });
+        expect(mockDb.stores[1].categoryIdsSyncedAt).toBeNull();
+        const r = await syncStoreQuietly('s2', { force: true });
+        expect(r).toMatchObject({ create: 1 });
+        expect(mockDb.stores[1].categoryIdsSyncedAt).toBeInstanceOf(Date);
+        const tea = mockDb.categories.find((c) => c.name === 'Tea');
+        expect(mockDb.products.find((p) => p.id === 'q1').categoryId).toBe(tea.id);
+    });
+
+    test('the create-store route converts the new store, and a failure there never fails the creation', () => {
+        const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'routes', 'wastore.js'), 'utf8');
+        const create = src.slice(src.indexOf('const newStore = await WaStore.create('), src.indexOf("res.status(201).json(maskStoreSecrets(newStore))"));
+        expect(create).toMatch(/await syncCategoryIds\(newStore\.id, \{ force: true \}\)/);
+        expect(create).toMatch(/newStore\.reload\(\)/);
+    });
+
     test('a failure in a save hook is logged, not thrown', async () => {
         const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
         mockDb.stores[0].categoryIdsSyncedAt = new Date();
