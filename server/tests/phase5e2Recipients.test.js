@@ -61,3 +61,11 @@ describe('5e.2b: the retry queue and the webhook read the ledger', () => {
         expect(src).toMatch(/unscoped\(\)\.findOne\(\{\s*where: \{ wamid \}/);
     });
 });
+
+describe('the pressed button reaches the campaign page', () => {
+    test('it is written in the same update as the clicked status, before the page is told', () => {
+        const st = read('services/outbound/status.js');
+        expect(st).toMatch(/clickedAt: at, \.\.\.\(clickedButton \? \{ clickedButton \} : \{\}\)/);
+        expect(read('routes/webhook.js')).toMatch(/isClick: [^\n]+\n\s+clickedButton: messageBody,/);
+    });
+});
