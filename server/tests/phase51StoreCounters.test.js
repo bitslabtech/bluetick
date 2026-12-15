@@ -55,3 +55,10 @@ test('both order routes use the counter, and POS saves number and order in one t
     expect(src).toMatch(/nextOrderNumber\(\s*store\.id, 'pos'[\s\S]*?WaOrder\.create\([\s\S]*?\{ transaction: t \}\)/);
     expect(src).toMatch(/retryOnSerializationFailure\(\(\) => sequelize\.transaction\(\{ isolationLevel: 'SERIALIZABLE' \}/);
 });
+
+test('admin NFC orders list asks for a column that exists (Users.phone, replied as phoneNumber)', () => {
+    const src = read('routes/adminNfc.js');
+    expect(src).toMatch(/attributes: \['id', 'name', 'email', \['phone', 'phoneNumber'\]\]/);
+    expect(read('migrations/expected-schema.txt')).toMatch(/^column Users\.phone /m);
+    expect(read('migrations/expected-schema.txt')).not.toMatch(/^column Users\.phoneNumber /m);
+});
