@@ -1,10 +1,8 @@
 // Campaign recipient fields on the ledger row (Phase 5e).
 //
-// Until 5e.2 the recipient list still reads MessageLogs. Release 1 (5e.1) keeps the same fields on the
-// OutboundMessages row, written by the same code that writes them on the MessageLog:
-//   inboxPayload, retryCount, retryAfter, clickedButton, metaTimestamp
-// A copy problem never fails the send, the webhook or the retry that triggered it: it is logged, and
-// scripts/db-reports/check-message-ledger.js reports any difference.
+// A campaign recipient is a row in OutboundMessages; these fields live on that row:
+//   inboxPayload, retryCount, retryAfter, clickedButton, metaTimestamp (and clicks, the press history)
+// A write problem never fails the send, the webhook or the retry that triggered it: it is logged.
 
 const FIELDS = ['inboxPayload', 'retryCount', 'retryAfter', 'clickedButton', 'metaTimestamp'];
 
@@ -28,41 +26,6 @@ async function mirror(target, patch) {
         console.error('[OUTBOUND] Could not copy recipient fields to the ledger row -', err.message);
         return 0;
     }
-}
-
-/**
- * Copy the fields from existing MessageLogs onto the ledger row with the same Meta message id.
- * Idempotent (rows already equal are skipped), one campaign at a time so no statement runs long.
- * Run in the background at start-up and by hand through the check script.
- */
-async function backfill({ log = console } = {}) {
-    const { sequelize } = require('../../config/database');
-    const campaigns = await sequelize.query(
-        `SELECT DISTINCT ml."campaignId" AS id FROM "MessageLogs" ml
-          JOIN "OutboundMessages" o ON o."wamid" = ml."messageId"
-         WHERE ml."messageId" IS NOT NULL
-           AND (o."retryCount" IS DISTINCT FROM ml."retryCount"
-             OR o."retryAfter" IS DISTINCT FROM ml."retryAfter"
-             OR o."clickedButton" IS DISTINCT FROM ml."clickedButton"
-             OR o."metaTimestamp" IS DISTINCT FROM ml."metaTimestamp"
-             OR o."inboxPayload" IS DISTINCT FROM ml."inboxPayload")`,
-        { type: sequelize.QueryTypes.SELECT });
-    let rows = 0;
-    for (const { id } of campaigns) {
-        const [, n] = await sequelize.query(
-            `UPDATE "OutboundMessages" o
-                SET "retryCount" = ml."retryCount", "retryAfter" = ml."retryAfter", "clickedButton" = ml."clickedButton",
-                    "metaTimestamp" = ml."metaTimestamp", "inboxPayload" = ml."inboxPayload"
-               FROM "MessageLogs" ml
-              WHERE ml."campaignId" = :id AND ml."messageId" IS NOT NULL AND o."wamid" = ml."messageId"
-                AND (o."retryCount" IS DISTINCT FROM ml."retryCount" OR o."retryAfter" IS DISTINCT FROM ml."retryAfter"
-                  OR o."clickedButton" IS DISTINCT FROM ml."clickedButton" OR o."metaTimestamp" IS DISTINCT FROM ml."metaTimestamp"
-                  OR o."inboxPayload" IS DISTINCT FROM ml."inboxPayload")`,
-            { replacements: { id } });
-        rows += n?.rowCount ?? 0;
-    }
-    log.log(`[ledger] Recipient fields copied: ${rows} rows in ${campaigns.length} campaigns`);
-    return { campaigns: campaigns.length, rows };
 }
 
 const MAX_CLICKS = 100; // a customer cannot grow one row without limit
@@ -91,4 +54,4 @@ async function addClick(wamid, button, at = new Date()) {
     }
 }
 
-module.exports = { addClick, FIELDS, mirror, backfill };
+module.exports = { addClick, FIELDS, mirror };

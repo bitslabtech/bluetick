@@ -113,12 +113,11 @@ async function purgeUser(user) {
             OR "flowId" IN (SELECT id FROM "Flows" WHERE "userId" = :uid)`, { replacements: { uid } }));
 
     // ── Step 1b: Delivery logs are kept, but without message content ───────
-    // MessageLogs hang off the campaign rows ("Messages"). Keep both for LOG_RETENTION_DAYS
-    // (recipient number, status, times, Meta ids) and strip everything that holds content
-    // or recipient lists. purgeExpiredLogs() removes them for good afterwards.
+    // The recipients of a campaign are the outbound ledger rows. Keep them and the campaign rows ("Messages")
+    // for LOG_RETENTION_DAYS (recipient number, status, times, Meta ids) and strip everything that holds
+    // content or recipient lists. purgeExpiredLogs() removes the campaign rows for good afterwards.
     try {
-        await sequelize.query(`UPDATE "MessageLogs" SET "inboxPayload" = NULL, "clickedButton" = NULL WHERE "campaignId" IN (SELECT id FROM "Messages" WHERE "userId" = :uid)`, { replacements: { uid } });
-        // The same content on the outbound ledger rows of those campaigns (rendered card, pressed buttons)
+        // Content on the outbound ledger rows of those campaigns (rendered card, pressed buttons)
         await sequelize.query(`UPDATE "OutboundMessages" SET "inboxPayload" = NULL, "clickedButton" = NULL, "clicks" = NULL WHERE "campaignId" IN (SELECT id FROM "Messages" WHERE "userId" = :uid)`, { replacements: { uid } });
         await sequelize.query(`UPDATE "Messages" SET "targetConfig" = '{}'::jsonb, "logs" = '[]'::jsonb, "referral" = NULL WHERE "userId" = :uid`, { replacements: { uid } });
     } catch (e) {
@@ -127,7 +126,7 @@ async function purgeUser(user) {
 
     // ── Step 2: Delete direct-userId operational models ────────────────────
     // ⚠️  INTENTIONALLY EXCLUDED to preserve admin dashboard reports:
-    //     Transaction, AiTokenLog, MessageLog, ActivityLog
+    //     Transaction, AiTokenLog, ActivityLog
     const OPERATIONAL_MODELS_WITH_USERID = [
         'VcardEnquiry', 'Vcard',
         'NfcOrder', 'NfcCard',
@@ -136,7 +135,7 @@ async function purgeUser(user) {
         'MetaAdCampaign',
         'FlowExecutionLog', 'Flow',
         'Form', // its responses and payment sessions cascade
-        // 'Message' (campaign rows) is NOT deleted here: its MessageLogs are kept, content-free,
+        // 'Message' (campaign rows) is NOT deleted here: its ledger rows are kept, content-free,
         // for LOG_RETENTION_DAYS. See Step 1b and purgeExpiredLogs().
         'Conversation',
         'Contact',
@@ -286,7 +285,6 @@ async function purgeExpiredLogs(now = new Date()) {
     const users = await User.findAll({ where: { status: 'deleted', deletedAt: { [Op.lte]: cutoff } }, attributes: ['id'] });
     for (const { id: uid } of users) {
         try {
-            await sequelize.query(`DELETE FROM "MessageLogs" WHERE "campaignId" IN (SELECT id FROM "Messages" WHERE "userId" = :uid)`, { replacements: { uid } });
             await sequelize.query(`DELETE FROM "Messages" WHERE "userId" = :uid`, { replacements: { uid } });
         } catch (e) {
             console.error(`[ACCOUNT DELETE] Log purge failed for ${uid}:`, e.message);

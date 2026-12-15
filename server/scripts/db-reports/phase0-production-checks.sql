@@ -165,9 +165,6 @@ UNION ALL
 SELECT 'Invoices.transactionId -> Transactions' AS "link", count(*) AS "rows pointing to nothing"
 FROM "Invoices" x WHERE x."transactionId" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "Transactions" y WHERE y.id = x."transactionId")
 UNION ALL
-SELECT 'MessageLogs.contactId -> Contacts' AS "link", count(*) AS "rows pointing to nothing"
-FROM "MessageLogs" x WHERE x."contactId" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "Contacts" y WHERE y.id = x."contactId")
-UNION ALL
 SELECT 'OutboundMessages.campaignId -> Messages' AS "link", count(*) AS "rows pointing to nothing"
 FROM "OutboundMessages" x WHERE x."campaignId" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "Messages" y WHERE y.id = x."campaignId")
 UNION ALL

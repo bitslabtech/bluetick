@@ -7,9 +7,7 @@
  * What is pruned by default (pure operational / audit / analytics logs — safe to drop):
  *   ActivityLogs, ApiUsageLogs, FlowExecutionLogs, VcardViewLogs.
  * What is NEVER pruned here (billing / accounting ledgers): AiTokenLogs, OutboundUsage, Transactions.
- * MessageLogs (WhatsApp delivery records) is the biggest-growing table but is billing-relevant and
- * carries a legal ~180-day retention expectation, so it is OPT-IN: set LOG_RETENTION_PRUNE_MESSAGELOGS=true
- * to enable it (its window is floored at 180 days regardless of LOG_RETENTION_DAYS).
+ * The message ledger (OutboundMessages) is billing-relevant and is not pruned here.
  *
  * Deletes are batched to avoid holding a long lock on a large table.
  */
@@ -19,10 +17,6 @@ const DEFAULT_DAYS = Math.max(1, parseInt(process.env.LOG_RETENTION_DAYS || '180
 const BATCH = Math.max(100, parseInt(process.env.LOG_RETENTION_BATCH || '5000', 10) || 5000);
 const MAX_BATCHES_PER_RUN = 200; // safety cap: at most ~1M rows per table per run
 
-function messageLogsEnabled() {
-    return String(process.env.LOG_RETENTION_PRUNE_MESSAGELOGS || '').toLowerCase() === 'true';
-}
-
 // Each policy names the MODEL (to resolve the real table name) + its date column + retention days.
 function buildPolicies() {
     return [
@@ -30,8 +24,6 @@ function buildPolicies() {
         { model: 'ApiUsageLog', dateColumn: 'createdAt', days: DEFAULT_DAYS, enabled: true },
         { model: 'FlowExecutionLog', dateColumn: 'createdAt', days: DEFAULT_DAYS, enabled: true },
         { model: 'VcardViewLog', dateColumn: 'viewedAt', days: DEFAULT_DAYS, enabled: true },
-        // Billing/legal-sensitive + biggest table — opt-in, never shorter than 180 days.
-        { model: 'MessageLog', dateColumn: 'createdAt', days: Math.max(DEFAULT_DAYS, 180), enabled: messageLogsEnabled() },
     ];
 }
 

@@ -100,10 +100,10 @@ test('deletion keeps delivery logs but strips their content, and keeps the campa
     const due = user({ id: 'owner3', deletionScheduledFor: new Date(Date.now() - 1000) });
     mockUsers.push(due);
     await AccountDeletion.runDueDeletions();
-    const strip = mockQueries.findIndex((q) => q.startsWith('UPDATE "MessageLogs" SET "inboxPayload" = NULL'));
+    const strip = mockQueries.findIndex((q) => q.startsWith('UPDATE "OutboundMessages" SET "inboxPayload" = NULL'));
     expect(strip).toBeGreaterThanOrEqual(0);
     expect(mockQueries.some((q) => q.startsWith('UPDATE "Messages" SET "targetConfig"'))).toBe(true);
-    expect(mockQueries.some((q) => q.startsWith('DELETE FROM "MessageLogs"') || q.startsWith('DELETE FROM "Messages"'))).toBe(false);
+    expect(mockQueries.some((q) => q.startsWith('DELETE FROM "Messages"'))).toBe(false);
 });
 
 test('kept delivery logs are purged only for accounts deleted more than 180 days ago', async () => {
@@ -116,7 +116,7 @@ test('kept delivery logs are purged only for accounts deleted more than 180 days
     const n = await AccountDeletion.purgeExpiredLogs();
     expect(n).toBe(1);
     expect(AccountDeletion.LOG_RETENTION_DAYS).toBe(180);
-    expect(mockQueries.filter((q) => q.startsWith('DELETE FROM "MessageLogs"'))).toHaveLength(1);
+    expect(mockQueries.some((q) => q.includes('MessageLogs'))).toBe(false);
     expect(mockQueries.filter((q) => q.startsWith('DELETE FROM "Messages"'))).toHaveLength(1);
 });
 

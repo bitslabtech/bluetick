@@ -59,7 +59,7 @@ const SOURCES = {
     external:             { group: 'external', label: 'Sent outside Onedash', external: true }
 };
 
-// Sources used by rows copied from the old tables (MessageBilling / ChatMessage / MessageLog).
+// Sources used by rows copied from the old tables (MessageBilling / ChatMessage).
 const LEGACY_SOURCE_MAP = {
     system: 'platform_message', test: 'gateway_test', ads: 'ctwa_retarget'
 };

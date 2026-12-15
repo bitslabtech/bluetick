@@ -5,7 +5,6 @@ const OutboundMessage = require('../models/OutboundMessage');
 const { Op } = require('sequelize');
 const pLimit = require('p-limit');
 const Message = require('../models/Message');
-const MessageLog = require('../models/MessageLog');
 const logActivity = require('../utils/logger');
 const Contact = require('../models/Contact');
 const Template = require('../models/Template');
@@ -226,7 +225,7 @@ router.get('/:id', async (req, res) => {
         const requestStartedAt = Date.now(); // the page's first "since" for live updates
         const message = await Message.findOne({
             where: { id: req.params.id, userId: req.user.id },
-            attributes: { exclude: ['logs'] }, // old JSON column; the response's logs come from MessageLogs below
+            attributes: { exclude: ['logs'] }, // old JSON column; the response's logs come from the outbound ledger below
             include: [{ model: Template }]
         });
         if (!message) return res.status(404).json({ error: 'Campaign not found' });
@@ -351,10 +350,8 @@ router.delete('/:id', async (req, res) => {
         const message = await Message.findOne({ where: { id: req.params.id, userId: req.user.id } });
         if (!message) return res.status(404).json({ error: 'Campaign not found' });
 
-        // Delete associated logs first. The outbound ledger rows are kept, so the messages still
-        // count in dashboard totals, usage and the plan limit (deleting a campaign never gives quota back).
-        await MessageLog.destroy({ where: { campaignId: message.id } });
-
+        // The outbound ledger rows are kept, so the messages still count in dashboard totals, usage
+        // and the plan limit (deleting a campaign never gives quota back).
         // Delete campaign
         await message.destroy();
 

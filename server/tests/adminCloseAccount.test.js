@@ -15,7 +15,7 @@ jest.mock('../utils/logger', () => jest.fn(async () => {}));
 jest.mock('../utils/cookieHelper', () => ({ setAuthCookies: () => {}, clearAuthCookies: () => {} }));
 jest.mock('../models/User', () => ({ findByPk: jest.fn(), findOne: jest.fn(async () => null) }));
 jest.mock('../models/SystemConfig', () => ({ getCachedConfig: jest.fn(async () => ({ settings: {} })) }));
-for (const m of ['Plan', 'MessageLog', 'ChatMessage', 'Contact', 'Transaction', 'SystemNotification', 'AiTokenLog', 'Message', 'Vcard', 'WaStore', 'ReferralReward']) {
+for (const m of ['Plan', 'ChatMessage', 'Contact', 'Transaction', 'SystemNotification', 'AiTokenLog', 'Message', 'Vcard', 'WaStore', 'ReferralReward']) {
     jest.mock(`../models/${m}`, () => ({}));
 }
 jest.mock('../models/ActivityLog', () => ({ create: jest.fn(async () => {}) }));
