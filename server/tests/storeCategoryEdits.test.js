@@ -1,13 +1,14 @@
 /**
  * Stage 3: the owner edits a converted store's categories by id. A rename keeps the id and slug
  * and keeps the old name for old links. The store's own name fields (categories, categoryImages,
- * hiddenCategories, categoryDetails, subcategories, featuredCategories) are retired (database
- * plan, step 3 of retiring them): an edit here never writes them any more, so they are left at
- * whatever they said before the store was converted. The saved links that still use a name as
- * their key (homepageCollections, collectionProducts, megaMenu) are not retired and are still
- * rewritten. A product's categoryId / subCategoryIds are still relinked (a dropped or merged
- * category still has to clear or move them); its own category / subCategories text is retired
- * too and is never written. Models are stubbed in memory; no database.
+ * hiddenCategories, categoryDetails, subcategories) are retired (database plan, step 3 of
+ * retiring them): an edit here never writes them any more, so they are left at whatever they
+ * said before the store was converted. The saved lists that still use a name as their key
+ * (featuredCategories, homepageCollections, collectionProducts, megaMenu) are not retired --
+ * they have no row of their own to be read back from -- and are still rewritten. A product's
+ * categoryId / subCategoryIds are still relinked (a dropped or merged category still has to
+ * clear or move them); its own category / subCategories text is retired too and is never
+ * written. Models are stubbed in memory; no database.
  */
 const mockDb = { stores: [], products: [], categories: [] };
 let mockSeq = 0;
@@ -111,8 +112,9 @@ describe('rename', () => {
         expect(store().categoryImages).toEqual({ Honey: '/h.png' });
         expect(store().categoryDetails).toEqual({ Honey: { description: 'Sweet', metaTitle: '', metaDesc: '' } });
         expect(Object.keys(store().subcategories)).toEqual(['Honey']);
-        expect(store().featuredCategories).toEqual(['Honey', 'Jam']);
-        // homepageCollections, collectionProducts and megaMenu are not retired: still rewritten
+        // featuredCategories, homepageCollections, collectionProducts and megaMenu are not
+        // retired (no row of their own to read back from): still rewritten
+        expect(store().featuredCategories).toEqual(['Pure Honey', 'Jam']);
         expect(store().homepageCollections).toEqual(['Pure Honey']);
         expect(store().collectionProducts).toEqual({ 'Pure Honey': ['p1'] });
 
@@ -220,11 +222,12 @@ describe('add, hide, reorder, delete', () => {
         expect(product('p1')).toMatchObject({ category: 'Honey', categoryId: null, subCategories: ['Raw'], subCategoryIds: [] });
         expect(product('p2')).toMatchObject({ category: 'honey', categoryId: null });
         expect(product('p3')).toMatchObject({ category: 'Jam', categoryId: row('Jam').id });
-        // categories, subcategories and featuredCategories are retired: left as they were
+        // categories and subcategories are retired: left as they were
         expect(store().categories).toEqual(['Honey', 'Jam']);
         expect(store().subcategories).toEqual({ Honey: [{ name: 'Raw', image: '', description: '', metaTitle: '', metaDesc: '' }] });
-        expect(store().featuredCategories).toEqual(['Honey', 'Jam']);
-        // homepageCollections and collectionProducts are not retired: still rewritten
+        // featuredCategories, homepageCollections and collectionProducts are not retired: a
+        // dropped category is removed from them, same as any other rewrite
+        expect(store().featuredCategories).toEqual(['Jam']);
         expect(store().homepageCollections).toEqual([]);
         expect(store().collectionProducts).toEqual({});
     });
