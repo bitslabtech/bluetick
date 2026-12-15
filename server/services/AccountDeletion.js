@@ -176,11 +176,16 @@ async function purgeUser(user) {
     user.deletedAt = new Date();
     user.deletionScheduledFor = null;
     user.password = '$DELETED$' + crypto.randomBytes(32).toString('hex');
-    user.fbAccessToken = null;
     user.metaAdsToken = null;
     user.inviteToken = null;
     user.referralCode = null;
     await user.save();
+    // The WhatsApp connection goes with the account: sign-up token, WABA, number, status (and so the account row)
+    try {
+        const wa = require('./whatsappAccounts');
+        await wa.disconnect(user.id);
+        await wa.clearManualKeys(user.id);
+    } catch (e) { console.error('[AccountDeletion] Could not clear the WhatsApp connection of', user.id, '-', e.message); }
     try { require('../socket').disconnectUser(user.id); } catch (e) { /* live connections end on their own */ }
 }
 

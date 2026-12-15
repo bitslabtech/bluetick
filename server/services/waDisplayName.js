@@ -4,31 +4,27 @@
  * Needs the "phone_number_name_update" field subscribed in the Meta app dashboard.
  */
 const User = require('../models/User');
-const Settings = require('../models/Settings');
 const SystemNotification = require('../models/SystemNotification');
 const { getIo } = require('../socket');
 const { registerPhone, digits } = require('../utils/waRegistration');
 const { fetchPhoneDetails, phoneDetailsPatch } = require('../utils/waPhoneStatus');
-const { statusOf, saveStatus } = require('./whatsappAccounts');
+const { statusOf, saveStatus, accountsOfWaba } = require('./whatsappAccounts');
 
 /**
  * The account whose connected number the webhook is about. The payload carries only the WhatsApp
  * account id and the phone number, so no match means we do nothing rather than guess.
  */
 async function findAccount(wabaId, displayPhone) {
-    const bySettings = await Settings.findAll({ where: { metaBusinessAccountId: wabaId } });
-    const byUser = await User.findAll({ where: { wabaId } });
-    const ids = [...new Set([...bySettings.map(s => s.userId), ...byUser.map(u => u.id)])];
+    const rows = await accountsOfWaba(wabaId);
 
-    for (const id of ids) {
-        const user = await User.findByPk(id);
+    for (const row of rows) {
+        const user = await User.findByPk(row.ownerId);
         if (!user) continue;
-        const settings = bySettings.find(s => s.userId === id) || await Settings.findOne({ where: { userId: id } });
-        const phoneNumberId = user.metaPhoneNumberId || settings?.metaPhoneNumberId;
-        const accessToken = user.fbAccessToken || settings?.metaAccessToken;
+        const phoneNumberId = row.phoneNumberId;
+        const accessToken = row.accessToken;
         if (!phoneNumberId || !accessToken) continue;
 
-        let number = user.metaDisplayPhoneNumber;
+        let number = row.displayPhoneNumber;
         if (!number) {
             number = (await fetchPhoneDetails(phoneNumberId, accessToken).catch(() => null))?.display_phone_number;
         }

@@ -12,6 +12,7 @@ jest.mock('../config/database', () => ({ sequelize: { transaction: jest.fn(async
 
 const axios = require('axios');
 const Settings = require('../models/Settings');
+const WhatsappAccount = require('../models/WhatsappAccount');
 const WaUsageDaily = require('../models/WaUsageDaily');
 const SystemConfig = require('../models/SystemConfig');
 const { syncRange, getUsageSummary } = require('../utils/waUsage');
@@ -27,7 +28,7 @@ beforeEach(() => {
 });
 
 test('falls back to VOLUME when COST is refused', async () => {
-    Settings.findOne.mockResolvedValue({ metaAccessToken: 't', metaBusinessAccountId: 'waba-1' });
+    WhatsappAccount.findOne.mockResolvedValue({ accessToken: 't', wabaId: 'waba-1', phoneNumberId: null }); // a WABA without a number (Phase 5a)
     axios.get.mockImplementation(async (url, { params }) => {
         if (params.fields === 'currency') return { data: { currency: 'INR' } };
         if (params.fields.includes('"COST"')) throw denied();
@@ -48,7 +49,7 @@ test('falls back to VOLUME when COST is refused', async () => {
 });
 
 test('other Meta errors still fail the sync with the real message', async () => {
-    Settings.findOne.mockResolvedValue({ metaAccessToken: 't', metaBusinessAccountId: 'waba-2' });
+    WhatsappAccount.findOne.mockResolvedValue({ accessToken: 't', wabaId: 'waba-2', phoneNumberId: null }); // a WABA without a number (Phase 5a)
     axios.get.mockImplementation(async (url, { params }) => {
         if (params.fields === 'currency') return { data: {} };
         throw Object.assign(new Error('400'), { response: { data: { error: { code: 100, message: 'Invalid parameter' } } } });
@@ -60,7 +61,7 @@ test('other Meta errors still fail the sync with the real message', async () => 
 });
 
 test('estimates spend from the Superadmin rate card plus GST, using Meta\'s own free/paid split', async () => {
-    Settings.findOne.mockResolvedValue({ metaAccessToken: 't', metaBusinessAccountId: 'waba-3' });
+    WhatsappAccount.findOne.mockResolvedValue({ accessToken: 't', wabaId: 'waba-3', phoneNumberId: null }); // a WABA without a number (Phase 5a)
     axios.get.mockImplementation(async (url, { params }) => {
         if (params.fields === 'currency') return { data: { currency: 'INR' } };
         if (params.fields.includes('"COST"')) throw denied();
@@ -97,7 +98,7 @@ test('estimates spend from the Superadmin rate card plus GST, using Meta\'s own 
 
 test('never asks Meta for days older than its 1-year window', async () => {
     const { ymd, MAX_RANGE_DAYS } = require('../utils/waUsage');
-    Settings.findOne.mockResolvedValue({ metaAccessToken: 't', metaBusinessAccountId: 'waba-4' });
+    WhatsappAccount.findOne.mockResolvedValue({ accessToken: 't', wabaId: 'waba-4', phoneNumberId: null }); // a WABA without a number (Phase 5a)
     axios.get.mockImplementation(async (url, { params }) => {
         if (params.fields === 'currency') return { data: { currency: 'INR' } };
         return { data: { pricing_analytics: { data: [] } } };
@@ -127,7 +128,7 @@ const volumeOnly = (points) => axios.get.mockImplementation(async (url, { params
 });
 
 test('1,500 inbox replies in a month: 1,000 free (Meta\'s free tier) and 500 charged', async () => {
-    Settings.findOne.mockResolvedValue({ metaAccessToken: 't', metaBusinessAccountId: 'waba-5' });
+    WhatsappAccount.findOne.mockResolvedValue({ accessToken: 't', wabaId: 'waba-5', phoneNumberId: null }); // a WABA without a number (Phase 5a)
     volumeOnly([]);
     rateCard();
     const rows = [
@@ -143,7 +144,7 @@ test('1,500 inbox replies in a month: 1,000 free (Meta\'s free tier) and 500 cha
 });
 
 test('a Meta day returned by two requests is counted once; a day starting before the window is left out', async () => {
-    Settings.findOne.mockResolvedValue({ metaAccessToken: 't', metaBusinessAccountId: 'waba-6' });
+    WhatsappAccount.findOne.mockResolvedValue({ accessToken: 't', wabaId: 'waba-6', phoneNumberId: null }); // a WABA without a number (Phase 5a)
     const at7 = (d) => Date.UTC(2026, 10, d, 7) / 1000; // Meta's days start 07:00 UTC (midnight Pacific)
     const pt = (d, volume) => ({ start: at7(d), end: at7(d + 1), pricing_category: 'MARKETING', pricing_type: 'REGULAR', country: 'IN', volume });
     volumeOnly([pt(0, 9), pt(30, 50)]); // every 30-day request also returns the day that spans the boundary
@@ -154,7 +155,7 @@ test('a Meta day returned by two requests is counted once; a day starting before
 });
 
 test('only the connected number is kept, and rows record the WhatsApp account and number', async () => {
-    Settings.findOne.mockResolvedValue({ userId: 'u7', metaAccessToken: 't', metaBusinessAccountId: 'waba-7', metaPhoneNumberId: 'pn-7' });
+    WhatsappAccount.findOne.mockResolvedValue({ ownerId: 'u7', source: 'settings', accessToken: 't', wabaId: 'waba-7', phoneNumberId: 'pn-7' });
     const p = (phone, volume) => ({ start: Date.UTC(2026, 10, 3) / 1000, pricing_category: 'UTILITY', pricing_type: 'REGULAR', country: 'IN', phone_number: phone, volume });
     volumeOnly([p('919876543210', 4), p('919999999999', 70)]);
     await syncRange('u7', '2026-11-01', '2026-11-05');
@@ -167,7 +168,7 @@ test('only the connected number is kept, and rows record the WhatsApp account an
 
 test('the window is replaced inside one locked transaction', async () => {
     const { sequelize } = require('../config/database');
-    Settings.findOne.mockResolvedValue({ metaAccessToken: 't', metaBusinessAccountId: 'waba-8' });
+    WhatsappAccount.findOne.mockResolvedValue({ accessToken: 't', wabaId: 'waba-8', phoneNumberId: null }); // a WABA without a number (Phase 5a)
     volumeOnly([{ start: Date.UTC(2026, 10, 3) / 1000, pricing_category: 'UTILITY', pricing_type: 'REGULAR', country: 'IN', volume: 1 }]);
     await syncRange('u8', '2026-11-01', '2026-11-05');
     expect(sequelize.query).toHaveBeenCalledWith(expect.stringContaining('pg_advisory_xact_lock'), expect.objectContaining({ transaction: { id: 'tx' } }));
@@ -177,7 +178,7 @@ test('the window is replaced inside one locked transaction', async () => {
 
 test('by-feature counts use the same hours as Meta\'s days', async () => {
     const metrics = require('../services/outbound/metrics');
-    Settings.findOne.mockResolvedValue({ metaAccessToken: 't', metaBusinessAccountId: 'waba-9' });
+    WhatsappAccount.findOne.mockResolvedValue({ accessToken: 't', wabaId: 'waba-9', phoneNumberId: null }); // a WABA without a number (Phase 5a)
     volumeOnly([]);
     SystemConfig.getConfig.mockResolvedValue({ settings: {} });
     WaUsageDaily.findAll.mockResolvedValue([
