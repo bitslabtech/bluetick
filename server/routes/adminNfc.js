@@ -133,7 +133,8 @@ router.delete('/cards/:id', async (req, res) => {
 router.get('/orders', async (req, res) => {
     try {
         const orders = await NfcOrder.findAll({
-            include: [{ model: User, as: 'user', attributes: ['id', 'name', 'email', 'phoneNumber'] }],
+            // Users has no "phoneNumber" column (it is "phone"): asking for it made this list answer 500. Same field name in the reply.
+            include: [{ model: User, as: 'user', attributes: ['id', 'name', 'email', ['phone', 'phoneNumber']] }],
             order: [['createdAt', 'DESC']]
         });
         res.json(orders);

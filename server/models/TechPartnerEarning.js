@@ -1,5 +1,6 @@
 const { DataTypes } = require('sequelize');
 const { sequelize } = require('../config/database');
+const { moneyType } = require('./moneyType');
 
 /**
  * TechPartnerEarning
@@ -29,17 +30,17 @@ const TechPartnerEarning = sequelize.define('TechPartnerEarning', {
         allowNull: false
     },
     planPrice: {
-        type: DataTypes.FLOAT,
+        ...moneyType('planPrice'),
         allowNull: false,
         comment: 'Full plan price at time of purchase (currency units)'
     },
     commissionRate: {
-        type: DataTypes.FLOAT,
+        ...moneyType('commissionRate'),
         defaultValue: 20,
         comment: 'Commission percentage applied (e.g. 20 = 20%)'
     },
     commissionAmount: {
-        type: DataTypes.FLOAT,
+        ...moneyType('commissionAmount'),
         allowNull: false,
         comment: 'Actual commission in currency units = planPrice * commissionRate / 100'
     },

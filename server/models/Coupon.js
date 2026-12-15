@@ -1,5 +1,6 @@
 const { DataTypes } = require('sequelize');
 const { sequelize } = require('../config/database');
+const { moneyType } = require('./moneyType');
 
 const Coupon = sequelize.define('Coupon', {
     id: {
@@ -21,7 +22,7 @@ const Coupon = sequelize.define('Coupon', {
         defaultValue: 'percentage'
     },
     discountValue: {
-        type: DataTypes.FLOAT,
+        ...moneyType('discountValue'),
         allowNull: false,
         validate: {
             min: 0
@@ -83,7 +84,7 @@ const Coupon = sequelize.define('Coupon', {
 
     // Purchase Value Restriction
     minPurchaseAmount: {
-        type: DataTypes.FLOAT,
+        ...moneyType('minPurchaseAmount'),
         defaultValue: 0,
         comment: 'Minimum plan price required to apply this coupon'
     },
@@ -106,7 +107,7 @@ const Coupon = sequelize.define('Coupon', {
 
     // Maximum Discount Cap (for percentage discounts)
     maxDiscountCap: {
-        type: DataTypes.FLOAT,
+        ...moneyType('maxDiscountCap'),
         defaultValue: 0,
         comment: 'Maximum absolute amount that can be discounted (0 means no limit)'
     },

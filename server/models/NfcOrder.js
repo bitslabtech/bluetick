@@ -1,5 +1,6 @@
 const { DataTypes } = require('sequelize');
 const { sequelize } = require('../config/database');
+const { moneyType } = require('./moneyType');
 const User = require('./User');
 
 const NfcOrder = sequelize.define('NfcOrder', {
@@ -37,7 +38,7 @@ const NfcOrder = sequelize.define('NfcOrder', {
         allowNull: true
     },
     amount: { 
-        type: DataTypes.FLOAT,
+        ...moneyType('amount'),
         defaultValue: 0
     },
     paymentStatus: { 

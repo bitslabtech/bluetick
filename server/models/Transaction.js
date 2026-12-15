@@ -1,5 +1,6 @@
 const { DataTypes } = require('sequelize');
 const { sequelize } = require('../config/database');
+const { moneyType } = require('./moneyType');
 const User = require('./User'); // Import User for association if needed later
 
 const Transaction = sequelize.define('Transaction', {
@@ -13,7 +14,7 @@ const Transaction = sequelize.define('Transaction', {
         allowNull: false
     },
     amount: {
-        type: DataTypes.FLOAT,
+        ...moneyType('amount'),
         allowNull: false
     },
     currency: {
@@ -63,7 +64,7 @@ const Transaction = sequelize.define('Transaction', {
         allowNull: true
     },
     discountApplied: {
-        type: DataTypes.FLOAT,
+        ...moneyType('discountApplied'),
         defaultValue: 0
     },
     // ── Identity Snapshot ──────────────────────────────────────────────
@@ -112,7 +113,7 @@ const Transaction = sequelize.define('Transaction', {
         comment: "Billing interval selected by user: 'month', 'half-year', 'year', or null for lifetime/one-time"
     },
     upgradeCredit: {
-        type: DataTypes.FLOAT,
+        ...moneyType('upgradeCredit'),
         allowNull: true,
         defaultValue: 0,
         comment: 'Pro-rated credit deducted from price when user upgrades from an existing active plan'

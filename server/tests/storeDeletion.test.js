@@ -48,6 +48,8 @@ test('the warning counts what the store holds', async () => {
 test('every store table in the expected schema is covered', () => {
     const fs = require('fs');
     const schema = fs.readFileSync(require('path').join(__dirname, '..', 'migrations', 'expected-schema.txt'), 'utf8');
-    const withStoreId = [...schema.matchAll(/^column (\w+)\.storeId /gm)].map((m) => m[1]).sort();
+    // A table whose storeId foreign key is ON DELETE CASCADE (WaStoreCounters) goes with the store row by itself
+    const cascades = new Set([...schema.matchAll(/^constraint (\w+): f FOREIGN KEY \("storeId"\) REFERENCES "WaStores"\(id\) .*ON DELETE CASCADE/gm)].map((m) => m[1]));
+    const withStoreId = [...schema.matchAll(/^column (\w+)\.storeId /gm)].map((m) => m[1]).filter((t) => !cascades.has(t)).sort();
     expect([...STORE_TABLES].sort()).toEqual(withStoreId);
 });

@@ -61,7 +61,7 @@ describe('every writer of these fields on a MessageLog also writes the ledger ro
         expect(read('services/outbound/status.js')).toMatch(/patch\.metaTimestamp = statusUpdate\.timestamp/);
         const wh = read('routes/webhook.js');
         expect(wh).toMatch(/\{ wamid: metaMessageId \}, \{ retryCount: nextRetryCount, retryAfter \}/);
-        expect(wh).toMatch(/\{ wamid: outboundContextId \}, \{ clickedButton: messageBody \}/);
+        expect(wh).toMatch(/clickedButton: messageBody,/); // saved by inferReadFromReply -> recipientExtras.addClick (migration 0011)
     });
     test('retry processor: carries the retry fields onto the new ledger row in every outcome', () => {
         const src = read('utils/retryProcessor.js');

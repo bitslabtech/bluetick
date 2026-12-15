@@ -1,5 +1,6 @@
 const { DataTypes } = require('sequelize');
 const { sequelize } = require('../config/database');
+const { moneyType } = require('./moneyType');
 const { encryptedAttribute, encryptedJsonAttribute, encryptSecret, decryptSecret, hasEncryptionKey } = require('../utils/secretBox');
 const { encrypt: legacyEncrypt } = require('../utils/encryption');
 
@@ -159,7 +160,7 @@ const User = sequelize.define('User', {
         comment: 'none = not applied, pending = awaiting review, approved = active partner, rejected = denied'
     },
     techPartnerBalance: {
-        type: DataTypes.FLOAT,
+        ...moneyType('techPartnerBalance'),
         defaultValue: 0,
         comment: 'Accumulated but unpaid commission balance in base currency'
     },
