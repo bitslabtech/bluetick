@@ -249,7 +249,8 @@ export default function CampaignDetails() {
             since = d.serverTime;
             status = (d.status || '').toLowerCase();
             (d.chart || []).forEach(([st, sec, key]) => { if (st) chart.set(key, [st, sec]); else chart.delete(key); });
-            (d.logs || []).forEach(l => logsById.set(l.id, normalizeLog(l, l.createdAt)));
+            // A message sent again after a frequency-cap failure is a new row; the old attempt comes as RETRIED and is dropped
+            (d.logs || []).forEach(l => { if (String(l.status).toUpperCase() === 'RETRIED') logsById.delete(l.id); else logsById.set(l.id, normalizeLog(l, l.createdAt)); });
             const changedLogs = (d.logs || []).length > 0;
             setCampaign(prev => {
                 if (!prev) return prev;

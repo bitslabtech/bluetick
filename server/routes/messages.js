@@ -54,14 +54,8 @@ router.post('/send', async (req, res) => {
 
         // --- RETARGETING OVERRIDE ---
         if (retargetCampaignId && retargetStatus) {
-            const whereClause = { campaignId: retargetCampaignId };
-            if (retargetStatus !== 'ALL') {
-                whereClause.status = retargetStatus;
-            }
-            if (retargetLogIds && Array.isArray(retargetLogIds)) {
-                whereClause.id = { [Op.in]: retargetLogIds };
-            }
-            const logs = await MessageLog.findAll({ where: whereClause, attributes: ['contactId', 'phone'] });
+            // The campaign's recipients from the outbound ledger (Phase 5e.2)
+            const logs = await require('../services/outbound/recipients').forRetarget(retargetCampaignId, retargetStatus, retargetLogIds);
             
             const targetContactIds = logs.map(l => l.contactId).filter(Boolean);
             const targetPhones = logs.filter(l => !l.contactId).map(l => ({ name: 'Retargeted', phone: l.phone }));
@@ -190,6 +184,7 @@ router.get('/:id/live', async (req, res) => {
         // Overlap a little so a write that committed just after the last call is not missed
         const since = new Date(sinceMs - 3000);
 
+        const recipients = require('../services/outbound/recipients');
         const [changed, logs] = await Promise.all([
             OutboundMessage.findAll({
                 where: { campaignId: message.id, updatedAt: { [Op.gt]: since } },
@@ -197,12 +192,7 @@ router.get('/:id/live', async (req, res) => {
                 limit: LIVE_MAX_ROWS + 1,
                 raw: true
             }),
-            MessageLog.findAll({
-                where: { campaignId: message.id, updatedAt: { [Op.gt]: since } },
-                attributes: { exclude: ['inboxPayload'] }, // the rendered inbox card: never shown here
-                order: [['createdAt', 'DESC']],
-                limit: LIVE_MAX_ROWS + 1
-            })
+            recipients.changedSince(message.id, since, LIVE_MAX_ROWS + 1) // from the ledger (Phase 5e.2)
         ]);
         if (changed.length > LIVE_MAX_ROWS || logs.length > LIVE_MAX_ROWS) return res.json({ ...out, reload: true });
 
@@ -221,7 +211,7 @@ router.get('/:id/live', async (req, res) => {
             ? await Contact.findAll({ where: { id: contactIds }, attributes: ['id', 'name'], raw: true })
             : [];
         const names = Object.fromEntries(contacts.map(c => [c.id, c.name]));
-        out.logs = logs.map(l => ({ ...l.toJSON(), name: names[l.contactId] || 'Unknown / Manual' }));
+        out.logs = logs.map(l => ({ ...l, name: names[l.contactId] || 'Unknown / Manual' }));
 
         res.json(out);
     } catch (err) {
@@ -251,13 +241,8 @@ router.get('/:id', async (req, res) => {
         const limit = parseInt(req.query.limit) || 1000;
         const offset = (page - 1) * limit;
 
-        const { count: totalLogs, rows: logs } = await MessageLog.findAndCountAll({
-            where: { campaignId: message.id },
-            attributes: { exclude: ['inboxPayload'] }, // the rendered inbox card (large): the page never shows it
-            order: [['createdAt', 'DESC']],
-            limit,
-            offset
-        });
+        // The recipients, from the outbound ledger in the old MessageLog shape (Phase 5e.2)
+        const { count: totalLogs, rows: logs } = await require('../services/outbound/recipients').listPage(message.id, { limit, offset });
 
         const contactIds = logs.map(l => l.contactId).filter(id => id);
         const contacts = await Contact.findAll({
@@ -268,11 +253,7 @@ router.get('/:id', async (req, res) => {
         const contactMap = {};
         contacts.forEach(c => contactMap[c.id] = c.name);
 
-        const logsWithNames = logs.map(l => {
-            const jsonLog = l.toJSON();
-            jsonLog.name = contactMap[l.contactId] || 'Unknown / Manual';
-            return jsonLog;
-        });
+        const logsWithNames = logs.map(l => ({ ...l, name: contactMap[l.contactId] || 'Unknown / Manual' }));
 
         const responseHelper = message.toJSON();
         responseHelper.logs = logsWithNames;

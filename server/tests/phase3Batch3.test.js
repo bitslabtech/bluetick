@@ -11,8 +11,7 @@ describe('quotaUsageFor', () => {
         jest.resetModules();
         const grouped = (rows) => ({ findAll: jest.fn(async () => rows) });
         models = {
-            Message: {},
-            MessageLog: grouped([{ userId: 'a', n: '12' }]),
+            OutboundMessage: grouped([{ ownerId: 'a', n: '12' }]),
             Contact: grouped([{ userId: 'a', n: '30' }, { userId: 'b', n: '2' }]),
             Template: grouped([{ userId: 'b', n: '4' }]),
             QuickReply: grouped([]),
@@ -32,13 +31,13 @@ describe('quotaUsageFor', () => {
         expect(u.get('a')).toMatchObject({ messages: 12, contacts: 30, templates: 0, tags: 7, flows: 1, teamMembers: 3, storageBytes: 0 });
         expect(u.get('b')).toMatchObject({ messages: 0, contacts: 2, templates: 4, storageBytes: 1048576 });
         expect(u.get('c')).toMatchObject({ messages: 0, contacts: 0, groups: 0, quickReplies: 0 });
-        for (const name of ['MessageLog', 'Contact', 'Template', 'QuickReply', 'Label', 'Group', 'Flow', 'User', 'MediaFile']) {
+        for (const name of ['OutboundMessage', 'Contact', 'Template', 'QuickReply', 'Label', 'Group', 'Flow', 'User', 'MediaFile']) {
             expect(models[name].findAll).toHaveBeenCalledTimes(1);
         }
-        const msgQuery = models.MessageLog.findAll.mock.calls[0][0];
+        const msgQuery = models.OutboundMessage.findAll.mock.calls[0][0];
         expect(msgQuery.where.createdAt).toBeDefined();
-        const byUser = msgQuery.include[0].where.userId;
-        expect(Object.getOwnPropertySymbols(byUser).map((k) => byUser[k])[0]).toEqual(['a', 'b', 'c']); // de-duplicated
+        const byOwner = msgQuery.where.ownerId;
+        expect(Object.getOwnPropertySymbols(byOwner).map((k) => byOwner[k])[0]).toEqual(['a', 'b', 'c']); // de-duplicated
     });
 
     test('no accounts, no queries', async () => {

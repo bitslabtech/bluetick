@@ -19,7 +19,10 @@ test('campaign list, details and live updates leave out what the screens never s
     const src = read('routes/messages.js');
     expect(src).toMatch(/attributes: \{ exclude: \['targetConfig', 'logs'\] \}/);
     expect(src).toMatch(/\{ model: Template, attributes: \['id', 'name', 'language', 'category'\] \}/);
-    expect(src.match(/attributes: \{ exclude: \['inboxPayload'\] \}/g)).toHaveLength(2);
+    // the recipient list and live feed come from the ledger, whose default scope leaves the inbox card out (Phase 5e.2)
+    expect(src).toMatch(/recipients'\)\.listPage\(message\.id/);
+    expect(src).toMatch(/recipients\.changedSince\(message\.id/);
+    expect(read('models/OutboundMessage.js')).toMatch(/defaultScope: \{ attributes: \{ exclude: \['inboxPayload'\] \} \}/);
     expect(src).not.toMatch(/const \{ count, rows: messages \} = await Message\.findAndCountAll/);
 });
 

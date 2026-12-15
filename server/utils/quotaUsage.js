@@ -4,7 +4,7 @@
  * one account at a time, every 10 minutes. Now: one grouped query per table for all the accounts.
  *
  * The figures are exactly the ones the job counted before:
- *  - messages: campaign MessageLogs created this month (startOfMonth..endOfMonth) that did not fail;
+ *  - messages: campaign messages in the outbound ledger created this month (startOfMonth..endOfMonth) that did not fail;
  *  - contacts, templates, quick replies, labels (tags), groups, flows: rows owned by the account;
  *  - team members: users whose parentUserId is the account, not deleted;
  *  - storage: bytes of store and vCard files (utils/mediaQuota.js).
@@ -24,8 +24,7 @@ async function quotaUsageFor(userIds, { startOfMonth, endOfMonth }) {
     for (const id of ids) usage.set(id, Object.fromEntries(FIELDS.map((f) => [f, 0])));
     if (!ids.length) return usage;
 
-    const Message = require('../models/Message');
-    const MessageLog = require('../models/MessageLog');
+    const OutboundMessage = require('../models/OutboundMessage');
     const Contact = require('../models/Contact');
     const Template = require('../models/Template');
     const QuickReply = require('../models/QuickReply');
@@ -49,13 +48,19 @@ async function quotaUsageFor(userIds, { startOfMonth, endOfMonth }) {
         raw: true,
     });
 
-    put('messages', await MessageLog.findAll({
-        attributes: [[col('Message.userId'), 'userId'], [fn('COUNT', col('MessageLog.id')), 'n']],
-        where: { createdAt: { [Op.between]: [startOfMonth, endOfMonth] }, status: { [Op.ne]: 'FAILED' } },
-        include: [{ model: Message, attributes: [], where: { userId: { [Op.in]: ids } } }],
-        group: [col('Message.userId')],
+    // Campaign messages sent this month that did not fail, from the outbound ledger (Phase 5e.2). A message
+    // sent again after a frequency-cap failure counts once: the superseded attempt is 'retried'.
+    put('messages', await OutboundMessage.findAll({
+        attributes: ['ownerId', [fn('COUNT', col('id')), 'n']],
+        where: {
+            ownerId: { [Op.in]: ids },
+            source: { [Op.in]: ['campaign', 'campaign_retry'] },
+            createdAt: { [Op.between]: [startOfMonth, endOfMonth] },
+            status: { [Op.notIn]: ['failed', 'retried', 'queued'] },
+        },
+        group: ['ownerId'],
         raw: true,
-    }));
+    }), 'ownerId');
     put('contacts', await countByOwner(Contact));
     put('templates', await countByOwner(Template));
     put('quickReplies', await countByOwner(QuickReply));

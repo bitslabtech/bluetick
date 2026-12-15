@@ -140,11 +140,8 @@ const processCampaign = async (campaignId, isRecovery = false) => {
         // ── RECOVERY LOGIC ──
         let skipSet = new Set();
         if (isRecovery) {
-            const logs = await MessageLog.findAll({
-                where: { campaignId },
-                attributes: ['phone']
-            });
-            logs.forEach(log => skipSet.add(log.phone));
+            // Numbers this campaign already has a message for, from the outbound ledger (Phase 5e.2)
+            skipSet = await require('../services/outbound/recipients').sentPhones(campaignId);
             console.log(`[RECOVERY] Campaign ${campaignId} already processed ${skipSet.size} contacts. Resuming remaining...`);
         }
 
@@ -155,7 +152,7 @@ const processCampaign = async (campaignId, isRecovery = false) => {
             
             // Skip already processed contacts in recovery mode
             if (isRecovery) {
-                chunk = chunk.filter(c => !skipSet.has(c.phone));
+                chunk = chunk.filter(c => !skipSet.has(String(c.phone).replace(/\D/g, '')));
                 if (chunk.length === 0) continue;
             }
 
