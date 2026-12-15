@@ -1,6 +1,5 @@
 const pLimit = require('p-limit');
 const Message = require('../models/Message');
-const MessageLog = require('../models/MessageLog');
 const Contact = require('../models/Contact');
 const Template = require('../models/Template');
 const Conversation = require('../models/Conversation');
@@ -392,30 +391,6 @@ const processCampaign = async (campaignId, isRecovery = false) => {
                         }
                         // ──────────────────────────────────────────────────────────────────────
 
-                        // Map Meta error codes to clear, user-friendly messages (shown in broadcast history UI)
-                        const getFriendlyError = (code, rawMsg) => {
-                            switch (code) {
-                                case 132012: return 'Template parameter mismatch — variable count/format sent does not match Meta\'s registered template. Check template variables.';
-                                case 131026: return 'Number is not on WhatsApp';
-                                case 131009: return 'Invalid WhatsApp number';
-                                case 131021: return 'Recipient opted out of messages';
-                                case 131051: return 'Message type not supported for this recipient';
-                                case 131008: return 'Required parameter missing';
-                                case 131047: return 'Message failed — recipient not reachable';
-                                case 131031: return 'Business account restricted by Meta';
-                                case 130472: return 'Recipient is in a Meta A/B test — message not sent';
-                                default:     return rawMsg || 'Message delivery failed';
-                            }
-                        };
-
-                        await MessageLog.create({
-                            campaignId: message.id,
-                            contactId: contact.isTemp ? null : contact.id,
-                            phone: contact.phone,
-                            status: 'FAILED',
-                            error: getFriendlyError(metaErrorCode, metaErrorMsg)
-                        });
-
                         // 1a. If the error indicates the number is not on WhatsApp (131026) or invalid (131009),
                         //     mark the contact as 'Not on WhatsApp' in the database so we don't try again.
                         if (!contact.isTemp && contact.id) {
@@ -426,20 +401,10 @@ const processCampaign = async (campaignId, isRecovery = false) => {
                     } else {
                         const sentMessageId = sent.wamid;
 
-                        // 1. Create Log (Analytics). Kept so the inbox payload below updates this row
-                        // directly; before 13 Dec 2026 it was read back by messageId (plan 2.4).
-                        const sentLog = await MessageLog.create({
-                            campaignId: message.id,
-                            contactId: contact.isTemp ? null : contact.id,
-                            phone: contact.phone,
-                            status: 'SENT',
-                            messageId: sentMessageId,
-                            metaTimestamp: Math.floor(Date.now() / 1000).toString()
-                        });
-
-                        // Same recipient fields on the ledger row (Phase 5e.1)
+                        // 1. The recipient is the gateway's ledger row (the MessageLogs row is no longer written, Phase 5e.3);
+                        // Meta's send time goes on it for the list
                         await require('../services/outbound/recipientExtras').mirror(
-                            { outboundId: sent.outboundId, wamid: sentMessageId }, { metaTimestamp: sentLog.metaTimestamp });
+                            { outboundId: sent.outboundId, wamid: sentMessageId }, { metaTimestamp: Math.floor(Date.now() / 1000).toString() });
 
                         // 1b. Flip contact status to 'Active' — Meta accepted the message,
                         //     confirming this is a valid WhatsApp number.
@@ -549,23 +514,19 @@ const processCampaign = async (campaignId, isRecovery = false) => {
                             //   • permanent failure    → no ChatMessage is ever created
                             // This matches industry-standard behaviour (AiSensy, Wati, Interakt).
                             //
-                            // Cache the rich inbox payload on the MessageLog so that webhook.js
+                            // Cache the rich inbox payload on the ledger row so that webhook.js
                             // can reconstruct the full inbox card on first delivery confirmation
                             // without needing to reload the template.
                             try {
-                                const logForCache = sentLog;
-                                if (logForCache) {
-                                    const inboxPayload = JSON.stringify({
-                                        fullBody,
-                                        contactName: contact.name || 'Unknown',
-                                        templateName: template.name,
-                                        templateLanguage: template.language,
-                                        richComponents: richTemplateComponents
-                                    });
-                                    await logForCache.update({ inboxPayload });
-                                    await require('../services/outbound/recipientExtras').mirror(
-                                        { outboundId: sent.outboundId, wamid: sentMessageId }, { inboxPayload });
-                                }
+                                const inboxPayload = JSON.stringify({
+                                    fullBody,
+                                    contactName: contact.name || 'Unknown',
+                                    templateName: template.name,
+                                    templateLanguage: template.language,
+                                    richComponents: richTemplateComponents
+                                });
+                                await require('../services/outbound/recipientExtras').mirror(
+                                    { outboundId: sent.outboundId, wamid: sentMessageId }, { inboxPayload });
                             } catch (cacheErr) {
                                 // Non-fatal — webhook.js will fall back to a minimal card
                                 console.warn('[CAMPAIGN INBOX CACHE] Could not cache inboxPayload:', cacheErr.message);
@@ -578,13 +539,6 @@ const processCampaign = async (campaignId, isRecovery = false) => {
                     }
 
                 } catch (e) {
-                    await MessageLog.create({
-                        campaignId: message.id,
-                        contactId: contact.isTemp ? null : contact.id,
-                        phone: contact.phone,
-                        status: 'FAILED',
-                        error: e.message
-                    });
                     await outbound.recordLocalFailure({
                         ownerId: userId, source: 'campaign', to: contact.phone, reason: e.message,
                         refs: { campaignId: message.id, contactId: contact.isTemp ? null : contact.id }

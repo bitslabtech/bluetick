@@ -1,6 +1,5 @@
 const express = require('express');
 const router = express.Router();
-const MessageLog = require('../models/MessageLog');
 
 // 1. Verify Webhook (GET) - LEGACY ROUTE
 router.get('/', (req, res) => {

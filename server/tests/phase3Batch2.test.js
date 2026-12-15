@@ -60,9 +60,9 @@ describe('webhook: one lookup per event', () => {
         expect(src.match(/User\.findByPk\(/g)).toHaveLength(1);
         expect(src.match(/await getEventSettings\(\)/g).length).toBe(5);
     });
-    test('campaign logs go through the per-event map', () => {
-        expect(src.match(/MessageLog\.findOne\(/g)).toHaveLength(1);
-        expect(src.match(/findLogByMessageId\(/g).length).toBe(5); // 3 status uses + 2 reply-context uses
+    test('campaign messages go through the per-event map, from the ledger (Phase 5e.2b/5e.3)', () => {
+        expect(src).not.toMatch(/MessageLog\./);
+        expect(src.match(/findCampaignMessage\(/g).length).toBe(4); // inbox card, 131049, button click, opt-out count
     });
     test('the inbound limit check uses the sender\'s cached limit', () => {
         expect(src).toMatch(/require\('\.\.\/services\/outbound\/allowance'\)\.getMessageLimit\(userId\)/);
@@ -70,9 +70,8 @@ describe('webhook: one lookup per event', () => {
     });
 });
 
-test('campaign sender updates the log it created', () => {
+test('campaign sender writes the inbox card and Meta time on the ledger row it was given', () => {
     const src = read('utils/campaignProcessor.js');
-    expect(src).toMatch(/const sentLog = await MessageLog\.create\(/);
-    expect(src).toMatch(/const logForCache = sentLog;/);
-    expect(src).not.toMatch(/MessageLog\.findOne\(\{ where: \{ messageId: sentMessageId \} \}\)/);
+    expect(src).not.toMatch(/models\/MessageLog|MessageLog\./);
+    expect(src).toMatch(/mirror\(\s*\{ outboundId: sent\.outboundId, wamid: sentMessageId \}, \{ inboxPayload \}\)/);
 });

@@ -10,7 +10,6 @@ const { pushToWorkspace, senderLabel } = require('../utils/pushNotifications');
 const { recordInboundEvent, runEvent } = require('../services/webhookInbox');
 const Conversation = require('../models/Conversation');
 const ChatMessage = require('../models/ChatMessage');
-const MessageLog = require('../models/MessageLog');
 const Settings = require('../models/Settings');
 const User = require('../models/User');
 const Template = require('../models/Template');
@@ -212,8 +211,7 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
 
         // Loaded once per event and shared by every branch below (plan 7.2 step 4). Before 13 Dec 2026
         // the account's Settings were read up to 4 times per inbound message, the User up to 3 times and
-        // each campaign log up to 3 times per status. Nothing here writes Settings, and a shared
-        // MessageLog instance carries its own updates, so the copies stay current within the event.
+        // each campaign log up to 3 times per status. Nothing here writes Settings.
         let eventSettings = foundSettings;
         const getEventSettings = async () => {
             if (eventSettings === null) eventSettings = await Settings.findOne({ where: { userId } });
@@ -226,15 +224,19 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
             if (eventCreds === undefined) eventCreds = await require('../services/outbound/credentials').resolveSendSettings(userId);
             return eventCreds;
         };
-        const logsByMessageId = new Map();
-        const findLogByMessageId = async (messageId) => {
-            if (!messageId) return null;
-            if (!logsByMessageId.has(messageId)) {
-                logsByMessageId.set(messageId, await MessageLog.findOne({ where: { messageId } }));
+        // A campaign message as the outbound ledger has it (phone, retry count, cached inbox card), once per
+        // message per event (Phase 5e.2b); null when it is not a campaign message
+        const ledgerByWamid = new Map();
+        const findCampaignMessage = async (wamid) => {
+            if (!wamid) return null;
+            if (!ledgerByWamid.has(wamid)) {
+                const row = await require('../models/OutboundMessage').unscoped().findOne({
+                    where: { wamid }, attributes: ['id', 'wamid', 'campaignId', 'toPhone', 'retryCount', 'inboxPayload']
+                });
+                ledgerByWamid.set(wamid, row && row.campaignId ? row : null);
             }
-            return logsByMessageId.get(messageId);
+            return ledgerByWamid.get(wamid);
         };
-
         for (const entry of body.entry) {
             for (const change of entry.changes) {
                 // ─── 0. HANDLE TEMPLATE STATUS UPDATES ───
@@ -483,7 +485,7 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                 const value = change.value;
 
                 // ─── 1. HANDLE STATUS UPDATES (Delivered / Read / Failed) ───
-                // This covers BOTH campaign messages (MessageLog) AND inbox messages (ChatMessage)
+                // This covers BOTH campaign messages (outbound ledger) AND inbox messages (ChatMessage)
                 if (value.statuses && value.statuses.length > 0) {
                     for (const statusUpdate of value.statuses) {
                         const metaMessageId = statusUpdate.id;
@@ -498,28 +500,6 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                         catch (ledgerErr) {
                             console.error('[WEBHOOK] Ledger status update failed:', ledgerErr.message);
                             statusErrors.push(`ledger: ${ledgerErr.message}`);
-                        }
-
-                        // --- Update Campaign MessageLog ---
-                        try {
-                            const log = await findLogByMessageId(metaMessageId);
-                            if (log && !outboundStatus.canMove(log.status, rawStatus)) {
-                                console.log(`[WEBHOOK] MessageLog ${log.id}: ignoring out-of-order ${upperStatus} (already ${log.status})`);
-                            } else if (log) {
-                                console.log(`[WEBHOOK] Found MessageLog (campaign): ${log.id} | Updating status: ${log.status} → ${upperStatus}`);
-                                log.status = upperStatus;
-                                if (statusUpdate.timestamp) log.metaTimestamp = statusUpdate.timestamp;
-                                if (rawStatus === 'failed') {
-                                    log.error = friendlyMetaError(statusUpdate);
-                                }
-                                await log.save();
-                                console.log(`[WEBHOOK] MessageLog updated OK`);
-                            } else {
-                                console.log(`[WEBHOOK] No MessageLog found for messageId: ${metaMessageId}`);
-                            }
-                        } catch (err) {
-                            console.error('[WEBHOOK ERROR] Failed to update MessageLog:', err.message);
-                            statusErrors.push(`campaign log: ${err.message}`);
                         }
 
                         // --- Update/Create Inbox ChatMessage ---
@@ -551,10 +531,10 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                                 // No ChatMessage exists yet — create it now from the cached inboxPayload.
                                 console.log(`[WEBHOOK] No ChatMessage found for ${metaMessageId} and status=delivered. Creating inbox entry (Option A).`);
                                 try {
-                                    const log = await findLogByMessageId(metaMessageId);
+                                    const log = await findCampaignMessage(metaMessageId);
                                     if (log) {
                                         // Find or create the Conversation
-                                        const logPhone = log.phone;
+                                        const logPhone = log.toPhone;
                                         const [conv] = await findOrCreateRow(Conversation, {
                                             where: { phoneNumber: logPhone, userId },
                                             defaults: {
@@ -631,8 +611,8 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                             // 131049 = Per-user marketing frequency cap. Schedule a retry instead of hard-failing.
                             if (errCode === 131049) {
                                 try {
-                                    const log131049 = await findLogByMessageId(metaMessageId);
-                                    if (log131049) {
+                                    const log131049 = await findCampaignMessage(metaMessageId);
+                                            if (log131049) {
                                         const currentRetryCount = log131049.retryCount || 0;
 
                                         // Progressive delay: Retry 1=8h, Retry 2=16h, Retry 3=24h (from retryConfig.js)
@@ -641,13 +621,6 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                                             const retryAfter = new Date(Date.now() + delayHours * 60 * 60 * 1000);
                                             const nextRetryCount = currentRetryCount + 1;
 
-                                            await log131049.update({
-                                                status: 'RETRY_PENDING',
-                                                retryCount: nextRetryCount,
-                                                retryAfter: retryAfter,
-                                                errorCode: 131049,
-                                                error: `Frequency cap hit (131049). Retry ${nextRetryCount}/${MAX_RETRIES} scheduled in ${delayHours}h.`
-                                            });
                                             console.log(`[WEBHOOK 131049] Scheduled retry ${nextRetryCount}/${MAX_RETRIES} for msgId ${metaMessageId} at ${retryAfter.toISOString()} (+${delayHours}h)`);
                                             await outboundStatus.markRetryPending(metaMessageId);
                                             // Same fields on the ledger row (Phase 5e.1)
@@ -659,12 +632,7 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                                             // delivery after a successful retry (retryProcessor.js).
 
                                         } else {
-                                            // All retries exhausted — permanently fail
-                                            await log131049.update({
-                                                status: 'FAILED',
-                                                errorCode: 131049,
-                                                error: `Frequency cap hit (131049). All ${MAX_RETRIES} retries exhausted.`
-                                            });
+                                            // All retries exhausted — the ledger row stays 'failed' (applyStatus above)
                                             console.log(`[WEBHOOK 131049] All retries exhausted for msgId ${metaMessageId}. Marking FAILED permanently.`);
                                         }
                                     }
@@ -871,17 +839,16 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                         });
                         if (outboundContextId && (messageType === 'button' || messageType === 'interactive')) {
                             try {
-                                const outboundLog = await findLogByMessageId(outboundContextId);
-                                if (outboundLog) {
-                                    console.log(`[WEBHOOK] Button click detected for outbound log ${outboundLog.id}. Button: ${messageBody}`);
-                                    outboundLog.status = 'CLICKED';
-                                    outboundLog.clickedButton = messageBody;
-                                    await outboundLog.save();
+                                // The button pressed goes on the campaign message's ledger row (its status became
+                                // 'clicked' in inferReadFromReply above); a message that is not a campaign one has no button to show
+                                const outboundMsg = await findCampaignMessage(outboundContextId);
+                                if (outboundMsg) {
+                                    console.log(`[WEBHOOK] Button click detected for outbound message ${outboundMsg.id}. Button: ${messageBody}`);
                                     await require('../services/outbound/recipientExtras').mirror(
-                                        { wamid: outboundContextId }, { clickedButton: messageBody }); // Phase 5e.1
+                                        { wamid: outboundContextId }, { clickedButton: messageBody });
                                 }
                             } catch (err) {
-                                console.error('[WEBHOOK ERROR] Failed to update MessageLog on button click:', err.message);
+                                console.error('[WEBHOOK ERROR] Failed to save the clicked button:', err.message);
                             }
                         }
 
@@ -1042,11 +1009,11 @@ async function processWhatsAppWebhook(rawBody, paramUserId) {
                                     if (effectiveIsOptOut) {
                                         if (outboundContextId) {
                                             try {
-                                                const outboundLog = await findLogByMessageId(outboundContextId);
-                                                if (outboundLog && outboundLog.campaignId) {
+                                                const outboundMsg = await findCampaignMessage(outboundContextId);
+                                                if (outboundMsg) {
                                                     const Message = require('../models/Message');
-                                                    await Message.increment('optOutCount', { by: 1, where: { id: outboundLog.campaignId } });
-                                                    console.log(`[WEBHOOK][OPT] Incremented optOutCount for campaign ${outboundLog.campaignId}`);
+                                                    await Message.increment('optOutCount', { by: 1, where: { id: outboundMsg.campaignId } });
+                                                    console.log(`[WEBHOOK][OPT] Incremented optOutCount for campaign ${outboundMsg.campaignId}`);
                                                 }
                                             } catch (trackErr) {
                                                 console.error('[WEBHOOK][OPT] Failed to track campaign opt-out count:', trackErr.message);

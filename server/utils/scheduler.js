@@ -775,7 +775,7 @@ function initScheduler() {
 
     // ==========================================
     // 🔄 131049 RETRY PROCESSOR (Runs every 30 minutes)
-    // Finds MessageLog entries with status=RETRY_PENDING whose retryAfter
+    // Finds campaign messages (outbound ledger) with status=retry_pending whose retryAfter
     // timestamp has elapsed and re-fires them to Meta API.
     // Progressive schedule: 8h → 16h → 24h (3 retries max, 48h total window)
     // ==========================================

@@ -4,7 +4,6 @@ const router = express.Router();
 const Contact = require('../models/Contact');
 const Template = require('../models/Template');
 const Message = require('../models/Message');
-const MessageLog = require('../models/MessageLog');
 const User = require('../models/User');
 const Plan = require('../models/Plan');
 const AiTokenLog = require('../models/AiTokenLog');
