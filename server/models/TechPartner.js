@@ -1,5 +1,6 @@
 const { DataTypes } = require('sequelize');
 const { sequelize } = require('../config/database');
+const { moneyType } = require('./moneyType');
 
 /**
  * TechPartner
@@ -44,7 +45,7 @@ const TechPartner = sequelize.define('TechPartner', {
         comment: 'How the commission is calculated'
     },
     commissionValue: {
-        type: DataTypes.FLOAT,
+        ...moneyType('commissionValue'),
         defaultValue: 20,
         comment: 'e.g. 20 for 20%, 500 for flat ₹500, 2 for 2 validity months'
     },
@@ -64,12 +65,12 @@ const TechPartner = sequelize.define('TechPartner', {
         comment: 'Cached count of users registered via this partner code'
     },
     totalPayouts: {
-        type: DataTypes.FLOAT,
+        ...moneyType('totalPayouts'),
         defaultValue: 0,
         comment: 'Total commission amount accumulated (all time)'
     },
     pendingBalance: {
-        type: DataTypes.FLOAT,
+        ...moneyType('pendingBalance'),
         defaultValue: 0,
         comment: 'Unpaid accumulated commission balance'
     }

@@ -1,5 +1,6 @@
 const { DataTypes } = require('sequelize');
 const { sequelize } = require('../config/database');
+const { moneyType } = require('./moneyType');
 
 const MetaAdCampaign = sequelize.define('MetaAdCampaign', {
     id: {
@@ -20,7 +21,7 @@ const MetaAdCampaign = sequelize.define('MetaAdCampaign', {
         defaultValue: 'OUTCOME_ENGAGEMENT'
     },
     dailyBudget: {
-        type: DataTypes.FLOAT,
+        ...moneyType('dailyBudget'),
         defaultValue: 500
     },
     targeting: {

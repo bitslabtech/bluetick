@@ -186,15 +186,15 @@ column Coupons.applicablePlans json DEFAULT '[]'::json
 column Coupons.code character varying(255) NOT NULL
 column Coupons.createdAt timestamp with time zone NOT NULL
 column Coupons.discountType "enum_Coupons_discountType" NOT NULL DEFAULT 'percentage'::"enum_Coupons_discountType"
-column Coupons.discountValue double precision NOT NULL
+column Coupons.discountValue numeric(12,2) NOT NULL
 column Coupons.expiryDate timestamp with time zone
 column Coupons.id uuid NOT NULL
 column Coupons.isActive boolean DEFAULT true
 column Coupons.isFirstPurchaseOnly boolean DEFAULT false
 column Coupons.isValidForUpgrades boolean DEFAULT false
-column Coupons.maxDiscountCap double precision DEFAULT '0'::double precision
+column Coupons.maxDiscountCap numeric(12,2) DEFAULT 0
 column Coupons.maxUses integer DEFAULT 0
-column Coupons.minPurchaseAmount double precision DEFAULT '0'::double precision
+column Coupons.minPurchaseAmount numeric(12,2) DEFAULT 0
 column Coupons.startDate timestamp with time zone
 column Coupons.techPartnerId uuid
 column Coupons.updatedAt timestamp with time zone NOT NULL
@@ -416,7 +416,7 @@ column MetaAdCampaigns.budgetType character varying(255) DEFAULT 'daily'::charac
 column MetaAdCampaigns.campaignName character varying(255) NOT NULL
 column MetaAdCampaigns.createdAt timestamp with time zone NOT NULL
 column MetaAdCampaigns.creatives json DEFAULT '{}'::json
-column MetaAdCampaigns.dailyBudget double precision DEFAULT '500'::double precision
+column MetaAdCampaigns.dailyBudget numeric(12,2) DEFAULT 500
 column MetaAdCampaigns.id uuid NOT NULL
 column MetaAdCampaigns.insights json DEFAULT '{}'::json
 column MetaAdCampaigns.metaAdId character varying(255)
@@ -438,7 +438,7 @@ column NfcCards.type "enum_NfcCards_type" DEFAULT 'pvc_card'::"enum_NfcCards_typ
 column NfcCards.updatedAt timestamp with time zone NOT NULL
 column NfcCards.userId uuid
 column NfcCards.vcardId uuid
-column NfcOrders.amount double precision DEFAULT '0'::double precision
+column NfcOrders.amount numeric(12,2) DEFAULT 0
 column NfcOrders.contactNumber character varying(255)
 column NfcOrders.createdAt timestamp with time zone NOT NULL
 column NfcOrders.id uuid NOT NULL
@@ -664,44 +664,44 @@ column SystemNotifications.title character varying(255) NOT NULL
 column SystemNotifications.type "enum_SystemNotifications_type" DEFAULT 'Info'::"enum_SystemNotifications_type"
 column SystemNotifications.updatedAt timestamp with time zone NOT NULL
 column TechPartnerEarnings.adminNotes text
-column TechPartnerEarnings.commissionAmount double precision NOT NULL
-column TechPartnerEarnings.commissionRate double precision DEFAULT '20'::double precision
+column TechPartnerEarnings.commissionAmount numeric(12,2) NOT NULL
+column TechPartnerEarnings.commissionRate numeric(12,2) DEFAULT 20
 column TechPartnerEarnings.createdAt timestamp with time zone NOT NULL
 column TechPartnerEarnings.currency character varying(255) DEFAULT 'INR'::character varying
 column TechPartnerEarnings.id uuid NOT NULL
 column TechPartnerEarnings.paidAt timestamp with time zone
 column TechPartnerEarnings.planName character varying(255) NOT NULL
-column TechPartnerEarnings.planPrice double precision NOT NULL
+column TechPartnerEarnings.planPrice numeric(12,2) NOT NULL
 column TechPartnerEarnings.referredUserId uuid NOT NULL
 column TechPartnerEarnings.referrerId uuid NOT NULL
 column TechPartnerEarnings.status "enum_TechPartnerEarnings_status" DEFAULT 'pending'::"enum_TechPartnerEarnings_status"
 column TechPartnerEarnings.updatedAt timestamp with time zone NOT NULL
 column TechPartnerPayouts.adminNotes text
-column TechPartnerPayouts.commissionAmount double precision NOT NULL
+column TechPartnerPayouts.commissionAmount numeric(12,2) NOT NULL
 column TechPartnerPayouts.commissionType "enum_TechPartnerPayouts_commissionType" NOT NULL
-column TechPartnerPayouts.commissionValue double precision NOT NULL
+column TechPartnerPayouts.commissionValue numeric(12,2) NOT NULL
 column TechPartnerPayouts.createdAt timestamp with time zone NOT NULL
 column TechPartnerPayouts.currency character varying(255) DEFAULT 'INR'::character varying
 column TechPartnerPayouts.id uuid NOT NULL
 column TechPartnerPayouts.paidAt timestamp with time zone
 column TechPartnerPayouts.planName character varying(255) NOT NULL
-column TechPartnerPayouts.planPrice double precision NOT NULL
+column TechPartnerPayouts.planPrice numeric(12,2) NOT NULL
 column TechPartnerPayouts.status "enum_TechPartnerPayouts_status" DEFAULT 'pending'::"enum_TechPartnerPayouts_status"
 column TechPartnerPayouts.techPartnerId uuid NOT NULL
 column TechPartnerPayouts.updatedAt timestamp with time zone NOT NULL
 column TechPartnerPayouts.userId uuid NOT NULL
 column TechPartners.code character varying(255) NOT NULL
 column TechPartners.commissionType "enum_TechPartners_commissionType" DEFAULT 'percentage'::"enum_TechPartners_commissionType"
-column TechPartners.commissionValue double precision DEFAULT '20'::double precision
+column TechPartners.commissionValue numeric(12,2) DEFAULT 20
 column TechPartners.createdAt timestamp with time zone NOT NULL
 column TechPartners.email character varying(255) NOT NULL
 column TechPartners.enabled boolean DEFAULT true
 column TechPartners.id uuid NOT NULL
 column TechPartners.name character varying(255) NOT NULL
 column TechPartners.notes text
-column TechPartners.pendingBalance double precision DEFAULT '0'::double precision
+column TechPartners.pendingBalance numeric(12,2) DEFAULT 0
 column TechPartners.phoneNumber character varying(255)
-column TechPartners.totalPayouts double precision DEFAULT '0'::double precision
+column TechPartners.totalPayouts numeric(12,2) DEFAULT 0
 column TechPartners.totalSignups integer DEFAULT 0
 column TechPartners.updatedAt timestamp with time zone NOT NULL
 column TechPartners.userId uuid
@@ -735,12 +735,12 @@ column Tickets.status "enum_Tickets_status" DEFAULT 'Open'::"enum_Tickets_status
 column Tickets.subject character varying(255) NOT NULL
 column Tickets.updatedAt timestamp with time zone NOT NULL
 column Tickets.userId uuid NOT NULL
-column Transactions.amount double precision NOT NULL
+column Transactions.amount numeric(12,2) NOT NULL
 column Transactions.billingInterval character varying(255)
 column Transactions.couponCode character varying(255)
 column Transactions.createdAt timestamp with time zone NOT NULL
 column Transactions.currency character varying(255) DEFAULT 'INR'::character varying
-column Transactions.discountApplied double precision DEFAULT '0'::double precision
+column Transactions.discountApplied numeric(12,2) DEFAULT 0
 column Transactions.id uuid NOT NULL
 column Transactions.isRead boolean DEFAULT false
 column Transactions.itemRef character varying(80)
@@ -757,7 +757,7 @@ column Transactions.shortId character varying(16)
 column Transactions.status character varying(255) DEFAULT 'COMPLETED'::character varying
 column Transactions.transactionReference character varying(255)
 column Transactions.updatedAt timestamp with time zone NOT NULL
-column Transactions.upgradeCredit double precision DEFAULT '0'::double precision
+column Transactions.upgradeCredit numeric(12,2) DEFAULT 0
 column Transactions.userEmail character varying(255)
 column Transactions.userId uuid NOT NULL
 column Transactions.userName character varying(255)
@@ -830,7 +830,7 @@ column Users.teamMemberTopupExpiry timestamp with time zone
 column Users.teamPermissions json DEFAULT '[]'::json
 column Users.teamPolicy json DEFAULT '{"inboxVisibility":"see_all","phonePrivacy":"visible","canDeleteChats":false}'::json
 column Users.teamRole character varying(255) DEFAULT 'owner'::character varying
-column Users.techPartnerBalance double precision DEFAULT '0'::double precision
+column Users.techPartnerBalance numeric(12,2) DEFAULT 0
 column Users.techPartnerId uuid
 column Users.techPartnerNotes text
 column Users.techPartnerStatus "enum_Users_techPartnerStatus" DEFAULT 'none'::"enum_Users_techPartnerStatus"
@@ -1000,6 +1000,10 @@ column WaQuotations.taxTotal numeric(14,2) DEFAULT 0
 column WaQuotations.terms text
 column WaQuotations.updatedAt timestamp with time zone NOT NULL
 column WaQuotations.validUntil date
+column WaStoreCounters.kind character varying(16) NOT NULL
+column WaStoreCounters.storeId uuid NOT NULL
+column WaStoreCounters.updatedAt timestamp with time zone NOT NULL
+column WaStoreCounters.value integer NOT NULL
 column WaStoreCoupons.code character varying(255) NOT NULL
 column WaStoreCoupons.createdAt timestamp with time zone NOT NULL
 column WaStoreCoupons.discountType "enum_WaStoreCoupons_discountType" NOT NULL DEFAULT 'percentage'::"enum_WaStoreCoupons_discountType"
@@ -1265,6 +1269,8 @@ constraint WaProducts: f FOREIGN KEY ("storeId") REFERENCES "WaStores"(id) [WaPr
 constraint WaProducts: p PRIMARY KEY (id) [WaProducts_pkey]
 constraint WaQuotations: f FOREIGN KEY ("storeId") REFERENCES "WaStores"(id) [WaQuotations_storeId_fkey]
 constraint WaQuotations: p PRIMARY KEY (id) [WaQuotations_pkey]
+constraint WaStoreCounters: f FOREIGN KEY ("storeId") REFERENCES "WaStores"(id) ON UPDATE CASCADE ON DELETE CASCADE [WaStoreCounters_storeId_fkey]
+constraint WaStoreCounters: p PRIMARY KEY ("storeId", kind) [WaStoreCounters_pkey]
 constraint WaStoreCoupons: f FOREIGN KEY ("storeId") REFERENCES "WaStores"(id) [WaStoreCoupons_storeId_fkey]
 constraint WaStoreCoupons: p PRIMARY KEY (id) [WaStoreCoupons_pkey]
 constraint WaStores: f FOREIGN KEY ("userId") REFERENCES "Users"(id) [WaStores_userId_fkey]
@@ -1492,6 +1498,7 @@ index WaQuotations: CREATE INDEX ON "WaQuotations" USING btree ("storeId", "crea
 index WaQuotations: CREATE INDEX ON "WaQuotations" USING btree ("storeId", status) [wa_quotations_store_id_status]
 index WaQuotations: CREATE UNIQUE INDEX ON "WaQuotations" USING btree ("storeId", seq) [wa_quotations_store_id_seq]
 index WaQuotations: CREATE UNIQUE INDEX ON "WaQuotations" USING btree (id) [WaQuotations_pkey]
+index WaStoreCounters: CREATE UNIQUE INDEX ON "WaStoreCounters" USING btree ("storeId", kind) [WaStoreCounters_pkey]
 index WaStoreCoupons: CREATE UNIQUE INDEX ON "WaStoreCoupons" USING btree ("storeId", code) [wa_store_coupons_store_id_code]
 index WaStoreCoupons: CREATE UNIQUE INDEX ON "WaStoreCoupons" USING btree (id) [WaStoreCoupons_pkey]
 index WaStores: CREATE INDEX ON "WaStores" USING btree ("userId") [wa_stores_user_id]
@@ -1580,6 +1587,7 @@ table WaCategories
 table WaOrders
 table WaProducts
 table WaQuotations
+table WaStoreCounters
 table WaStoreCoupons
 table WaStores
 table WaUsageDailies

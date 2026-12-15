@@ -383,10 +383,11 @@ router.post('/orders', publicOrderLimiter, async (req, res) => {  // #5 — rate
         let validatedCustomerId = null;
         let serverPricing = null;
 
-        const order = await sequelize.transaction({ isolationLevel: 'SERIALIZABLE' }, async (t) => {
-            // Re-generate order number inside the transaction so the COUNT is consistent
-            const txCount = await WaOrder.count({ where: { storeId, source: 'online' }, transaction: t });
-            const txOrderNumber = `${prefixOnline}${String(txCount + startSeq).padStart(4, '0')}`;
+        // A serialization failure (another order took the counter at the same moment) is retried, not shown to the customer
+        const order = await require('../services/storeCounters').retryOnSerializationFailure(() => sequelize.transaction({ isolationLevel: 'SERIALIZABLE' }, async (t) => {
+            // The order number comes from the store's counter inside this transaction (services/storeCounters.js)
+            const txOrderNumber = await require('../services/storeCounters').nextOrderNumber(
+                storeId, 'online', { prefix: prefixOnline, startSeq }, t);
 
             // Load every product from THIS store (locked), then re-validate stock atomically.
             // Quantities are summed per product so two lines of the same product can't oversell.
@@ -505,7 +506,7 @@ router.post('/orders', publicOrderLimiter, async (req, res) => {  // #5 — rate
             }
 
             return newOrder;
-        });
+        }));
 
         // orderNumber is embedded in the order returned from the transaction
         const orderNumber = order.orderNumber;
@@ -1042,27 +1043,30 @@ router.post('/:storeId/orders/pos', auth, async (req, res) => {
         
         const prefixPos = store.invoiceConfig?.prefixPos || 'POS-';
         const startSeq = parseInt(store.invoiceConfig?.posStartingNumber || store.invoiceConfig?.startingNumber) || 1001;
-        const count = await WaOrder.count({ where: { storeId: store.id, source: 'pos' } });
-        const orderNumber = `${prefixPos}${String(count + startSeq).padStart(4, '0')}`;
-
-        const order = await WaOrder.create({
-            storeId: store.id,
-            orderNumber,
-            customerName,
-            customerPhone,
-            items,
-            subtotal,
-            taxAmount,
-            taxRate,
-            taxName,
-            total,
-            // #25 — Coupon/discount fields for POS
-            originalTotal: originalTotal || null,
-            discountAmount: parseFloat(discountAmount) || 0,
-            couponCode: couponCode || null,
-            currency: store.currency || 'USD',
-            status: 'delivered', // POS is instantly delivered
-            source: 'pos'
+        // Number and order are saved together: two sales at once get different numbers, a failed sale uses none
+        const { orderNumber, order } = await sequelize.transaction(async (t) => {
+            const number = await require('../services/storeCounters').nextOrderNumber(
+                store.id, 'pos', { prefix: prefixPos, startSeq }, t);
+            const created = await WaOrder.create({
+                storeId: store.id,
+                orderNumber: number,
+                customerName,
+                customerPhone,
+                items,
+                subtotal,
+                taxAmount,
+                taxRate,
+                taxName,
+                total,
+                // #25 — Coupon/discount fields for POS
+                originalTotal: originalTotal || null,
+                discountAmount: parseFloat(discountAmount) || 0,
+                couponCode: couponCode || null,
+                currency: store.currency || 'USD',
+                status: 'delivered', // POS is instantly delivered
+                source: 'pos'
+            }, { transaction: t });
+            return { orderNumber: number, order: created };
         });
 
         // Deduct inventory
