@@ -11,14 +11,12 @@
  *   node commands/migrateCategoryIds.js --apply              write (one transaction per store)
  *
  * Run from the server folder after deploying, once the server has started so the new table
- * and columns exist. The old name fields (WaStore.categories, WaProduct.category, ...) are
- * never changed here.
+ * and columns exist.
  *
  * Since the database plan's step 3, a store that is already converted is only edited by id
- * from then on (the owner's category screen, a product save) -- nothing keeps its name fields
- * in step with those edits any more. --apply on an already-converted store is a no-op (it would
- * otherwise read those now-possibly-stale names and could undo a rename or bring back a deleted
- * category); a dry run still shows what they say, for a look at the store's history.
+ * from then on (the owner's category screen, a product save), and its old name fields are
+ * dropped (step 3 part 2): there is nothing left for this command to read or write for it, so
+ * both a dry run and --apply skip it.
  */
 require('dotenv').config();
 const fs = require('fs');
@@ -58,8 +56,8 @@ const main = async (args = process.argv.slice(2)) => {
     const results = [];
     const totals = { stores: 0, failed: 0, create: 0, update: 0, delete: 0, relinkProducts: 0, merged: 0, fromProducts: 0, subsFromProducts: 0 };
     for (const { id, categoryIdsSyncedAt } of stores) {
-        if (apply && categoryIdsSyncedAt) {
-            console.log(`${id} (already converted): skipped -- --apply no longer re-syncs a converted store from its name fields (database plan, step 3)`);
+        if (categoryIdsSyncedAt) {
+            console.log(`${id} (already converted): skipped -- its old name fields are dropped (database plan, step 3 part 2), nothing left to read or write`);
             totals.stores += 1;
             continue;
         }

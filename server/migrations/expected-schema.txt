@@ -917,7 +917,6 @@ column WaOrders.total numeric(10,2) DEFAULT 0
 column WaOrders.trackingProvider character varying(255)
 column WaOrders.trackingUrl character varying(255)
 column WaOrders.updatedAt timestamp with time zone NOT NULL
-column WaProducts.category character varying(255)
 column WaProducts.categoryId uuid
 column WaProducts.compareAtPrice numeric(10,2)
 column WaProducts.createdAt timestamp with time zone NOT NULL
@@ -938,7 +937,6 @@ column WaProducts.sku character varying(255)
 column WaProducts.slug character varying(255)
 column WaProducts.stockQuantity integer DEFAULT 0
 column WaProducts.storeId uuid NOT NULL
-column WaProducts.subCategories json DEFAULT '[]'::json
 column WaProducts.subCategoryIds json DEFAULT '[]'::json
 column WaProducts.taxRate numeric(10,2)
 column WaProducts.trackQuantity boolean DEFAULT false
@@ -992,12 +990,9 @@ column WaStoreCoupons.usageLimitPerUser integer
 column WaStores.abandonedCartConfig json DEFAULT '{"enabled":false,"delayHours":2,"templateName":null,"useTemplate":false}'::json
 column WaStores.aboutUs text
 column WaStores.address character varying(255)
-column WaStores.categories json DEFAULT '[]'::json
 column WaStores.categoryAutoplay boolean DEFAULT false
-column WaStores.categoryDetails json DEFAULT '{}'::json
 column WaStores.categoryDisplayConfig json DEFAULT '{"mobileLayout":3,"shape":"round"}'::json
 column WaStores.categoryIdsSyncedAt timestamp with time zone
-column WaStores.categoryImages json DEFAULT '{}'::json
 column WaStores.checkoutConfig json DEFAULT '{"minOrderValue":0,"flatShippingRate":0,"freeShippingThreshold":0}'::json
 column WaStores.checkoutMode "enum_WaStores_checkoutMode" DEFAULT 'whatsapp'::"enum_WaStores_checkoutMode"
 column WaStores.city character varying(255)
@@ -1017,7 +1012,6 @@ column WaStores.email character varying(255)
 column WaStores.featuredCategories json DEFAULT '[]'::json
 column WaStores.gridColumns json DEFAULT '{"desktop":4,"mobile":2}'::json
 column WaStores.heroSlides json DEFAULT '[]'::json
-column WaStores.hiddenCategories json DEFAULT '[]'::json
 column WaStores.homepageCollections json DEFAULT '[]'::json
 column WaStores.homepageSections json DEFAULT '[{"id":"topbar","visible":true},{"id":"hero","visible":true},{"id":"categories","visible":true},{"id":"collections","visible":true},{"id":"videos","visible":true},{"id":"trending","visible":true},{"id":"products","visible":true}]'::json
 column WaStores.id uuid NOT NULL
@@ -1050,7 +1044,6 @@ column WaStores.showCrossSells boolean DEFAULT true
 column WaStores.showTrendingNow boolean DEFAULT true
 column WaStores.slug character varying(255) NOT NULL
 column WaStores.state character varying(255)
-column WaStores.subcategories json DEFAULT '{}'::json
 column WaStores.taxConfig json DEFAULT '{"enabled":false,"type":"gst","taxInclusive":false,"slabs":[],"rate":0,"autoGenerateBill":false,"autoSendWhatsApp":false}'::json
 column WaStores.termsConditions text
 column WaStores.themeCustomizations json DEFAULT '{}'::json

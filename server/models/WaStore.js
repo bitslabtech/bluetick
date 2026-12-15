@@ -148,31 +148,9 @@ const WaStore = sequelize.define('WaStore', {
         defaultValue: true,
         comment: 'Show cross-sell / you-may-also-like products from same category on single product page'
     },
-    categories: {
-        type: DataTypes.JSON,
-        defaultValue: [],
-        comment: 'Array of category name strings managed by the store owner'
-    },
-    categoryImages: {
-        type: DataTypes.JSON,
-        defaultValue: {},
-        comment: 'Map of category names to image URLs'
-    },
-    hiddenCategories: {
-        type: DataTypes.JSON,
-        defaultValue: [],
-        comment: 'Array of category names hidden from the landing page category list'
-    },
-    categoryDetails: {
-        type: DataTypes.JSON,
-        defaultValue: {},
-        comment: 'Map of category names to detail objects { description, metaTitle, metaDesc }'
-    },
-    subcategories: {
-        type: DataTypes.JSON,
-        defaultValue: {},
-        comment: 'Map of parent category name => array of subcategory objects { name, image, description, metaTitle, metaDesc }'
-    },
+    // categories, categoryImages, hiddenCategories, categoryDetails, subcategories: dropped
+    // (database plan, step 3 part 2). WaCategory rows are the only source now; GET /api/wastore
+    // etc. recompute these same names fresh from the rows (services/storeCategories.js).
     categoryAutoplay: {
         type: DataTypes.BOOLEAN,
         defaultValue: false,

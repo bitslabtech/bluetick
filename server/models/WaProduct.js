@@ -43,19 +43,13 @@ const WaProduct = sequelize.define('WaProduct', {
         defaultValue: [],
         comment: 'Array of image URLs'
     },
-    category: {
-        type: DataTypes.STRING,
-        allowNull: true
-    },
-    subCategories: {
-        type: DataTypes.JSON,
-        defaultValue: [],
-        comment: 'Array of subcategory name strings. Products can belong to multiple subcategories.'
-    },
+    // category, subCategories (name columns): dropped (database plan, step 3 part 2). categoryId
+    // / subCategoryIds below are the only link now; a reply recomputes the names fresh from the
+    // WaCategory rows (services/storeCategories.js).
     categoryId: {
         type: DataTypes.UUID,
         allowNull: true,
-        comment: 'WaCategory id for category (kept in step with the name by services/storeCategories.js)',
+        comment: 'WaCategory id for the product\'s category',
     },
     subCategoryIds: {
         type: DataTypes.JSON,
