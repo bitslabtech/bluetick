@@ -578,9 +578,6 @@ column Settings.faviconUrl character varying(255) DEFAULT ''::character varying
 column Settings.id uuid NOT NULL
 column Settings.language character varying(255) DEFAULT 'en'::character varying
 column Settings.logoUrl character varying(255) DEFAULT ''::character varying
-column Settings.metaAccessToken text DEFAULT ''::text
-column Settings.metaBusinessAccountId character varying(500) DEFAULT ''::character varying
-column Settings.metaPhoneNumberId character varying(500) DEFAULT ''::character varying
 column Settings.notificationTemplates json DEFAULT '{}'::json
 column Settings.paymentGateways json DEFAULT '{}'::json
 column Settings.primaryColor character varying(255) DEFAULT '#4f46e5'::character varying
@@ -770,7 +767,6 @@ column Users.email character varying(255) NOT NULL
 column Users.extraTopupContacts integer DEFAULT 0
 column Users.extraTopupMessages integer DEFAULT 0
 column Users.extraTopupTeamMembers integer DEFAULT 0
-column Users.fbAccessToken text
 column Users.hasUsedTrial boolean DEFAULT false
 column Users.id uuid NOT NULL
 column Users.inviteToken character varying(255)
@@ -782,19 +778,10 @@ column Users.lastLogin timestamp with time zone
 column Users.lastQuotaAlerts json DEFAULT '{}'::json
 column Users.lastSeenRoadmapAt timestamp with time zone
 column Users.mediaStorageUsed bigint DEFAULT 0
-column Users.metaAccountAlert json
 column Users.metaAdAccountId character varying(255)
 column Users.metaAdsToken text
 column Users.metaBusinessId character varying(255)
-column Users.metaConversations24h integer
-column Users.metaConversationsFetchedAt timestamp with time zone
-column Users.metaDisplayPhoneNumber character varying(255)
-column Users.metaNameStatus character varying(255)
 column Users.metaPageId character varying(255)
-column Users.metaPhoneNumberId character varying(255)
-column Users.metaQualityRating character varying(255)
-column Users.metaTier character varying(255)
-column Users.metaVerifiedName character varying(255)
 column Users.name character varying(255) NOT NULL
 column Users.parentUserId uuid
 column Users.password character varying(255) NOT NULL
@@ -822,7 +809,6 @@ column Users.techPartnerStatus "enum_Users_techPartnerStatus" DEFAULT 'none'::"e
 column Users.timezone character varying(64) NOT NULL DEFAULT 'Asia/Kolkata'::character varying
 column Users.updatedAt timestamp with time zone NOT NULL
 column Users.vcardPreferences json DEFAULT '{"emailNotifications":true,"defaultEnquiryEmail":"","appointmentTimezone":"UTC"}'::json
-column Users.wabaId character varying(255)
 column VcardEnquiries.appointmentDate timestamp with time zone
 column VcardEnquiries.createdAt timestamp with time zone NOT NULL
 column VcardEnquiries.email character varying(255)
@@ -1420,8 +1406,6 @@ index QuickReplies: CREATE UNIQUE INDEX ON "QuickReplies" USING btree (id) [Quic
 index ReferralRewards: CREATE INDEX ON "ReferralRewards" USING btree ("referrerId") [referral_rewards_referrer_id]
 index ReferralRewards: CREATE UNIQUE INDEX ON "ReferralRewards" USING btree (id) [ReferralRewards_pkey]
 index RoadmapItems: CREATE UNIQUE INDEX ON "RoadmapItems" USING btree (id) [RoadmapItems_pkey]
-index Settings: CREATE INDEX ON "Settings" USING btree ("metaBusinessAccountId") [settings_meta_business_account_id]
-index Settings: CREATE INDEX ON "Settings" USING btree ("metaPhoneNumberId") [settings_meta_phone_number_id]
 index Settings: CREATE UNIQUE INDEX ON "Settings" USING btree ("userId") [settings_user_id_unique]
 index Settings: CREATE UNIQUE INDEX ON "Settings" USING btree (id) [Settings_pkey]
 index StoreCustomers: CREATE UNIQUE INDEX ON "StoreCustomers" USING btree ("storeId", email) WHERE (email IS NOT NULL) [store_customer_store_email_unique]
