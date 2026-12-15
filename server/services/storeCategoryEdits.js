@@ -2,14 +2,15 @@
  * Owner edits to a converted store's categories, by id (stage 3 of moving categories to ids).
  *
  * Each edit changes WaCategory rows and then, in the same transaction, rewrites everything that
- * still holds category names, so nothing is left pointing at an old name:
- *   - the store's name fields (categories, categoryImages, hiddenCategories, categoryDetails,
- *     subcategories), rebuilt from the rows;
+ * saves a category by name rather than by id, so nothing is left pointing at an old name:
  *   - featured categories, homepage collections, collection product order and menu links
- *     (/?cat=Name&sub=Sub, and a menu label that was the old name);
- *   - the products' category / subCategories names, from their ids.
- * Because the name fields then match the rows, the name-based sync (storeCategories.syncStore)
- * finds nothing to change.
+ *     (/?cat=Name&sub=Sub, and a menu label that was the old name) -- these have no row of their
+ *     own to be read back from, so they still need this;
+ *   - the products' categoryId / subCategoryIds, when a category is dropped or merged.
+ * The store's own name fields (categories, categoryImages, hiddenCategories, categoryDetails,
+ * subcategories) and the products' category / subCategories text are retired (database plan,
+ * step 3): a GET already re-derives them from the rows, so they are never written here, and the
+ * old name-based sync (storeCategories.syncStore) is never run on a converted store any more.
  *
  * A renamed category keeps its id and slug (the page stays at /category/<slug>), and its old
  * name is kept in `aliases` so old links and saved names still find it.
@@ -101,8 +102,10 @@ const rewriteSavedNames = (store, before, after, dropIds = new Set()) => {
         }
         if (JSON.stringify(next) !== JSON.stringify(list)) changes[field] = next;
     };
-    // featuredCategories is retired too (database plan, step 3): a GET already re-derives it
-    // from the rows (services/storeCategories.projectStoreCategories), so it is never written here
+    // featuredCategories is a list the owner picks (Visual Editor), not read back from the rows
+    // the way categories/categoryImages/etc. are, so it still needs renaming and drop-cleanup
+    // here, the same as homepageCollections
+    renameList('featuredCategories');
     renameList('homepageCollections');
 
     const order = parseJson(store.collectionProducts, null);

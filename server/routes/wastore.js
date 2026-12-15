@@ -1943,10 +1943,13 @@ router.put('/:id', async (req, res) => {
         delete updates._source;
         // A converted store is edited by id (POST/PATCH/DELETE .../categories); these name
         // fields are only ever read from the rows (step 2) now, so a converted store never
-        // writes them again (step 3) -- whatever is sent for them here is dropped
+        // writes them again (step 3) -- whatever is sent for them here is dropped.
+        // featuredCategories is NOT one of these: it is a list the owner picks in the Visual
+        // Editor (VisualEditor/SectionCategories.jsx), with no row of its own to read it back
+        // from, so it is saved here exactly as before, same as homepageCollections.
         if (store.categoryIdsSyncedAt) {
             delete updates.categories; delete updates.categoryImages; delete updates.hiddenCategories;
-            delete updates.categoryDetails; delete updates.subcategories; delete updates.featuredCategories;
+            delete updates.categoryDetails; delete updates.subcategories;
         }
         // #66: strip the server-controlled fields so the client can never self-verify a
         // domain or tamper with view counts, then re-apply the status the SERVER decided.
