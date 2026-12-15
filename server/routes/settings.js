@@ -18,7 +18,7 @@ const upload = multer({
     fileFilter: generalImageFilter
 });
 const fs = require('fs');
-const { manualKeysPatch, settingsKeysOf } = require('../services/whatsappAccounts');
+const { manualKeysPatch, settingsKeysOf, keysOf } = require('../services/whatsappAccounts');
 
 // ── Security: Mask sensitive values before sending to client ──
 const MASK = '••••••••';
@@ -144,49 +144,6 @@ router.get('/', async (req, res) => {
     try {
         const [settings] = await findOrCreateRow(Settings, { where: { userId: req.user.id }, defaults: { userId: req.user.id } });
 
-        // ── Auto-heal: If Settings is missing WhatsApp creds but User has them ──
-        // This handles the case where exchange-token saved to User model successfully
-        // but the Settings table was blanked out (e.g. by old wipeManual code or a bug).
-        // The user row is read only when a field is missing, and only those 3 columns (database plan, Phase 4.3)
-        const needsHeal = !settings.metaPhoneNumberId || !settings.metaBusinessAccountId || !settings.metaAccessToken;
-        const user = needsHeal
-            ? await User.findByPk(req.user.id, { attributes: ['id', 'metaPhoneNumberId', 'wabaId', 'fbAccessToken'] })
-            : null;
-        let settingsModified = false;
-
-        if (user) {
-            // Sync metaPhoneNumberId: User.metaPhoneNumberId → Settings.metaPhoneNumberId
-            if (user.metaPhoneNumberId && !settings.metaPhoneNumberId) {
-                settings.metaPhoneNumberId = user.metaPhoneNumberId;
-                settingsModified = true;
-                console.log('[Settings GET] Auto-healed metaPhoneNumberId from User model:', user.metaPhoneNumberId);
-            }
-
-            // Sync metaBusinessAccountId: User.wabaId → Settings.metaBusinessAccountId
-            if (user.wabaId && !settings.metaBusinessAccountId) {
-                settings.metaBusinessAccountId = user.wabaId;
-                settingsModified = true;
-                console.log('[Settings GET] Auto-healed metaBusinessAccountId from User model:', user.wabaId);
-            }
-
-            // Sync metaAccessToken: User.fbAccessToken → Settings.metaAccessToken
-            if (user.fbAccessToken && !settings.metaAccessToken) {
-                settings.metaAccessToken = user.fbAccessToken;
-                settingsModified = true;
-                console.log('[Settings GET] Auto-healed metaAccessToken from User model (length:', user.fbAccessToken.length, ')');
-            }
-
-            if (settingsModified) {
-                try {
-                    await settings.save();
-                    console.log('[Settings GET] ✅ Settings table auto-healed from User model for user:', req.user.id);
-                } catch (saveErr) {
-                    console.error('[Settings GET] ⚠️ Auto-heal save failed (likely token length issue):', saveErr.message);
-                    // Continue anyway so the client still gets the in-memory settings
-                }
-            }
-        }
-
         let jsonRes = maskSettingsForClient(settings);
         // The manual keys as the account table has them (the Facebook sign-up's too), same masking
         Object.assign(jsonRes, await settingsKeysOf(req.user.id, maskSecret));
@@ -241,6 +198,9 @@ router.post('/', requireCapability('settings:manage'), async (req, res) => {
         } = req.body;
 
         let settings = await Settings.findOne({ where: { userId: req.user.id } });
+        // The keys now on file, from the account table (Phase 5a.3)
+        const savedKeys = await keysOf(req.user.id);
+        let keysNow = savedKeys; // what the keys are after this request
         // The manual WhatsApp keys as sent (a masked token means "unchanged")
         const manualKeys = {
             phoneNumberId: metaPhoneNumberId,
@@ -249,16 +209,16 @@ router.post('/', requireCapability('settings:manage'), async (req, res) => {
         };
 
         // --- WhatsApp Credentials Validation ---
-        let effectivePhoneId = metaPhoneNumberId !== undefined ? String(metaPhoneNumberId).replace(/\s/g, '') : (settings ? settings.metaPhoneNumberId : undefined);
-        let effectiveToken = (metaAccessToken !== undefined && !isMasked(metaAccessToken)) ? String(metaAccessToken).replace(/\s/g, '') : (settings ? settings.metaAccessToken : undefined);
-        let effectiveWabaId = metaBusinessAccountId !== undefined ? String(metaBusinessAccountId).replace(/\s/g, '') : (settings ? settings.metaBusinessAccountId : undefined);
+        let effectivePhoneId = metaPhoneNumberId !== undefined ? String(metaPhoneNumberId).replace(/\s/g, '') : savedKeys.metaPhoneNumberId || undefined;
+        let effectiveToken = (metaAccessToken !== undefined && !isMasked(metaAccessToken)) ? String(metaAccessToken).replace(/\s/g, '') : savedKeys.metaAccessToken || undefined;
+        let effectiveWabaId = metaBusinessAccountId !== undefined ? String(metaBusinessAccountId).replace(/\s/g, '') : savedKeys.metaBusinessAccountId || undefined;
 
         const isWaUpdate = (metaPhoneNumberId !== undefined && metaPhoneNumberId !== '') ||
             (metaAccessToken !== undefined && metaAccessToken !== '' && !isMasked(metaAccessToken)) ||
             (metaBusinessAccountId !== undefined && metaBusinessAccountId !== '');
 
         // One number, one OneDash account (checked only when the number changes)
-        if (effectivePhoneId && effectivePhoneId !== (settings?.metaPhoneNumberId || '')) {
+        if (effectivePhoneId && effectivePhoneId !== savedKeys.metaPhoneNumberId) {
             const { otherAccountUsingNumber, NUMBER_IN_USE } = require('../utils/numberOwner');
             if (await otherAccountUsingNumber(effectivePhoneId, req.user.id)) {
                 return res.status(409).json({ error: NUMBER_IN_USE, code: 'NUMBER_IN_USE' });
@@ -292,8 +252,10 @@ router.post('/', requireCapability('settings:manage'), async (req, res) => {
 
         let settingsCreated = false;
         if (!settings) {
+            const createdKeys = manualKeysPatch({}, manualKeys);
+            if (createdKeys) keysNow = createdKeys;
             [settings, settingsCreated] = await findOrCreateRow(Settings, { where: { userId: req.user.id }, defaults: {
-                ...(manualKeysPatch({}, manualKeys) || {}),
+                ...(createdKeys || {}),
                 appName, supportEmail, currency, timezone,
                 primaryColor, secondaryColor, logoUrl,
                 theme, language, dateFormat,
@@ -309,8 +271,8 @@ router.post('/', requireCapability('settings:manage'), async (req, res) => {
         // A row a simultaneous request created just now gets this request's values too
         if (!settingsCreated) {
             // Update fields — ignore masked values sent back from frontend
-            const keysPatch = manualKeysPatch(settings, manualKeys);
-            if (keysPatch) Object.assign(settings, keysPatch);
+            const keysPatch = manualKeysPatch(savedKeys, manualKeys);
+            if (keysPatch) { Object.assign(settings, keysPatch); keysNow = keysPatch; }
 
             settings.appName = appName || settings.appName;
             settings.supportEmail = supportEmail || settings.supportEmail;
@@ -364,7 +326,7 @@ router.post('/', requireCapability('settings:manage'), async (req, res) => {
                 settings.whatsappProfile = whatsappProfile;
 
                 // Fire async request to Meta graph API to update their live profile
-                if (settings.metaPhoneNumberId && settings.metaAccessToken) {
+                if (keysNow.metaPhoneNumberId && keysNow.metaAccessToken) {
                     try {
                         let websites = whatsappProfile.websites || [];
                         if (typeof websites === 'string') websites = [websites];
@@ -382,11 +344,11 @@ router.post('/', requireCapability('settings:manage'), async (req, res) => {
                         };
 
                         const profileRes = await fetch(
-                            `${GRAPH_URL}/${settings.metaPhoneNumberId}/whatsapp_business_profile`,
+                            `${GRAPH_URL}/${keysNow.metaPhoneNumberId}/whatsapp_business_profile`,
                             {
                                 method: 'POST',
                                 headers: {
-                                    'Authorization': `Bearer ${settings.metaAccessToken}`,
+                                    'Authorization': `Bearer ${keysNow.metaAccessToken}`,
                                     'Content-Type': 'application/json'
                                 },
                                 body: JSON.stringify(profilePayload)
@@ -394,7 +356,7 @@ router.post('/', requireCapability('settings:manage'), async (req, res) => {
                         );
                         const profileData = await profileRes.json();
                         if (profileData.success) {
-                            console.log(`[SETTINGS] WhatsApp Business Profile updated for phone ${settings.metaPhoneNumberId}`);
+                            console.log(`[SETTINGS] WhatsApp Business Profile updated for phone ${keysNow.metaPhoneNumberId}`);
                         } else {
                             console.warn(`[SETTINGS] WhatsApp Business Profile update failed:`, profileData);
                         }
@@ -414,18 +376,18 @@ router.post('/', requireCapability('settings:manage'), async (req, res) => {
         await logActivity(req, 'Settings Updated', 'Updated application settings');
 
         // Auto-subscribe to WABA webhooks whenever Meta credentials are saved
-        if (settings.metaBusinessAccountId && settings.metaAccessToken) {
+        if (keysNow.metaBusinessAccountId && keysNow.metaAccessToken) {
             try {
                 const subRes = await fetch(
-                    `${GRAPH_URL}/${settings.metaBusinessAccountId}/subscribed_apps`,
+                    `${GRAPH_URL}/${keysNow.metaBusinessAccountId}/subscribed_apps`,
                     {
                         method: 'POST',
-                        headers: { 'Authorization': `Bearer ${settings.metaAccessToken}` }
+                        headers: { 'Authorization': `Bearer ${keysNow.metaAccessToken}` }
                     }
                 );
                 const subData = await subRes.json();
                 if (subData.success) {
-                    console.log(`[SETTINGS] WABA webhook subscription confirmed for WABA: ${settings.metaBusinessAccountId}`);
+                    console.log(`[SETTINGS] WABA webhook subscription confirmed for WABA: ${keysNow.metaBusinessAccountId}`);
                 } else {
                     console.warn(`[SETTINGS] WABA webhook subscription failed:`, subData);
                 }
@@ -545,13 +507,13 @@ router.post('/upload-whatsapp-profile-img', requireCapability('settings:manage')
     try {
         if (!req.file) return res.status(400).json({ error: 'No image provided' });
 
-        const settings = await Settings.findOne({ where: { userId: req.user.id } });
-        if (!settings?.metaPhoneNumberId || !settings?.metaAccessToken) {
+        const keys = await keysOf(req.user.id);
+        if (!keys.metaPhoneNumberId || !keys.metaAccessToken) {
             return res.status(400).json({ error: 'WhatsApp not configured in settings' });
         }
 
-        const token = settings.metaAccessToken;
-        const phoneId = settings.metaPhoneNumberId;
+        const token = keys.metaAccessToken;
+        const phoneId = keys.metaPhoneNumberId;
 
         // Compress image before uploading to Meta
         let fileBuffer = fs.readFileSync(req.file.path);
@@ -646,12 +608,13 @@ router.post('/upload-whatsapp-profile-img', requireCapability('settings:manage')
 const syncWhatsAppProfile = async (req, res) => {
     try {
         const settings = await Settings.findOne({ where: { userId: req.user.id } });
-        if (!settings?.metaPhoneNumberId || !settings?.metaAccessToken) {
+        const keys = await keysOf(req.user.id);
+        if (!keys.metaPhoneNumberId || !keys.metaAccessToken) {
             return res.status(400).json({ error: 'WhatsApp not configured in settings' });
         }
 
-        const token = settings.metaAccessToken;
-        const phoneId = settings.metaPhoneNumberId;
+        const token = keys.metaAccessToken;
+        const phoneId = keys.metaPhoneNumberId;
 
         const response = await fetch(`${GRAPH_URL}/${phoneId}/whatsapp_business_profile?fields=about,address,description,email,profile_picture_url,websites,vertical`, {
             method: 'GET',
@@ -703,13 +666,13 @@ router.get('/sync-whatsapp-profile', auth, syncWhatsAppProfile); // old web app 
 // This is the CRITICAL step Meta requires to receive real message delivery/read events.
 router.post('/subscribe-waba', requireCapability('integrations:manage'), async (req, res) => {
     try {
-        const settings = await Settings.findOne({ where: { userId: req.user.id } });
-        if (!settings?.metaBusinessAccountId || !settings?.metaAccessToken) {
+        const keys = await keysOf(req.user.id);
+        if (!keys.metaBusinessAccountId || !keys.metaAccessToken) {
             return res.status(400).json({ error: 'WhatsApp WABA ID and Access Token must be configured in Settings first.' });
         }
 
-        const wabaId = settings.metaBusinessAccountId;
-        const token = settings.metaAccessToken;
+        const wabaId = keys.metaBusinessAccountId;
+        const token = keys.metaAccessToken;
 
         console.log(`[SUBSCRIBE-WABA] Subscribing app to WABA: ${wabaId}`);
 
@@ -766,8 +729,8 @@ router.post('/test', auth, requireCapability('settings:manage'), async (req, res
         let dbSettings;
         // If the frontend sent masked values (••••••••), read real credentials from DB
         if (isMasked(metaAccessToken) || isMasked(metaPhoneNumberId)) {
-            dbSettings = await Settings.findOne({ where: { userId: req.user.id } });
-            if (!dbSettings || !dbSettings.metaAccessToken || !dbSettings.metaPhoneNumberId) {
+            dbSettings = await keysOf(req.user.id);
+            if (!dbSettings.metaAccessToken || !dbSettings.metaPhoneNumberId) {
                 return res.status(400).json({ error: 'No saved WhatsApp credentials found. Please save your settings first.' });
             }
             metaAccessToken = dbSettings.metaAccessToken;
@@ -789,7 +752,7 @@ router.post('/test', auth, requireCapability('settings:manage'), async (req, res
 
             // Always load DB settings so we can get the WABA ID for template management
             if (!dbSettings) {
-                dbSettings = await Settings.findOne({ where: { userId: req.user.id } });
+                dbSettings = await keysOf(req.user.id);
             }
             const wabaId = dbSettings?.metaBusinessAccountId;
 

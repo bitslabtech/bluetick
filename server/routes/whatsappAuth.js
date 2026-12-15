@@ -1,7 +1,7 @@
 const express = require('express');
 const { GRAPH_URL } = require('../config/metaGraph');
 const { fetchPhoneDetails, findPhoneNumberId, applyPhoneDetails, phoneDetailsPatch } = require('../utils/waPhoneStatus');
-const { statusOf, userFieldsOf, saveStatus, saveSignup, disconnect: disconnectAccount, clearManualKeys } = require('../services/whatsappAccounts');
+const { statusOf, userFieldsOf, saveStatus, saveSignup, disconnect: disconnectAccount, clearManualKeys, accountOf, syncOwner } = require('../services/whatsappAccounts');
 const router = express.Router();
 const axios = require('axios');
 const auth = require('../middleware/auth');
@@ -426,25 +426,18 @@ router.get('/payment-method', auth, async (req, res) => {
 router.get('/status', auth, async (req, res) => {
     try {
         const user = await User.findByPk(req.user.id);
-        const Settings = require('../models/Settings');
-        const settings = await Settings.findOne({ where: { userId: req.user.id } });
 
-        // Determine which token + WABA ID to use
-        let accessToken = user.fbAccessToken;
-        let wabaId = user.wabaId;
-
-        // Fallback: use Settings-based WhatsApp credentials
-        if (!accessToken || !wabaId) {
-            if (!settings?.metaAccessToken || !(settings.metaBusinessAccountId || settings.metaPhoneNumberId)) {
-                return res.status(400).json({ error: 'WhatsApp is not fully connected. Please complete setup in WhatsApp Settings.' });
-            }
-            accessToken = settings.metaAccessToken;
-            wabaId = settings.metaBusinessAccountId || null;
+        // The token, WABA and number this workspace uses, from the account table (Phase 5a.3)
+        const account = await accountOf(req.user.id);
+        const accessToken = account?.accessToken;
+        const wabaId = account?.wabaId || null;
+        if (!accessToken || !(wabaId || account.phoneNumberId)) {
+            return res.status(400).json({ error: 'WhatsApp is not fully connected. Please complete setup in WhatsApp Settings.' });
         }
 
         const phoneId = wabaId
-            ? await findPhoneNumberId(wabaId, accessToken, user.metaPhoneNumberId || settings?.metaPhoneNumberId)
-            : settings.metaPhoneNumberId;
+            ? await findPhoneNumberId(wabaId, accessToken, account.phoneNumberId)
+            : account.phoneNumberId;
 
         if (phoneId) {
             const phoneData = await fetchPhoneDetails(phoneId, accessToken);
@@ -527,42 +520,19 @@ router.post('/heal-settings', auth, requireCapability('integrations:manage'), as
         const user = await User.findByPk(req.user.id);
         if (!user) return res.status(404).json({ error: 'User not found' });
 
-        const Settings = require('../models/Settings');
-        const { findOrCreateRow } = require('../utils/findOrCreateRow');
-        const [settings] = await findOrCreateRow(Settings, { where: { userId: user.id }, defaults: { userId: user.id } });
+        // Rebuild the account row from the sign-up and the saved keys, then report what is on file
+        const { keysOf } = require('../services/whatsappAccounts');
+        const before = await keysOf(user.id);
+        await syncOwner(user.id);
+        const now = await keysOf(user.id);
 
-        let healed = [];
-
-        if (user.fbAccessToken && !settings.metaAccessToken) {
-            settings.metaAccessToken = user.fbAccessToken;
-            healed.push('metaAccessToken');
-        }
-        if (user.metaPhoneNumberId && !settings.metaPhoneNumberId) {
-            settings.metaPhoneNumberId = user.metaPhoneNumberId;
-            healed.push('metaPhoneNumberId');
-        }
-        if (user.wabaId && !settings.metaBusinessAccountId) {
-            settings.metaBusinessAccountId = user.wabaId;
-            healed.push('metaBusinessAccountId');
-        }
-
-        // Also force-sync if Settings has empty string (which also fails the guards)
-        if (user.fbAccessToken && settings.metaAccessToken === '') {
-            settings.metaAccessToken = user.fbAccessToken;
-            healed.push('metaAccessToken (was empty string)');
-        }
-        if (user.metaPhoneNumberId && settings.metaPhoneNumberId === '') {
-            settings.metaPhoneNumberId = user.metaPhoneNumberId;
-            healed.push('metaPhoneNumberId (was empty string)');
-        }
-        if (user.wabaId && settings.metaBusinessAccountId === '') {
-            settings.metaBusinessAccountId = user.wabaId;
-            healed.push('metaBusinessAccountId (was empty string)');
-        }
+        const healed = [];
+        if (!before.metaAccessToken && now.metaAccessToken) healed.push('metaAccessToken');
+        if (!before.metaPhoneNumberId && now.metaPhoneNumberId) healed.push('metaPhoneNumberId');
+        if (!before.metaBusinessAccountId && now.metaBusinessAccountId) healed.push('metaBusinessAccountId');
 
         if (healed.length > 0) {
-            await settings.save();
-            console.log(`[WA HEAL] ✅ Healed settings for user ${user.id}:`, healed);
+            console.log(`[WA HEAL] ✅ Healed account for user ${user.id}:`, healed);
             return res.json({
                 success: true,
                 message: `Settings repaired successfully. Fields synced: ${healed.join(', ')}.`,
@@ -570,11 +540,11 @@ router.post('/heal-settings', auth, requireCapability('integrations:manage'), as
             });
         }
 
-        // Check what's still missing after heal attempt
+        // Check what is still missing after the repair attempt
         const missing = [];
-        if (!settings.metaAccessToken) missing.push('Access Token (not found in User model either — please reconnect)');
-        if (!settings.metaPhoneNumberId) missing.push('Phone Number ID (not found in User model — please reconnect)');
-        if (!settings.metaBusinessAccountId) missing.push('WABA ID (not found in User model — please reconnect)');
+        if (!now.metaAccessToken) missing.push('Access Token (not found in User model either — please reconnect)');
+        if (!now.metaPhoneNumberId) missing.push('Phone Number ID (not found in User model — please reconnect)');
+        if (!now.metaBusinessAccountId) missing.push('WABA ID (not found in User model — please reconnect)');
 
         if (missing.length > 0) {
             return res.status(400).json({
@@ -599,12 +569,10 @@ router.post('/register-phone', auth, requireCapability('integrations:manage'), a
         const user = await User.findByPk(req.user.id);
         if (!user) return res.status(404).json({ error: 'User not found' });
 
-        const Settings = require('../models/Settings');
-        const settings = await Settings.findOne({ where: { userId: req.user.id } });
-
-        const phoneNumberId = user.metaPhoneNumberId || settings?.metaPhoneNumberId;
-        const displayPhone = user.metaDisplayPhoneNumber || '';
-        const accessToken = user.fbAccessToken || settings?.metaAccessToken;
+        const account = await accountOf(req.user.id);
+        const phoneNumberId = account?.phoneNumberId;
+        const displayPhone = account?.displayPhoneNumber || '';
+        const accessToken = account?.accessToken;
 
         if (!phoneNumberId || !accessToken) {
             return res.status(400).json({ error: 'WhatsApp is not configured. Please complete Embedded Signup first.' });
@@ -646,12 +614,10 @@ router.get('/quality-insights', auth, async (req, res) => {
         const user = await User.findByPk(req.user.id);
         if (!user) return res.status(404).json({ error: 'User not found' });
 
-        const Settings = require('../models/Settings');
-        const settings = await Settings.findOne({ where: { userId: req.user.id } });
-
-        // Resolve phone number ID and access token (same fallback chain as /status)
-        const phoneNumberId = user.metaPhoneNumberId || settings?.metaPhoneNumberId;
-        const accessToken   = user.fbAccessToken || settings?.metaAccessToken;
+        // Phone number ID, access token and last known status, from the account table (Phase 5a.3)
+        const account = await accountOf(req.user.id);
+        const phoneNumberId = account?.phoneNumberId;
+        const accessToken   = account?.accessToken;
 
         if (!phoneNumberId || !accessToken) {
             return res.status(400).json({ error: 'WhatsApp is not fully connected. Please complete setup in WhatsApp Settings.' });
@@ -666,7 +632,7 @@ router.get('/quality-insights', auth, async (req, res) => {
         });
 
         const qualityScore = metaRes.data?.quality_score || {};
-        const score        = qualityScore.score || user.metaQualityRating || 'UNKNOWN';
+        const score        = qualityScore.score || account?.qualityRating || 'UNKNOWN';
         const rawReasons   = qualityScore.reasons || [];
 
         // Log raw Meta response for debugging
@@ -734,7 +700,7 @@ router.get('/quality-insights', auth, async (req, res) => {
         return res.json({
             score,
             reasons: enrichedReasons,
-            displayPhoneNumber: metaRes.data?.display_phone_number || user.metaDisplayPhoneNumber,
+            displayPhoneNumber: metaRes.data?.display_phone_number || account?.displayPhoneNumber,
             pausedTemplates: pausedTemplates.map(t => ({
                 id: t.id,
                 name: t.name,

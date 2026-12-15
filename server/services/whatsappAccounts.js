@@ -284,6 +284,19 @@ async function settingsKeysOf(ownerId, maskToken) {
     };
 }
 
+/**
+ * The owner's keys as the Settings routes name them ({ metaPhoneNumberId, metaAccessToken,
+ * metaBusinessAccountId }, token readable), from the table; empty strings when there is no row. Phase 5a.3.
+ */
+async function keysOf(ownerId) {
+    const row = await accountOf(ownerId);
+    return {
+        metaPhoneNumberId: row?.phoneNumberId || '',
+        metaAccessToken: row?.accessToken || '',
+        metaBusinessAccountId: row?.wabaId || '',
+    };
+}
+
 const NO_STATUS = {
     metaPhoneNumberId: null, metaDisplayPhoneNumber: null, metaQualityRating: null, metaTier: null,
     metaVerifiedName: null, metaNameStatus: null, metaAccountAlert: null,
@@ -453,7 +466,7 @@ function registerWhatsappAccountHooks() {
 }
 
 module.exports = {
-    accountOf, otherOwnerOfNumber, accountsOfWaba, statusOf, userFieldsOf, settingsKeysOf, saveStatus, manualKeysPatch, saveSignup, disconnect, clearManualKeys, ownerOfNumber, reportMissingRow, clearOwnerCache,
+    accountOf, keysOf, otherOwnerOfNumber, accountsOfWaba, statusOf, userFieldsOf, settingsKeysOf, saveStatus, manualKeysPatch, saveSignup, disconnect, clearManualKeys, ownerOfNumber, reportMissingRow, clearOwnerCache,
     accountFromSources, differences, syncOwner, syncAll, registerWhatsappAccountHooks,
     USER_FIELDS, SETTINGS_FIELDS, ACCOUNT_FIELDS,
 };
