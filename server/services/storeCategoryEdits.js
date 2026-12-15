@@ -101,7 +101,8 @@ const rewriteSavedNames = (store, before, after, dropIds = new Set()) => {
         }
         if (JSON.stringify(next) !== JSON.stringify(list)) changes[field] = next;
     };
-    renameList('featuredCategories');
+    // featuredCategories is retired too (database plan, step 3): a GET already re-derives it
+    // from the rows (services/storeCategories.projectStoreCategories), so it is never written here
     renameList('homepageCollections');
 
     const order = parseJson(store.collectionProducts, null);
@@ -192,11 +193,11 @@ const productNameUpdates = (products, before, after, dropIds = new Set()) => {
             if (r && dropIds.has(r.id)) { category = null; subs = []; subIds = []; }
         }
 
+        // The name columns are retired (database plan, step 3) and never written here any
+        // more; only the ids -- a dropped or merged category still has to clear/relink them
         const values = {};
         if ((p.categoryId || null) !== categoryId) values.categoryId = categoryId;
-        if ((p.category ?? null) !== category) values.category = category;
         if (JSON.stringify(oldSubIds) !== JSON.stringify(subIds)) values.subCategoryIds = subIds;
-        if (JSON.stringify(Array.isArray(oldSubs) ? oldSubs : []) !== JSON.stringify(subs)) values.subCategories = subs;
         if (Object.keys(values).length) updates.push({ id: p.id, values });
     }
     return updates;
@@ -248,7 +249,12 @@ const withStore = async (storeId, userId, edit) => {
         const dropIds = result.dropIds || new Set();
         const after = buildCategoryIndex(await loadRows(WaCategory, storeId, transaction));
 
-        const storeChanges = { ...nameFieldsFromRows(store, after), ...rewriteSavedNames(store, before, after, dropIds) };
+        // The store's own name fields (categories, categoryImages, hiddenCategories,
+        // categoryDetails, subcategories) are retired (database plan, step 3): a GET already
+        // re-derives them from the rows, so they are never written here any more. The saved
+        // links that still use a name as their key (homepageCollections, collectionProducts,
+        // megaMenu) are not retired and still need rewriting after a rename or delete.
+        const storeChanges = rewriteSavedNames(store, before, after, dropIds);
         if (Object.keys(storeChanges).length) await store.update(storeChanges, { transaction });
 
         const products = await WaProduct.findAll({ where: { storeId }, attributes: PRODUCT_ATTRS, raw: true, transaction });

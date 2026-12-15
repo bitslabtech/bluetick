@@ -476,8 +476,66 @@ const projectProductCategories = (productJson, idx) => {
     return productJson;
 };
 
+// ── Writing by id directly (stage 3: stop writing the old name fields) ─────────────────────
+// A product save (or a bulk category assignment) used to write the name the owner picked onto
+// the product and let the whole-store sync notice it and create a row. This finds or creates the
+// row for a name right away, under the store's own lock, and never touches the name columns.
+
+/**
+ * `categoryId` is for when the category itself didn't change and only the subcategories did: the
+ * product's own categoryId is already the one true answer then, and no name is needed or read.
+ * `category` (a name) is for when the owner picked or typed one, new or existing.
+ *
+ * @param {string} storeId
+ * @param {{ category?: string, categoryId?: string, subCategories?: string[] }} names
+ * @returns {Promise<{ categoryId: string|null, subCategoryIds: string[] }>}
+ */
+const resolveCategoryIds = async (storeId, { category, categoryId, subCategories = [] } = {}) => {
+    const { sequelize } = require('../config/database');
+    const WaStore = require('../models/WaStore');
+    const WaCategory = require('../models/WaCategory');
+    const name = cleanName(category);
+    if (!name && !categoryId) return { categoryId: null, subCategoryIds: [] };
+
+    return sequelize.transaction(async (transaction) => {
+        // Locks the store row so two saves creating the same new category at once don't duplicate it
+        await WaStore.findByPk(storeId, { attributes: ['id'], transaction, lock: transaction.LOCK.UPDATE });
+        let rows = await WaCategory.findAll({ where: { storeId }, raw: true, transaction });
+        let idx = buildCategoryIndex(rows);
+        let top = name ? idx.find(name) : idx.byId.get(categoryId);
+        if (!top && categoryId && !name) return { categoryId: null, subCategoryIds: [] }; // the category is gone
+        if (!top) {
+            const taken = new Set(rows.filter((r) => !r.parentId).map((r) => r.slug));
+            const created = await WaCategory.create(
+                { storeId, parentId: null, name, slug: uniqueSlug(slugify(name), taken), position: idx.top.length }, { transaction },
+            );
+            rows = [...rows, created.toJSON ? created.toJSON() : { ...created }];
+            idx = buildCategoryIndex(rows);
+            top = idx.byId.get(created.id);
+        }
+        const subCategoryIds = [];
+        for (const raw of (Array.isArray(subCategories) ? subCategories : [])) {
+            const subName = cleanName(raw);
+            if (!subName) continue;
+            let sub = idx.find(subName, top.id);
+            if (!sub) {
+                const taken = new Set(rows.filter((r) => r.parentId === top.id).map((r) => r.slug));
+                const created = await WaCategory.create(
+                    { storeId, parentId: top.id, name: subName, slug: uniqueSlug(slugify(subName), taken), position: idx.childrenOf(top.id).length },
+                    { transaction },
+                );
+                rows = [...rows, created.toJSON ? created.toJSON() : { ...created }];
+                idx = buildCategoryIndex(rows);
+                sub = idx.byId.get(created.id);
+            }
+            if (!subCategoryIds.includes(sub.id)) subCategoryIds.push(sub.id);
+        }
+        return { categoryId: top.id, subCategoryIds };
+    });
+};
+
 module.exports = {
     planStore, diffStore, syncStore, syncStoreQuietly, slugify, keyOf,
     buildCategoryIndex, loadCategoryIndex, projectStoreCategories, projectProductCategories,
-    parseJson, aliasesOf, uniqueSlug, oldNameFixes,
+    parseJson, aliasesOf, uniqueSlug, oldNameFixes, resolveCategoryIds,
 };

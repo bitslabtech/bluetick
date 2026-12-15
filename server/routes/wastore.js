@@ -31,7 +31,7 @@ const storeViewCounter = require('../services/storeViewCounter'); // Phase 4.4c
 // replaced by the smaller endpoints in routes/storefrontPublic.js (database plan, Phase 4.4b) and
 // removed in 4.4c. 410 tells an old page still open in a browser that it must reload.
 const storefrontMoved = (req, res) => res.status(410).json({ error: 'This address has moved. Please reload the page.' });
-const { syncStoreQuietly: syncCategoryIds, loadCategoryIndex, projectStoreCategories, projectProductCategories } = require('../services/storeCategories');
+const { syncStoreQuietly: syncCategoryIds, loadCategoryIndex, projectStoreCategories, projectProductCategories, resolveCategoryIds } = require('../services/storeCategories');
 const WaCategory = require('../models/WaCategory');
 const { countStoreContents, deleteStores } = require('../services/StoreDeletion');
 const dns = require('dns').promises;
@@ -1941,6 +1941,13 @@ router.put('/:id', async (req, res) => {
         delete updates._isBasicDetails;
         delete updates.isBasicDetailsPage;
         delete updates._source;
+        // A converted store is edited by id (POST/PATCH/DELETE .../categories); these name
+        // fields are only ever read from the rows (step 2) now, so a converted store never
+        // writes them again (step 3) -- whatever is sent for them here is dropped
+        if (store.categoryIdsSyncedAt) {
+            delete updates.categories; delete updates.categoryImages; delete updates.hiddenCategories;
+            delete updates.categoryDetails; delete updates.subcategories; delete updates.featuredCategories;
+        }
         // #66: strip the server-controlled fields so the client can never self-verify a
         // domain or tamper with view counts, then re-apply the status the SERVER decided.
         delete updates.domainStatus;
@@ -1977,9 +1984,10 @@ router.put('/:id', async (req, res) => {
             slugDomainCache.invalidate(store.slug);
         }
 
-        // Converted stores: keep category ids in step with the names just saved
+        // A store not converted yet (none in production as of 15 Dec; step 1 converts every
+        // store at creation) still uses these fields as its input, so still syncs from them
         const CATEGORY_FIELDS = ['categories', 'categoryImages', 'hiddenCategories', 'categoryDetails', 'subcategories'];
-        if (CATEGORY_FIELDS.some((f) => updates[f] !== undefined)) await syncCategoryIds(store.id);
+        if (!store.categoryIdsSyncedAt && CATEGORY_FIELDS.some((f) => updates[f] !== undefined)) await syncCategoryIds(store.id);
 
         // ── Cloudflare Custom Hostname automation ─────────────────────────────────
         // Only fires when the customDomain field was explicitly included in the request
@@ -2573,24 +2581,54 @@ router.post('/:storeId/products/import/confirm', auth, async (req, res) => {
             });
         }
 
+        if (store.categoryIdsSyncedAt) {
+            // Step 3: resolve every distinct category (and its subcategories) the file uses once
+            // each, instead of writing the names onto the new products and resyncing the whole
+            // store afterward. The rows are known before the insert, so the new products are
+            // created with their ids directly and the name columns are never written.
+            const subNamesByCategory = new Map();
+            for (const p of toInsert) {
+                if (!p.category) continue;
+                const set = subNamesByCategory.get(p.category) || new Set();
+                (Array.isArray(p.subCategories) ? p.subCategories : []).filter(Boolean).forEach((s) => set.add(s));
+                subNamesByCategory.set(p.category, set);
+            }
+            const resolved = new Map(); // category name -> { categoryId, subIdByName }
+            for (const [name, subsSet] of subNamesByCategory) {
+                const subNames = [...subsSet];
+                const { categoryId, subCategoryIds } = await resolveCategoryIds(store.id, { category: name, subCategories: subNames });
+                resolved.set(name, { categoryId, subIdByName: new Map(subNames.map((n, i) => [n, subCategoryIds[i]])) });
+            }
+            for (const p of toInsert) {
+                const r = p.category ? resolved.get(p.category) : null;
+                p.categoryId = r ? r.categoryId : null;
+                p.subCategoryIds = r ? (Array.isArray(p.subCategories) ? p.subCategories : []).filter(Boolean).map((s) => r.subIdByName.get(s)).filter(Boolean) : [];
+                delete p.category;
+                delete p.subCategories;
+            }
+        }
+
         // Batch insert in chunks of 50
         const CHUNK = 50;
         for (let i = 0; i < toInsert.length; i += CHUNK) {
             await WaProduct.bulkCreate(toInsert.slice(i, i + CHUNK));
         }
 
-        // Auto-merge new categories into store
-        const newCats = [...new Set(toInsert.map(p => p.category).filter(Boolean))];
-        if (newCats.length > 0) {
-            let existingCats = [];
-            try { existingCats = typeof store.categories === 'string' ? JSON.parse(store.categories) : (store.categories || []); } catch (e) {}
-            const existingLower = new Set(existingCats.map(c => c.toLowerCase()));
-            const toAdd = newCats.filter(c => !existingLower.has(c.toLowerCase()));
-            if (toAdd.length > 0) {
-                await store.update({ categories: [...existingCats, ...toAdd] });
+        // A store not converted yet still uses the name columns as the sync's input, so the
+        // store's own category list still needs the new names merged in first
+        if (!store.categoryIdsSyncedAt) {
+            const newCats = [...new Set(toInsert.map(p => p.category).filter(Boolean))];
+            if (newCats.length > 0) {
+                let existingCats = [];
+                try { existingCats = typeof store.categories === 'string' ? JSON.parse(store.categories) : (store.categories || []); } catch (e) {}
+                const existingLower = new Set(existingCats.map(c => c.toLowerCase()));
+                const toAdd = newCats.filter(c => !existingLower.has(c.toLowerCase()));
+                if (toAdd.length > 0) {
+                    await store.update({ categories: [...existingCats, ...toAdd] });
+                }
             }
+            await syncCategoryIds(store.id);
         }
-        await syncCategoryIds(store.id);
 
         res.json({ imported: toInsert.length, skipped: skipped.length, skippedDetails: skipped });
     } catch (error) {
@@ -2680,10 +2718,18 @@ router.post('/:storeId/products', auth, async (req, res) => {
             }
         }
 
-        const product = await WaProduct.create(payload);
-        await syncCategoryIds(product.storeId);
-        // The page adds this reply to its list (Phase 4.5): re-read it so the category links and
-        // any name the sync corrected are in it
+        let product;
+        if (store.categoryIdsSyncedAt) {
+            // Step 3: resolve the category/subcategory names straight to ids (creating any that
+            // are new), and never write them onto the product
+            const { categoryId, subCategoryIds } = await resolveCategoryIds(store.id, { category: payload.category, subCategories: payload.subCategories });
+            delete payload.category; delete payload.subCategories;
+            product = await WaProduct.create({ ...payload, categoryId, subCategoryIds });
+        } else {
+            product = await WaProduct.create(payload);
+            await syncCategoryIds(product.storeId);
+        }
+        // The page adds this reply to its list (Phase 4.5): re-read it so the category links are in it
         await product.reload();
         res.status(201).json(product);
     } catch (error) {
@@ -2761,8 +2807,28 @@ router.put('/products/:productId', auth, async (req, res) => {
         // Removing this behaviour prevents media library files from disappearing when
         // the store owner swaps product images.
 
+        // Step 3: a converted store's category / subCategories are never written as text -- not
+        // even for a moment, the way create and the other routes already don't. Only when this
+        // request touched one of them does anything run here, instead of resyncing the whole
+        // store on every save as before: a category change is resolved by the name just sent,
+        // and a subcategory-only change by the product's own (already correct) categoryId.
+        const sentCategory = payload.category;
+        const sentSubCategories = payload.subCategories;
+        const touchesCategory = sentCategory !== undefined;
+        const touchesSubs = sentSubCategories !== undefined;
+        if (store.categoryIdsSyncedAt) { delete payload.category; delete payload.subCategories; }
         await product.update(payload);
-        await syncCategoryIds(product.storeId);
+        if (store.categoryIdsSyncedAt) {
+            if (touchesCategory) {
+                const { categoryId, subCategoryIds } = await resolveCategoryIds(store.id, { category: sentCategory, subCategories: touchesSubs ? sentSubCategories : [] });
+                await product.update({ categoryId, subCategoryIds });
+            } else if (touchesSubs) {
+                const { subCategoryIds } = await resolveCategoryIds(store.id, { categoryId: product.categoryId, subCategories: sentSubCategories });
+                await product.update({ subCategoryIds });
+            }
+        } else {
+            await syncCategoryIds(product.storeId);
+        }
         await product.reload(); // the page puts this reply in its list (Phase 4.5)
         res.json(product);
     } catch (error) {
@@ -2784,7 +2850,9 @@ router.delete('/products/:productId', auth, async (req, res) => {
         // Physical file deletion must be done explicitly from the Media Manager.
 
         await product.destroy();
-        await syncCategoryIds(store.id);
+        // A converted store's rows don't need the whole-store sync for a delete (database plan,
+        // step 3): nothing it reads or writes depends on the one product that's gone
+        if (!store.categoryIdsSyncedAt) await syncCategoryIds(store.id);
         res.json({ success: true, message: 'Product deleted' });
     } catch (error) {
         res.status(500).json({ error: 'Failed to delete product' });
@@ -2813,25 +2881,41 @@ router.patch('/:storeId/products/bulk-subcategory', auth, async (req, res) => {
             }
         });
 
-        for (const product of products) {
-            const updates = {};
-            
-            if (category !== undefined && category !== null && category !== '') {
-                updates.category = category;
+        if (store.categoryIdsSyncedAt) {
+            // Step 3: resolve once for the whole batch, instead of writing the name onto every
+            // product and resyncing the whole store afterward. The page always sends a category
+            // (the button is disabled without one); without one there is nothing to resolve or
+            // sync, so a converted store does nothing rather than fall back to the old path.
+            if (category) {
+                const { categoryId, subCategoryIds: newSubIds } = await resolveCategoryIds(store.id, { category, subCategories: validSubCategories });
+                for (const product of products) {
+                    const subCategoryIds = mode === 'append'
+                        ? [...new Set([...(Array.isArray(product.subCategoryIds) ? product.subCategoryIds : []), ...newSubIds])]
+                        : newSubIds;
+                    await product.update({ categoryId, subCategoryIds });
+                }
             }
-            
-            if (mode === 'append') {
-                const existingSubs = Array.isArray(product.subCategories) ? product.subCategories : [];
-                // Merge and ensure unique values
-                updates.subCategories = [...new Set([...existingSubs, ...validSubCategories])];
-            } else {
-                // Default replace mode
-                updates.subCategories = validSubCategories;
+        } else {
+            for (const product of products) {
+                const updates = {};
+
+                if (category !== undefined && category !== null && category !== '') {
+                    updates.category = category;
+                }
+
+                if (mode === 'append') {
+                    const existingSubs = Array.isArray(product.subCategories) ? product.subCategories : [];
+                    // Merge and ensure unique values
+                    updates.subCategories = [...new Set([...existingSubs, ...validSubCategories])];
+                } else {
+                    // Default replace mode
+                    updates.subCategories = validSubCategories;
+                }
+
+                await product.update(updates);
             }
-            
-            await product.update(updates);
+            await syncCategoryIds(store.id);
         }
-        await syncCategoryIds(store.id);
 
         // The changed products, re-read after the category sync: the page puts them in its list
         // instead of loading every product again (Phase 4.5)
@@ -2893,7 +2977,7 @@ router.post('/:storeId/products/bulk-delete', auth, async (req, res) => {
                 storeId: req.params.storeId
             }
         });
-        await syncCategoryIds(store.id);
+        if (!store.categoryIdsSyncedAt) await syncCategoryIds(store.id);
 
         res.json({ success: true, count: deletedCount, message: `Successfully deleted ${deletedCount} products` });
     } catch (error) {
