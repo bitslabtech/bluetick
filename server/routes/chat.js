@@ -4,6 +4,7 @@ const router = express.Router();
 const { Op } = require('sequelize');
 const { phoneVariants } = require('../utils/normalizePhone');
 const Conversation = require('../models/Conversation');
+const { withLabels, labelsByOwner } = require('../services/labelLinks');
 const ChatMessage = require('../models/ChatMessage');
 const { loadHistory } = require('../services/chatHistory');
 const Settings = require('../models/Settings');
@@ -120,9 +121,9 @@ router.get('/conversations', async (req, res) => {
             });
         }
 
-        const data = conversations.map(c => {
-            const json = c.toJSON();
-            json.inFlow = !!inFlowMap[c.phoneNumber];
+        // Labels ("Tags") come from the link table (plan 5.2 release 2), not the JSON copy on the row
+        const data = (await withLabels('conversation', conversations)).map(json => {
+            json.inFlow = !!inFlowMap[json.phoneNumber];
             return json;
         });
 
@@ -201,7 +202,7 @@ router.get('/conversations/:id/contact', async (req, res) => {
             }, req.user));
         }
 
-        res.json(applyPrivacyMask(contact, req.user));
+        res.json(applyPrivacyMask(await withLabels('contact', contact), req.user));
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
@@ -711,7 +712,9 @@ router.patch('/conversations/:id/labels', async (req, res) => {
         if (!conversation) return res.status(404).json({ error: 'Not found' });
         conversation.labels = req.body.labels || [];
         await conversation.save();
-        res.json({ success: true, labels: conversation.labels });
+        // what was kept: real labels of this account, in the order sent (the 0017 trigger mirrored the save)
+        const saved = await labelsByOwner('conversation', [conversation.id]);
+        res.json({ success: true, labels: saved.get(conversation.id) || [] });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

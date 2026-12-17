@@ -485,7 +485,7 @@ router.get('/leads', async (req, res) => {
         // Get paginated leads
         const [leads] = await sequelize.query(`
             SELECT 
-                id, name, phone, email, tags, labels, status,
+                id, name, phone, email, tags, status,
                 "ctwaSource",
                 "createdAt", "updatedAt"
             FROM "Contacts"
@@ -493,6 +493,9 @@ router.get('/leads', async (req, res) => {
             ORDER BY "createdAt" DESC
             LIMIT :limit OFFSET :offset
         `, { replacements });
+
+        // Labels ("Tags") from the link table (plan 5.2 release 2)
+        const leadLabels = await require('../services/labelLinks').labelsByOwner('contact', leads.map(l => l.id));
 
         // Calculate 72-hour window status for each lead
         const now = new Date();
@@ -503,6 +506,7 @@ router.get('/leads', async (req, res) => {
             
             return {
                 ...lead,
+                labels: leadLabels.get(lead.id) || [],
                 windowStatus: windowHoursLeft > 0 ? 'active' : 'expired',
                 windowHoursLeft: Math.round(windowHoursLeft * 10) / 10,
                 adName: lead.ctwaSource?.headline || 'Unknown Ad',
