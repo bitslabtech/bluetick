@@ -847,6 +847,24 @@ Every split follows the same steps:
 | L5 | Live checks that were never done | Real Embedded Signup with a real number (since the account table), a real campaign with a button click and a retry, the staging webhooks (staging gets none; only production can be checked) | You, with a real phone number |
 | L6 | 5.2, 5c, 5d, rest of 5g, Phase 6 | Only when a measurement or a bug asks for it | Decide later |
 
+**5.2 labels and groups: what the code looks like (17 Dec, read before any change)**
+- A contact belongs to a group by carrying the group's **name** in `Contacts.tags` (text array). Groups are rows in `Groups`, but many writers add tags without a group row (Facebook sign-up and plan tags, landing page, API v1, flow actions, demo form, billing and admin plan changes): about 20 write sites in 13 files. `tagExpiry` (JSON, tag name to date) is read by the nightly scheduler and written by `AutoTagger`.
+- A contact's labels are a JSON copy `{id, name, color}` in `Contacts.labels`; a conversation has its own copy in `Conversations.labels`, **sent whole by the client** (`PATCH /conversations/:id/labels`). Renaming or deleting a label rewrites both tables with SQL (`rewriteLabels`); filtering contacts by label is a text match on the JSON (`LIKE '%"id":"..."%'`).
+- Readers: group and label counts, campaign targeting, contact filters, flows, retry and campaign variables, inbox badges (6 client files read `labels` and `tags` as they are today).
+
+**5.2 design**
+| Table | Columns | Replaces |
+|---|---|---|
+| `ContactGroups` | contactId, groupId, expiresAt (empty = permanent); primary key (contactId, groupId); both keys `ON DELETE CASCADE` | `Contacts.tags` and `Contacts.tagExpiry` |
+| `ContactLabels` | contactId, labelId; primary key both; `ON DELETE CASCADE` | `Contacts.labels` |
+| `ConversationLabels` | conversationId, labelId; same | `Conversations.labels` |
+- **Tags without a group row become group rows** (the app already creates one on contact create and import, so this is its own rule). The copy report lists how many per account first. Label copies with an id that is not a real label (the flow fallback badge `{id: "Hot lead"}`) are not copied; the report counts them.
+- **API shape stays the same:** replies still carry `tags` as names and `labels` as `{id, name, color}`, built from the link rows. The client changes nothing.
+- **Release 1 (expand, no behaviour change):** migration with the three tables, the copy, and a **database trigger** on `Contacts` and `Conversations` that mirrors `tags`, `tagExpiry` and `labels` into the link rows on every insert and update. Because the trigger sits in the database it covers all 20 write sites, the raw SQL ones too, with no code edits. Check script: link rows equal the old columns, 0 differences.
+- **Release 2 (switch reads and the edits that were many-row rewrites):** counts, campaign targeting, filters and the replies read the link rows; renaming a group or label becomes one row update, deleting a label removes its links by the key rule. `renameContactTag` and `rewriteLabels` go away. Old columns and trigger stay as the undo.
+- **Release 3 (a week later, backup first):** writers write the link rows through one module (`services/contactLinks.js`), the trigger and the old columns are dropped.
+- **Risks:** many writers, so release 3 is the careful one; a trigger adds a little cost to each contact write (contact writes are low volume next to messages); a conversation label list sent by the client must match real labels (unknown ids are ignored and counted in the log).
+
 Rules that apply to every batch: staging first, then a check, then production; a fresh Coolify backup before anything that deletes data or columns; `npm test` before each production push; no `sequelize.sync()` any more, so each change is a numbered migration with `expected-schema.txt` regenerated.
 
 Outside the database plan, with their own tracking: plan IDs (next: M6), the 67-fix audit items #6 and #26 (deferred to last), the SEO deferred items, the add-on marketplace AI pricing decision (H5).
