@@ -12,13 +12,11 @@ test('bulk tag: one UPDATE, contacts that already have the tag left alone', () =
     expect(src).not.toMatch(/await Promise\.all\(updates\);/);
 });
 
-test('label rename and delete: one UPDATE per table, not a save per contact', () => {
+test('label rename and delete: no copies left to rewrite (links, release 3 / migration 0021)', () => {
     const src = read('routes/labels.js');
-    expect(src).toMatch(/for \(const table of \['Contacts', 'Conversations'\]\)/);
-    expect(src).toMatch(/WITH ORDINALITY/);
-    expect(src).not.toMatch(/forEachBatch/);
-    expect(src).toMatch(/await rewriteLabels\(ownerId, label\.id, updated\);/);
-    expect(src).toMatch(/await rewriteLabels\(ownerId, labelId, null\);/);
+    expect(src).not.toMatch(/rewriteLabels|forEachBatch|Contact\.|Conversation\./);
+    expect(src).toMatch(/await label\.save\(\);/);
+    expect(src).toMatch(/await label\.destroy\(\);/);
 });
 
 test('bulk order status: one UPDATE; notifications only for orders whose status changed', () => {

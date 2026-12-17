@@ -4,7 +4,7 @@ const router = express.Router();
 const { Op } = require('sequelize');
 const { phoneVariants } = require('../utils/normalizePhone');
 const Conversation = require('../models/Conversation');
-const { withLabels, labelsByOwner } = require('../services/labelLinks');
+const { withLabels, labelsByOwner, setLabels } = require('../services/labelLinks');
 const ChatMessage = require('../models/ChatMessage');
 const { loadHistory } = require('../services/chatHistory');
 const Settings = require('../models/Settings');
@@ -248,11 +248,11 @@ router.delete('/conversations/:id', async (req, res) => {
                 contactName: null,
                 lastMessage: null,
                 notes: null,
-                labels: [],
                 assignedTo: null,
                 assignedToName: null,
                 unreadCount: 0
             }, { transaction: t });
+            await setLabels('conversation', conversation.id, [], { transaction: t });
             await conversation.destroy({ transaction: t });
         });
 
@@ -710,9 +710,8 @@ router.patch('/conversations/:id/labels', async (req, res) => {
         const ownerId = req.user.parentUserId || req.user.id;
         const conversation = await Conversation.findOne({ where: { id: req.params.id, userId: ownerId } });
         if (!conversation) return res.status(404).json({ error: 'Not found' });
-        conversation.labels = req.body.labels || [];
-        await conversation.save();
-        // what was kept: real labels of this account, in the order sent (the 0017 trigger mirrored the save)
+        await setLabels('conversation', conversation.id, req.body.labels || []);
+        // what was kept: real labels of this account, in the order sent
         const saved = await labelsByOwner('conversation', [conversation.id]);
         res.json({ success: true, labels: saved.get(conversation.id) || [] });
     } catch (err) {

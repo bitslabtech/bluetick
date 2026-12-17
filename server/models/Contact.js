@@ -23,10 +23,7 @@ const Contact = sequelize.define('Contact', {
         type: DataTypes.ARRAY(DataTypes.STRING),
         defaultValue: []
     },
-    labels: {
-        type: DataTypes.JSON, // Storing full label objects {id, name, color}
-        defaultValue: []
-    },
+    // Labels (tags) are links in ContactLabels (services/labelLinks.js); the JSON column was dropped in migration 0021
     status: {
         type: DataTypes.STRING,
         allowNull: true,

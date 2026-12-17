@@ -3,7 +3,7 @@ const router = require('express').Router();
 const { Op } = require('sequelize');
 const { sequelize } = require('../config/database');
 const Contact = require('../models/Contact');
-const { withLabels, hasLabelWhere } = require('../services/labelLinks');
+const { withLabels, hasLabelWhere, setLabels, addContactLabelsByPhone } = require('../services/labelLinks');
 const { countTags } = require('../utils/contactTags');
 const auth = require('../middleware/auth');
 const logActivity = require('../utils/logger');
@@ -455,10 +455,17 @@ router.post('/import', async (req, res) => {
 
             if (dedupedChunk.length === 0) continue;
 
-            const created = await Contact.bulkCreate(dedupedChunk, {
+            // Tags (labels) live in ContactLabels: strip them from the rows, link them by phone afterwards
+            const withTags = dedupedChunk.filter(c => Array.isArray(c.labels) && c.labels.length);
+            const created = await Contact.bulkCreate(dedupedChunk.map(({ labels, ...c }) => c), {
                 ignoreDuplicates: true,
                 validate: true
             });
+            if (withTags.length) {
+                // Only phones that were new before this chunk (dedupedChunk); a phone twice in the file keeps the first row's tags
+                const seen = new Set();
+                await addContactLabelsByPhone(req.user.id, withTags.filter(c => !seen.has(c.phone) && seen.add(c.phone)));
+            }
             // Add newly created phones to the set so later chunks in this same
             // import batch also see them as duplicates.
             created.forEach(c => {
@@ -486,7 +493,7 @@ router.post('/import', async (req, res) => {
 // ADD contact
 router.post('/', async (req, res) => {
     try {
-        const { name, phone, email, tags } = req.body;
+        const { name, phone, email, tags, labels } = req.body;
 
         // 1. Validations
         if (!name || !phone) {
@@ -553,6 +560,8 @@ router.post('/', async (req, res) => {
             createdById: req.user.realId || req.user.id,
             status: 'New' // New contacts always start as 'New'
         });
+        // The tag picked in "Add contact" (before 17 Dec 2026 it was dropped here)
+        if (Array.isArray(labels) && labels.length) await setLabels('contact', newContact.id, labels);
 
         // Sync tags to groups
         if (tags && tags.length > 0) {
@@ -618,9 +627,9 @@ router.put('/:id', async (req, res) => {
             name: name !== undefined ? name : contact.name,
             phone: cleanPhone !== undefined ? cleanPhone : contact.phone,
             email: email !== undefined ? email : contact.email,
-            tags: tags !== undefined ? tags : contact.tags,
-            labels: labels !== undefined ? labels : contact.labels
+            tags: tags !== undefined ? tags : contact.tags
         });
+        if (labels !== undefined) await setLabels('contact', contact.id, labels);
 
         // Sync tags to groups
         if (tags && tags.length > 0) {

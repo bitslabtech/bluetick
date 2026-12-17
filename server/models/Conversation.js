@@ -32,11 +32,7 @@ const Conversation = sequelize.define('Conversation', {
         type: DataTypes.DATE,
         allowNull: true
     },
-    // Labels/tags as JSON array e.g. [{label:'VIP', color:'green'}]
-    labels: {
-        type: DataTypes.JSON,
-        defaultValue: []
-    },
+    // Labels (tags) are links in ConversationLabels (services/labelLinks.js); the JSON column was dropped in migration 0021
     // Internal agent notes for this conversation
     notes: {
         type: DataTypes.TEXT,

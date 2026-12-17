@@ -159,7 +159,6 @@ column Contacts.createdById uuid
 column Contacts.ctwaSource jsonb
 column Contacts.email character varying(255)
 column Contacts.id uuid NOT NULL
-column Contacts.labels json DEFAULT '[]'::json
 column Contacts.name character varying(255) NOT NULL
 column Contacts.phone character varying(255) NOT NULL
 column Contacts.status character varying(255) DEFAULT 'New'::character varying
@@ -179,7 +178,6 @@ column Conversations.contactName character varying(255)
 column Conversations.createdAt timestamp with time zone NOT NULL
 column Conversations.deletedAt timestamp with time zone
 column Conversations.id uuid NOT NULL
-column Conversations.labels json DEFAULT '[]'::json
 column Conversations.lastInboundMessageAt timestamp with time zone
 column Conversations.lastMessage text
 column Conversations.lastMessageAt timestamp with time zone
@@ -578,7 +576,6 @@ column RoadmapItems.suggesterName character varying(255)
 column RoadmapItems.title character varying(255) NOT NULL
 column RoadmapItems.updatedAt timestamp with time zone NOT NULL
 column RoadmapItems.upvotes integer DEFAULT 0
-column RoadmapItems.voters json DEFAULT '[]'::json
 column RoadmapVotes.createdAt timestamp with time zone NOT NULL DEFAULT now()
 column RoadmapVotes.itemId uuid NOT NULL
 column RoadmapVotes.userId uuid NOT NULL
@@ -1641,7 +1638,3 @@ table WebhookEvents
 table Webhooks
 table WhatsappAccounts
 table blogs
-trigger Contacts: CREATE TRIGGER AFTER INSERT ON "Contacts" FOR EACH ROW WHEN ((new.labels IS NOT NULL)) EXECUTE FUNCTION mirror_contacts_labels() [mirror_contacts_labels_insert]
-trigger Contacts: CREATE TRIGGER AFTER UPDATE OF labels ON "Contacts" FOR EACH ROW WHEN (((new.labels)::text IS DISTINCT FROM (old.labels)::text)) EXECUTE FUNCTION mirror_contacts_labels() [mirror_contacts_labels_update]
-trigger Conversations: CREATE TRIGGER AFTER INSERT ON "Conversations" FOR EACH ROW WHEN ((new.labels IS NOT NULL)) EXECUTE FUNCTION mirror_conversations_labels() [mirror_conversations_labels_insert]
-trigger Conversations: CREATE TRIGGER AFTER UPDATE OF labels ON "Conversations" FOR EACH ROW WHEN (((new.labels)::text IS DISTINCT FROM (old.labels)::text)) EXECUTE FUNCTION mirror_conversations_labels() [mirror_conversations_labels_update]
