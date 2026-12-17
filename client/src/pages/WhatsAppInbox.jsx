@@ -20,6 +20,7 @@ import TopHeader from '../components/TopHeader';
 import MediaPickerModal, { MIME_PRESETS } from '../components/MediaPickerModal';
 import MediaGallery from './MediaGallery';
 import MediaLightbox from '../components/MediaLightbox';
+import { syncLabelNames } from '../utils/labelCatalog';
 
 
 const API_BASE = import.meta.env.VITE_API_URL || '';
@@ -2107,6 +2108,12 @@ const WhatsAppInbox = () => {
                                 }
                                 setSelectedChat(updated);
                                 setConversations(prev => prev.map(c => c.id === updated.id ? updated : c));
+                            }}
+                            onLabelsChanged={(catalog) => {
+                                // a tag was renamed, recoloured or deleted: refresh it on every chat on screen
+                                const sync = (c) => (c && Array.isArray(c.labels) ? { ...c, labels: syncLabelNames(c.labels, catalog) } : c);
+                                setSelectedChat(prev => sync(prev));
+                                setConversations(prev => prev.map(sync));
                             }}
                         />
                     )}

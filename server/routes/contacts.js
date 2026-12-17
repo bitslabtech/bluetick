@@ -3,6 +3,7 @@ const router = require('express').Router();
 const { Op } = require('sequelize');
 const { sequelize } = require('../config/database');
 const Contact = require('../models/Contact');
+const { withLabels, hasLabelWhere } = require('../services/labelLinks');
 const { countTags } = require('../utils/contactTags');
 const auth = require('../middleware/auth');
 const logActivity = require('../utils/logger');
@@ -311,7 +312,7 @@ router.get('/by-phone/:phone', async (req, res) => {
         if (!contact) {
             return res.status(404).json({ error: 'Contact not found' });
         }
-        res.json(applyPrivacyMask(contact, req.user));
+        res.json(applyPrivacyMask(await withLabels('contact', contact), req.user));
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
@@ -344,18 +345,10 @@ router.get('/', async (req, res) => {
             whereClause.tags = { [Op.contains]: [group] };
         }
 
-        let includeClause = [];
-        // If label is specified and it's an ID, we only fetch contacts with that label
-        // We will just filter client side or handle labels dynamically. Since labels is a JSON field in Contact, we can cast it if needed, or query it.
-        // Assume label filtering is complex if JSON, but we can roughly search it
+        // Label ("Tag") filter: a lookup in the link table (plan 5.2 release 2); it was a text match on the JSON copy
         if (label !== 'All') {
             whereClause[Op.and] = whereClause[Op.and] || [];
-            whereClause[Op.and].push(
-                sequelize.where(
-                    sequelize.cast(sequelize.col('labels'), 'VARCHAR'),
-                    { [Op.like]: `%"id":"${label}"%` }
-                )
-            );
+            whereClause[Op.and].push(hasLabelWhere('contact', label, Contact.name));
         }
 
         const { count, rows } = await Contact.findAndCountAll({
@@ -376,7 +369,7 @@ router.get('/', async (req, res) => {
         );
 
         res.json({
-            contacts: applyPrivacyMask(rows, req.user),
+            contacts: applyPrivacyMask(await withLabels('contact', rows), req.user),
             total: count,
             totalPages: Math.ceil(count / limitNum),
             currentPage: pageNum,
@@ -643,7 +636,7 @@ router.put('/:id', async (req, res) => {
         // Log Activity
         await logActivity(req, 'Contact Updated', `Updated contact ID: ${contact.id}`);
 
-        res.json(contact);
+        res.json(await withLabels('contact', contact));
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

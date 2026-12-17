@@ -3,10 +3,11 @@ import axios from 'axios';
 import { X, User, Phone, Tag, FileText, Trash2, MessageSquare, Clock, Tags, Users, ChevronDown, Check } from 'lucide-react';
 import { formatShortDate } from '../utils/dateFormat';
 import ManageLabelsModal from './ManageLabelsModal';
+import { syncLabelNames } from '../utils/labelCatalog';
 
 const API_BASE = import.meta.env.VITE_API_URL || `${import.meta.env.VITE_API_URL}`;
 
-export default function ContactInfoPanel({ conversation, onClose, onUpdate, teamPolicy, isSubMember }) {
+export default function ContactInfoPanel({ conversation, onClose, onUpdate, onLabelsChanged, teamPolicy, isSubMember }) {
     const panelRef = useRef(null);
     const [notes, setNotes] = useState(conversation?.notes || '');
     const [labels, setLabels] = useState(conversation?.labels || []);
@@ -48,12 +49,20 @@ export default function ContactInfoPanel({ conversation, onClose, onUpdate, team
         fetchGroups();
     }, [fetchLabels, fetchGroups]);
 
-    // Re-fetch labels when ManageLabelsModal is closed to ensure we have the latest list
-    useEffect(() => {
-        if (!showLabelsModal) {
-            fetchLabels();
+    // When Manage Tags closes: reload the tag list, and refresh the tags already shown on this chat (and, through
+    // onLabelsChanged, on every chat in the list) so a renamed or deleted tag shows at once, not after a reload.
+    const closeManageLabels = async () => {
+        setShowLabelsModal(false);
+        try {
+            const res = await axios.get(`${API_BASE}/api/labels`);
+            const catalog = res.data || [];
+            setAvailableLabels(catalog);
+            setLabels(prev => syncLabelNames(prev, catalog));
+            onLabelsChanged?.(catalog);
+        } catch (err) {
+            console.error('Failed to load labels', err);
         }
-    }, [showLabelsModal, fetchLabels]);
+    };
 
     useEffect(() => {
         if (!conversation) return;
@@ -431,7 +440,7 @@ export default function ContactInfoPanel({ conversation, onClose, onUpdate, team
 
             {/* Manage Labels Modal */}
             {showLabelsModal && (
-                <ManageLabelsModal onClose={() => setShowLabelsModal(false)} />
+                <ManageLabelsModal onClose={closeManageLabels} />
             )}
         </div>
     );

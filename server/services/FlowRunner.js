@@ -190,12 +190,13 @@ class FlowRunner {
                                 const existingLabel = await Label.findOne({
                                     where: { name: actionValue, userId: this.userId }
                                 });
-                                const alreadyAdded = currentLabels.some(l => l.name === actionValue);
-                                if (!alreadyAdded) {
-                                    currentLabels.push(existingLabel
-                                        ? { id: existingLabel.id, name: existingLabel.name, color: existingLabel.color || '#6366f1' }
-                                        : { id: actionValue, name: actionValue, color: '#6366f1' } // fallback badge if label doesn't exist
-                                    );
+                                const alreadyAdded = currentLabels.some(l => l.id === existingLabel?.id || l.name === actionValue);
+                                if (!existingLabel) {
+                                    // Tags are read from the link table (plan 5.2 release 2), which only holds real
+                                    // labels, so the old "fallback badge" {id: name} would never show. Skip it.
+                                    console.warn(`[FLOW RUNNER] Tag "${actionValue}" does not exist for this account; not added`);
+                                } else if (!alreadyAdded) {
+                                    currentLabels.push({ id: existingLabel.id, name: existingLabel.name, color: existingLabel.color || '#6366f1' });
                                 }
                             } else {
                                 currentLabels = currentLabels.filter(l => l.name !== actionValue);
@@ -752,7 +753,13 @@ class FlowRunner {
                 const Contact = require('../models/Contact');
                 const contact = await Contact.findByPk(contactId);
                 const variableRaw = node.data?.variable || '';
-                
+                // {{contact.labels}}: names from the link table (plan 5.2 release 2): current names, real labels only
+                let contactLabelNames = '';
+                if (contact && [variableRaw, node.data?.value].includes('{{contact.labels}}')) {
+                    const { labelsByOwner } = require('./labelLinks');
+                    contactLabelNames = ((await labelsByOwner('contact', [contact.id])).get(contact.id) || []).map(l => l.name).join(', ');
+                }
+
                 const parseVar = (rawStr) => {
                     if (typeof rawStr !== 'string') return rawStr;
                     if (rawStr.startsWith('{{vars.') && rawStr.endsWith('}}')) {
@@ -763,7 +770,7 @@ class FlowRunner {
                         if (prop === 'tags' || prop === 'groups') {
                             return (contact?.tags || []).join(', ');
                         } else if (prop === 'labels') {
-                            return (contact?.labels || []).map(l => l.name).join(', ');
+                            return contactLabelNames;
                         }
                         return contact?.[prop] !== undefined ? contact[prop] : '';
                     }
