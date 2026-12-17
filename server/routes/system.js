@@ -46,12 +46,22 @@ const maskSystemConfigForClient = (config) => {
     return json;
 };
 
+// The admin pages show settings.invoiceConfig.currentInvoiceSequence; the real value is in InvoiceCounters (5g).
+async function showInvoiceCounter(json) {
+    const ic = json?.settings?.invoiceConfig;
+    if (!ic || typeof ic !== 'object') return;
+    const { readInvoiceCounter } = require('../utils/invoiceNumber');
+    const next = await readInvoiceCounter();
+    if (next != null) ic.currentInvoiceSequence = next;
+}
+
 // @route   GET /api/system
 // @desc    Get full system config
 router.get('/', superAdmin, async (req, res) => {
     try {
         const config = await SystemConfig.getConfig();
         const configJson = maskSystemConfigForClient(config);
+        await showInvoiceCounter(configJson);
 
         // Attach linked admin user details
         if (configJson.settings && configJson.settings.linkedAdminUserId) {
@@ -126,6 +136,13 @@ router.put('/settings', superAdmin, async (req, res) => {
             const existingSettings = config.settings || {};
             const safeSettings = { ...req.body.settings };
 
+            // The invoice counter lives in InvoiceCounters (5g) and is set through PUT /api/invoices/counter.
+            // Pages send back the value from when they loaded; taking it would reuse invoice numbers.
+            if (safeSettings.invoiceConfig && typeof safeSettings.invoiceConfig === 'object') {
+                safeSettings.invoiceConfig = { ...safeSettings.invoiceConfig };
+                delete safeSettings.invoiceConfig.currentInvoiceSequence;
+            }
+
             // Preserve masked S3 secrets
             if (safeSettings.storage?.s3) {
                 const existingS3 = existingSettings.storage?.s3 || {};
@@ -167,7 +184,9 @@ router.put('/settings', superAdmin, async (req, res) => {
         await logActivity(req, 'System Settings Update', 'Admin updated global system configuration');
 
         // Return masked version — secrets are never sent to the browser
-        res.json(maskSystemConfigForClient(config));
+        const savedJson = maskSystemConfigForClient(config);
+        await showInvoiceCounter(savedJson);
+        res.json(savedJson);
     } catch (err) {
         console.error(err);
         res.status(500).send('Server Error');

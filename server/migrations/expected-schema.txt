@@ -271,6 +271,9 @@ column Groups.id uuid NOT NULL
 column Groups.name character varying(255) NOT NULL
 column Groups.updatedAt timestamp with time zone NOT NULL
 column Groups.userId uuid NOT NULL
+column InvoiceCounters.name character varying(32) NOT NULL
+column InvoiceCounters.nextValue integer NOT NULL
+column InvoiceCounters.updatedAt timestamp with time zone NOT NULL DEFAULT now()
 column Invoices.adminCcSentAt timestamp with time zone
 column Invoices.adminCcStatus "enum_Invoices_adminCcStatus" DEFAULT 'pending'::"enum_Invoices_adminCcStatus"
 column Invoices.buyerAddress text
@@ -576,6 +579,9 @@ column RoadmapItems.title character varying(255) NOT NULL
 column RoadmapItems.updatedAt timestamp with time zone NOT NULL
 column RoadmapItems.upvotes integer DEFAULT 0
 column RoadmapItems.voters json DEFAULT '[]'::json
+column RoadmapVotes.createdAt timestamp with time zone NOT NULL DEFAULT now()
+column RoadmapVotes.itemId uuid NOT NULL
+column RoadmapVotes.userId uuid NOT NULL
 column Settings.appName character varying(255) DEFAULT 'OneDash'::character varying
 column Settings.callSettings json DEFAULT '{"enabled":false,"allowOutsideHours":false,"hours":null,"missedCallMessage":{"enabled":true,"text":"Sorry we missed your call. Please send us a message here and we''ll get back to you shortly."},"closedMessage":{"enabled":true,"text":"Thanks for calling. We''re currently closed. Please leave us a message here and we''ll get back to you during business hours."},"fallbackAfterSec":20}'::json
 column Settings.createdAt timestamp with time zone NOT NULL
@@ -1175,6 +1181,8 @@ constraint FormResponses: p PRIMARY KEY (id) [FormResponses_pkey]
 constraint Forms: f FOREIGN KEY ("userId") REFERENCES "Users"(id) ON UPDATE CASCADE ON DELETE CASCADE [Forms_userId_fkey]
 constraint Forms: p PRIMARY KEY (id) [Forms_pkey]
 constraint Groups: p PRIMARY KEY (id) [Groups_pkey]
+constraint InvoiceCounters: c CHECK (("nextValue" > 0)) [InvoiceCounters_nextValue_check]
+constraint InvoiceCounters: p PRIMARY KEY (name) [InvoiceCounters_pkey]
 constraint Invoices: p PRIMARY KEY (id) [Invoices_pkey]
 constraint Invoices: u UNIQUE ("invoiceNumber") [Invoices_invoiceNumber_key]
 constraint Invoices: u UNIQUE ("transactionId") [Invoices_transactionId_key]
@@ -1209,6 +1217,9 @@ constraint ReferralRewards: f FOREIGN KEY ("referredUserId") REFERENCES "Users"(
 constraint ReferralRewards: f FOREIGN KEY ("referrerId") REFERENCES "Users"(id) ON UPDATE CASCADE ON DELETE CASCADE [ReferralRewards_referrerId_fkey]
 constraint ReferralRewards: p PRIMARY KEY (id) [ReferralRewards_pkey]
 constraint RoadmapItems: p PRIMARY KEY (id) [RoadmapItems_pkey]
+constraint RoadmapVotes: f FOREIGN KEY ("itemId") REFERENCES "RoadmapItems"(id) ON UPDATE CASCADE ON DELETE CASCADE [RoadmapVotes_itemId_fkey]
+constraint RoadmapVotes: f FOREIGN KEY ("userId") REFERENCES "Users"(id) ON UPDATE CASCADE ON DELETE CASCADE [RoadmapVotes_userId_fkey]
+constraint RoadmapVotes: p PRIMARY KEY ("itemId", "userId") [RoadmapVotes_pkey]
 constraint Settings: p PRIMARY KEY (id) [Settings_pkey]
 constraint StoreCustomers: f FOREIGN KEY ("storeId") REFERENCES "WaStores"(id) ON UPDATE CASCADE [StoreCustomers_storeId_fkey]
 constraint StoreCustomers: p PRIMARY KEY (id) [StoreCustomers_pkey]
@@ -1366,6 +1377,7 @@ index Forms: CREATE INDEX ON "Forms" USING btree ("userId") [forms_user_id]
 index Forms: CREATE UNIQUE INDEX ON "Forms" USING btree (id) [Forms_pkey]
 index Groups: CREATE UNIQUE INDEX ON "Groups" USING btree (id) [Groups_pkey]
 index Groups: CREATE UNIQUE INDEX ON "Groups" USING btree (name, "userId") [groups_name_user_id]
+index InvoiceCounters: CREATE UNIQUE INDEX ON "InvoiceCounters" USING btree (name) [InvoiceCounters_pkey]
 index Invoices: CREATE UNIQUE INDEX ON "Invoices" USING btree ("invoiceNumber") [Invoices_invoiceNumber_key]
 index Invoices: CREATE UNIQUE INDEX ON "Invoices" USING btree ("transactionId") [Invoices_transactionId_key]
 index Invoices: CREATE UNIQUE INDEX ON "Invoices" USING btree (id) [Invoices_pkey]
@@ -1417,6 +1429,8 @@ index QuickReplies: CREATE UNIQUE INDEX ON "QuickReplies" USING btree (id) [Quic
 index ReferralRewards: CREATE INDEX ON "ReferralRewards" USING btree ("referrerId") [referral_rewards_referrer_id]
 index ReferralRewards: CREATE UNIQUE INDEX ON "ReferralRewards" USING btree (id) [ReferralRewards_pkey]
 index RoadmapItems: CREATE UNIQUE INDEX ON "RoadmapItems" USING btree (id) [RoadmapItems_pkey]
+index RoadmapVotes: CREATE INDEX ON "RoadmapVotes" USING btree ("userId") [roadmap_votes_user_id]
+index RoadmapVotes: CREATE UNIQUE INDEX ON "RoadmapVotes" USING btree ("itemId", "userId") [RoadmapVotes_pkey]
 index Settings: CREATE UNIQUE INDEX ON "Settings" USING btree ("userId") [settings_user_id_unique]
 index Settings: CREATE UNIQUE INDEX ON "Settings" USING btree (id) [Settings_pkey]
 index StoreCustomers: CREATE UNIQUE INDEX ON "StoreCustomers" USING btree ("storeId", email) WHERE (email IS NOT NULL) [store_customer_store_email_unique]
@@ -1524,6 +1538,7 @@ table Flows
 table FormResponses
 table Forms
 table Groups
+table InvoiceCounters
 table Invoices
 table KBCategories
 table Labels
@@ -1542,6 +1557,7 @@ table PolicyVersions
 table QuickReplies
 table ReferralRewards
 table RoadmapItems
+table RoadmapVotes
 table Settings
 table StoreCustomers
 table StoreItems

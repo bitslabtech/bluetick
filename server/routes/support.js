@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { Op } = require('sequelize');
+const { sequelize } = require('../config/database');
 const AdminNotification = require('../models/AdminNotification');
 const Ticket = require('../models/Ticket');
 const Article = require('../models/Article');
@@ -442,16 +443,55 @@ router.delete('/kb/:id', async (req, res) => {
 
 // --- ROADMAP ---
 
+// Votes are rows in RoadmapVotes (one per user per item, 5g migration 0018). Until 5g release 2 the item's
+// "voters" JSON is kept in step for an undo; "upvotes" is the count shown and sorted on.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Ids of the given roadmap items this user has voted for. */
+async function votedItemIds(userId, itemIds) {
+    if (!userId || !itemIds.length) return new Set();
+    const [rows] = await sequelize.query(
+        `SELECT "itemId" FROM "RoadmapVotes" WHERE "userId" = :userId AND "itemId" IN (:itemIds)`,
+        { replacements: { userId, itemIds } });
+    return new Set(rows.map(r => r.itemId));
+}
+
+/**
+ * Add the user's vote, or take it back if it is there. The item row is locked first, so two votes at the same
+ * moment queue and both count. Returns null when the item does not exist.
+ */
+async function toggleRoadmapVote(itemId, userId) {
+    if (!UUID_RE.test(String(itemId))) return null;
+    return sequelize.transaction(async (transaction) => {
+        const item = await RoadmapItem.findByPk(itemId, { lock: transaction.LOCK.UPDATE, transaction });
+        if (!item) return null;
+        const q = (sql) => sequelize.query(sql, { replacements: { itemId, userId }, transaction });
+        const [removed] = await q(`DELETE FROM "RoadmapVotes" WHERE "itemId" = :itemId AND "userId" = :userId RETURNING 1`);
+        if (!removed.length) {
+            await q(`INSERT INTO "RoadmapVotes" ("itemId", "userId", "createdAt") VALUES (:itemId, :userId, NOW()) ON CONFLICT DO NOTHING`);
+        }
+        const [[counts]] = await q(`
+            SELECT COUNT(*)::int AS "upvotes", COALESCE(json_agg("userId" ORDER BY "createdAt"), '[]'::json) AS "voters"
+              FROM "RoadmapVotes" WHERE "itemId" = :itemId`);
+        item.upvotes = counts.upvotes;
+        item.voters = counts.voters;
+        await item.save({ transaction });
+        return { item, hasVoted: !removed.length };
+    });
+}
+
+
 // GET Roadmap
 router.get('/roadmap', async (req, res) => {
     try {
         const isAdmin = req.user.isAdmin;
         const items = await RoadmapItem.findAll({ order: [['date', 'ASC']] });
+        const voted = await votedItemIds(req.user.id, items.map(i => i.id));
         const sanitized = items.map(i => {
             const obj = i.toJSON();
+            obj.hasVoted = voted.has(obj.id);
             if (!isAdmin) {
-                // Replace voters array with a simple hasVoted boolean; hide suggester identity
-                obj.hasVoted = (obj.voters || []).includes(req.user.id);
+                // Hide who voted and who suggested it
                 delete obj.voters;
                 delete obj.suggesterId;
             }
@@ -560,28 +600,11 @@ router.post('/roadmap/mark-seen', async (req, res) => {
 // PUT UPVOTE (Any User)
 router.post('/roadmap/:id/upvote', async (req, res) => {
     try {
-        const item = await RoadmapItem.findByPk(req.params.id);
-        if (item) {
-            let voters = item.voters || [];
-            const userId = req.user.id;
-
-            if (voters.includes(userId)) {
-                // Remove vote (undo)
-                voters = voters.filter(id => id !== userId);
-                item.upvotes = Math.max(0, item.upvotes - 1);
-            } else {
-                // Add vote
-                voters = [...voters, userId];
-                item.upvotes += 1;
-            }
-
-            item.voters = voters;
-            await item.save();
-        }
-        if (!item) return res.status(404).json({ error: 'Item not found' });
-        const response = item.toJSON();
+        const result = await toggleRoadmapVote(req.params.id, req.user.id);
+        if (!result) return res.status(404).json({ error: 'Item not found' });
+        const response = result.item.toJSON();
+        response.hasVoted = result.hasVoted;
         if (!req.user.isAdmin) {
-            response.hasVoted = (response.voters || []).includes(req.user.id);
             delete response.voters;
             delete response.suggesterId;
         }

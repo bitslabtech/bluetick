@@ -633,7 +633,7 @@ async function generateAndDeliverInvoice(transactionId, options = { silent: fals
     const Transaction = require('../models/Transaction');
     const User = require('../models/User');
     const SystemConfig = require('../models/SystemConfig');
-    const { getNextInvoiceNumber } = require('../utils/invoiceNumber');
+    const { withNextInvoiceNumber } = require('../utils/invoiceNumber');
 
     // ── 1. Strict anti-duplicate check ──────────────────────────────────────────
     const existingInvoice = await Invoice.findOne({ where: { transactionId } });
@@ -698,15 +698,8 @@ async function generateAndDeliverInvoice(transactionId, options = { silent: fals
         };
     }
 
-    // ── 7. Get invoice number ──────────────────────────────────────────────────
-    const invoiceNumber = await getNextInvoiceNumber(config);
-
-    // ── 8. Determine public URL base ───────────────────────────────────────────
-    const appBaseUrl = process.env.FRONTEND_URL || process.env.APP_URL || 'http://localhost:5000';
-    const backendUrl = appBaseUrl.replace(':5173', ':5000'); // Handle dev port mismatch
-
+    // ── 7. Invoice data (the number is added in step 9) ────────────────────────
     const invoiceData = {
-        invoiceNumber,
         invoiceType: ic.invoiceType || 'tax_invoice',
         invoiceDate: options.invoiceDate || txn.createdAt || new Date(),
         transactionId,
@@ -760,18 +753,24 @@ async function generateAndDeliverInvoice(transactionId, options = { silent: fals
         paymentStatus: txn.status === 'COMPLETED' ? 'paid' : 'pending'
     };
 
-    // ── 9. Generate PDF ────────────────────────────────────────────────────────
-    const pdfBuffer = await generatePdf(invoiceData, ic);
-    const { pdfPath, pdfPublicUrl } = await savePdf(pdfBuffer, invoiceNumber, user.id);
-
-    // ── 10. Save Invoice record ────────────────────────────────────────────────
-    const invoice = await Invoice.create({
-        ...invoiceData,
-        pdfPath,
-        pdfUrl: pdfPublicUrl,
-        whatsappStatus: 'pending',
-        adminCcStatus: 'pending'
+    // ── 8-10. Number, PDF and Invoice record in one transaction ───────────────
+    // The counter row stays locked until the invoice is saved: concurrent payments queue, and if the save
+    // fails (for example a second call for the same transaction) the number is not used up.
+    let pdfPublicUrl;
+    const invoice = await withNextInvoiceNumber(ic, async (number, transaction) => {
+        invoiceData.invoiceNumber = number;
+        const pdfBuffer = await generatePdf(invoiceData, ic);
+        const saved = await savePdf(pdfBuffer, number, user.id);
+        pdfPublicUrl = saved.pdfPublicUrl;
+        return Invoice.create({
+            ...invoiceData,
+            pdfPath: saved.pdfPath,
+            pdfUrl: saved.pdfPublicUrl,
+            whatsappStatus: 'pending',
+            adminCcStatus: 'pending'
+        }, { transaction });
     });
+    const invoiceNumber = invoice.invoiceNumber;
 
     console.log(`[INVOICE] Generated ${invoiceNumber} for transaction ${transactionId}`);
 
