@@ -1081,24 +1081,14 @@ const startServer = async () => {
         await sequelize.authenticate();
         console.log('PostgreSQL connected.');
 
-        require('./models/WaStoreCoupon'); // Ensure WaStoreCoupon is loaded before sync
-        require('./models/MediaFile');     // Ensure MediaFile is loaded before sync
+        require('./models/WaStoreCoupon'); // Ensure WaStoreCoupon is loaded at start-up
+        require('./models/MediaFile');     // Ensure MediaFile is loaded at start-up
         require('./models/Call');          // WhatsApp voice calls
 
-        // Schema: versioned migrations (server/migrations) always run first. DB_SCHEMA_MODE=sync (the
-        // default for now) then also runs the old start-up patches and sequelize.sync(), as before.
-        // DB_SCHEMA_MODE=migrations runs migrations only: set it once a database's structure matches
-        // the migrations (npm run db:check-schema).
+        // Schema: versioned migrations (server/migrations) are the only thing that changes the database
+        // structure. A model change needs a migration; sequelize.sync() is never run. A new, empty
+        // database is built by the baseline migration (0000). Check a database with `npm run db:check-schema`.
         await require('./utils/migrator').runMigrations(sequelize);
-        const schemaMode = (process.env.DB_SCHEMA_MODE || 'sync').toLowerCase();
-        if (schemaMode === 'migrations') {
-            console.log('[DB] DB_SCHEMA_MODE=migrations: sequelize.sync() skipped.');
-        } else {
-            if (schemaMode !== 'sync') console.warn(`[DB] Unknown DB_SCHEMA_MODE "${schemaMode}", using sync.`);
-            await require('./utils/legacySchemaPatches').runLegacySchemaPatches(sequelize);
-            await sequelize.sync({ alter: { drop: false } }); // Sync models — never drop constraints/columns
-            console.log('Database synced.');
-        }
 
         // Run one-time mediaType backfill (fixes legacy records on production after deploy)
         await backfillMediaTypes();

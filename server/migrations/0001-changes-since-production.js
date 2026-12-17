@@ -1,5 +1,5 @@
 // Structure that staging (the code) has and the production baseline doesn't, as of 12 December 2026.
-// Until now these came from sequelize.sync() and the start-up patches in utils/legacySchemaPatches.js.
+// Until now these came from sequelize.sync() and the start-up patches (utils/legacySchemaPatches.js, removed 17 Dec 2026).
 // Every statement is safe to run on a database that already has the change (staging does).
 module.exports = {
     async up({ context: { sequelize } }) {
