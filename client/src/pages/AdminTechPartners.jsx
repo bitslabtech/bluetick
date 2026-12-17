@@ -208,7 +208,7 @@ const AdminTechPartners = () => {
             showToast({ type: 'success', message: 'Partner deleted.' });
             fetchData();
         } catch (e) { 
-            showToast({ type: 'error', message: 'Delete failed' }); 
+            showToast({ type: 'error', message: e.response?.data?.error || 'Delete failed' }); 
         }
     };
 

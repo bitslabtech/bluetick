@@ -9,6 +9,10 @@
 // How to run: Coolify -> the app (server) -> Terminal:
 //   node scripts/db-reports/check-fk-orphans.js
 //
+// After migration 0019 (17 Dec 2026) the rule column shows the key that was added (CASCADE, SET NULL or
+// BLOCK = NO ACTION) and "key" says whether it exists. OutboundMessages columns get no key (history): their
+// orphans are expected and not counted.
+//
 // Rules: CASCADE = the row goes with its parent (pure child data). SET NULL = the row stays as history and
 // the link is cleared (needs a column that can be empty). DECIDE = legal or billing record, or a self link:
 // the rule needs an owner decision before the key is added.
@@ -79,8 +83,13 @@ if (require.main === module) {
         const { sequelize } = require('../../config/database');
         const q = (sql) => sequelize.query(sql, { type: sequelize.QueryTypes.SELECT });
         let withOrphans = 0;
-        console.log('table.column                                 parent(s) -> orphans      empty?  rows  with value  rule');
-        for (const [table, col, parents, rule] of COLUMNS) {
+        const { KEYS } = require('../../migrations/0019-foreign-keys');
+        const decided = new Map(KEYS.map(([t, c, , r]) => [`${t}.${c}`, r === 'NO ACTION' ? 'BLOCK' : r]));
+        const keys = new Set((await q(`SELECT conname FROM pg_constraint WHERE contype = 'f'`)).map((r) => r.conname));
+        console.log('table.column                                 parent(s) -> orphans      empty?  rows  with value  rule       key');
+        for (const [table, col, parents, proposed] of COLUMNS) {
+            const rule = decided.get(`${table}.${col}`) || (table === 'OutboundMessages' ? 'NO KEY' : proposed);
+            const hasKey = keys.has(`${table}_${col}_fkey`);
             const [meta] = await q(`SELECT is_nullable FROM information_schema.columns
                                      WHERE table_schema = 'public' AND table_name = '${table}' AND column_name = '${col}'`);
             if (!meta) { console.log(`${(table + '.' + col).padEnd(44)} COLUMN NOT FOUND`); continue; }
@@ -93,8 +102,8 @@ if (require.main === module) {
             }
             // a column with two candidate parents is fine when at least one shows 0
             const best = Math.min(...found.map((f) => Number(f.split(': ')[1])));
-            if (best > 0) withOrphans += 1;
-            console.log(`${(table + '.' + col).padEnd(44)} ${found.join(', ').padEnd(30)} ${meta.is_nullable === 'YES' ? 'yes' : 'NO '}  ${String(counts.rows).padStart(6)} ${String(counts.withValue).padStart(10)}  ${rule}`);
+            if (best > 0 && rule !== 'NO KEY') withOrphans += 1;
+            console.log(`${(table + '.' + col).padEnd(44)} ${found.join(', ').padEnd(30)} ${meta.is_nullable === 'YES' ? 'yes' : 'NO '}  ${String(counts.rows).padStart(6)} ${String(counts.withValue).padStart(10)}  ${rule.padEnd(9)}  ${hasKey ? 'yes' : (rule === 'NO KEY' ? '-' : 'MISSING')}`);
         }
         console.log('');
         console.log(`Columns with orphans (need a decision before the key is added): ${withOrphans}`);

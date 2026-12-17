@@ -891,6 +891,22 @@ Design (two releases, not three: the old copies are kept in step in release 1, s
 - **Release 1 staging check by the user (17 Dec):** check script after the votes: test item votes 1, voters 1, upvotes 1, missing 0, extra 0; counter 3, Differences 0.
 - **Release 1 promoted to production, master `b25db0d` (17 Dec),** after Coolify backup 14:47 UTC (restore point; the migration resets roadmap upvotes to the real vote count). 693 tests passed; production health 200 from 14:48 to 14:56 UTC. Production check by the user done (17 Dec): counter 4, JSON copy 4, next `BLTK/26-27/004` not used, 3 invoices, no roadmap items, Differences 0; Taxation & Invoices shows 4 = **RELEASE 1 COMPLETE**. Undo: redeploy master `aa3c13a` (the JSON copies are current). **Release 2 earliest 24 Dec**, backup first: stop writing `currentInvoiceSequence` and `voters`, drop `voters`, remove the JSON key.
 
+#### 5.4 foreign keys (17 Dec)
+
+Orphan report (`scripts/db-reports/check-fk-orphans.js`, 50 columns) on staging and production 17 Dec: the only broken links were `OutboundMessages.contactId` (production 1208, staging 3: deleted contacts) and `Users.planId` (staging 1). The user asked for the best choice; decided from the code:
+
+| Group | Rule |
+|-------|------|
+| Accounts are never removed from `Users` (account deletion marks the row 'deleted'), so a key to Users only stops mistakes | |
+| Money and usage records: Invoices (user, payment), Transactions.userId, OutboundUsages, WaUsageDailies, MessageBillings, TechPartnerEarnings, TechPartnerPayouts (user, partner), ApiUsageLogs.userId; team owner `Users.parentUserId` | BLOCK (no automatic delete) |
+| Account data (contacts, chats, calls, templates, media, labels, groups, settings, tickets, vCard logs, campaigns, device tokens, quick replies, auto-tag rules), store categories by store, notices by plan | CASCADE |
+| Optional links: created-by, plan, partner, referred-by, store customer, product category, category parent, API key, roadmap suggester, vCard of an enquiry | SET NULL |
+| `OutboundMessages` (contact, campaign, conversation, actor, owner) | No key: history. A deleted contact keeps its id, so a retarget skips that person instead of messaging the bare phone |
+
+Choices that differ from the first proposal: category parent SET NULL, not CASCADE (the store category sync deletes old categories before re-pointing their children); vCard enquiries are leads kept after the vCard is deleted ("Unknown vCard"), so `vcardId` became nullable with SET NULL. Ambiguous parents from the code: Coupons, Users and TechPartnerPayouts `techPartnerId` → TechPartners; TechPartnerEarnings.referrerId → Users.
+
+- **Written 17 Dec:** migration 0019 (45 keys, 10 indexes on child columns whose parents are really deleted; clears links to missing rows before a SET NULL key; any other broken link stops the migration with a clear error, and nothing is applied). Account deletion now keeps a buyer's partner payout rows (commission records, like payments) and switches off, instead of deleting, a partner profile that has payouts; the admin partner delete answers 409 "has payout records" (page shows the message). `check-fk-orphans.js` shows the final rule and whether the key exists. Scratch Postgres: the guard stopped on 21 test invoices without a payment (nothing applied), ran after cleanup; a user on a missing plan cleared; children of missing parents refused; hard delete of a user with invoices blocked; unused plan delete clears its users; vCard delete keeps the lead; parent category delete keeps the sub-category; conversation delete removes its calls; store delete removes its categories; partner with payouts blocked; a full account deletion with no failed part (partner switched off, payout kept, account data gone, user row 'deleted'); down/up. `expected-schema.txt` 1647 items. `storeDeletion.test.js` now allows a cascading table in the store list. 693 tests passed. Coolify backup 17 Dec 15:11 UTC taken before starting.
+
 Rules that apply to every batch: staging first, then a check, then production; a fresh Coolify backup before anything that deletes data or columns; `npm test` before each production push; no `sequelize.sync()` any more, so each change is a numbered migration with `expected-schema.txt` regenerated.
 
 Outside the database plan, with their own tracking: plan IDs (next: M6), the 67-fix audit items #6 and #26 (deferred to last), the SEO deferred items, the add-on marketplace AI pricing decision (H5).

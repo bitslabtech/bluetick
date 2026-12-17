@@ -131,6 +131,10 @@ router.delete('/:id', superAdmin, async (req, res) => {
         await logActivity(req, 'Tech Partner Deleted', `Admin deleted Tech Partner: ${partner.name}`);
         res.json({ success: true, message: `Tech Partner "${partner.name}" deleted.` });
     } catch (err) {
+        if (err.name === 'SequelizeForeignKeyConstraintError') {
+            // Payout records keep their partner (migration 0019)
+            return res.status(409).json({ error: 'This partner has payout records, so it cannot be deleted. Switch it off instead.', code: 'PARTNER_HAS_PAYOUTS' });
+        }
         console.error('[TECH PARTNER DELETE]', err);
         res.status(500).json({ error: err.message });
     }

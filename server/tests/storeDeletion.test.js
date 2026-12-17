@@ -50,6 +50,10 @@ test('every store table in the expected schema is covered', () => {
     const schema = fs.readFileSync(require('path').join(__dirname, '..', 'migrations', 'expected-schema.txt'), 'utf8');
     // A table whose storeId foreign key is ON DELETE CASCADE (WaStoreCounters) goes with the store row by itself
     const cascades = new Set([...schema.matchAll(/^constraint (\w+): f FOREIGN KEY \("storeId"\) REFERENCES "WaStores"\(id\) .*ON DELETE CASCADE/gm)].map((m) => m[1]));
-    const withStoreId = [...schema.matchAll(/^column (\w+)\.storeId /gm)].map((m) => m[1]).filter((t) => !cascades.has(t)).sort();
-    expect([...STORE_TABLES].sort()).toEqual(withStoreId);
+    const allWithStoreId = [...schema.matchAll(/^column (\w+)\.storeId /gm)].map((m) => m[1]);
+    const withStoreId = allWithStoreId.filter((t) => !cascades.has(t)).sort();
+    // Every table without the cascade is deleted explicitly; the list may also name a cascading one
+    // (WaCategories, key added in migration 0019), but nothing that has no storeId
+    expect(withStoreId.filter((t) => !STORE_TABLES.includes(t))).toEqual([]);
+    expect([...STORE_TABLES].filter((t) => !allWithStoreId.includes(t))).toEqual([]);
 });

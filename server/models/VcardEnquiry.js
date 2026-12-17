@@ -8,8 +8,8 @@ const VcardEnquiry = sequelize.define('VcardEnquiry', {
         autoIncrement: true
     },
     vcardId: {
-        type: DataTypes.UUID,  // Vcards.id is UUID
-        allowNull: false
+        type: DataTypes.UUID,  // Vcards.id is UUID; empty once the vCard is deleted (the lead is kept)
+        allowNull: true
     },
     userId: { // The owner of the vcard
         type: DataTypes.UUID,  // Users.id is UUID
