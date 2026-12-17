@@ -11,6 +11,7 @@
  *   POST /api/invoices/:id/resend  — Re-trigger WhatsApp delivery
  *   GET  /api/invoices/export/csv  — CSV export of all/filtered invoices
  *   POST /api/invoices/test-send   — Send test invoice to admin phone
+ *   PUT  /api/invoices/counter     — Set the number the next invoice gets
  *
  * User endpoints (require auth — own invoices only):
  *   GET  /api/invoices/my          — List user's own invoices
@@ -401,6 +402,23 @@ router.post('/my/:id/resend', auth, async (req, res) => {
     }
 });
 
+// PUT /api/invoices/counter — Set the {SEQ} the next invoice gets (the invoice panel's "next number" box).
+// The counter lives in the InvoiceCounters table (5g); settings saves no longer change it. Refuses a number that
+// is already on an invoice with the saved format.
+router.put('/counter', auth, admin, async (req, res) => {
+    try {
+        const SystemConfig = require('../models/SystemConfig');
+        const { setNextInvoiceNumber } = require('../utils/invoiceNumber');
+        const config = await SystemConfig.getConfig();
+        const result = await setNextInvoiceNumber(config?.settings?.invoiceConfig, req.body?.nextValue);
+        if (!result.ok) return res.status(result.invoiceNumber ? 409 : 400).json({ error: result.error });
+        res.json({ nextValue: result.nextValue });
+    } catch (err) {
+        console.error('PUT /invoices/counter error:', err);
+        res.status(500).json({ error: 'Server Error' });
+    }
+});
+
 // POST /api/invoices/preview — Generate and return a PDF buffer directly for preview
 router.post('/preview', auth, admin, async (req, res) => {
     try {
@@ -408,7 +426,7 @@ router.post('/preview', auth, admin, async (req, res) => {
         const { formatInvoiceNumber } = require('../utils/invoiceNumber');
         const ic = req.body.invoiceConfig || {};
         
-        const currentCounter = ic.invoiceStartNumber || 1;
+        const currentCounter = ic.currentInvoiceSequence || ic.invoiceStartNumber || 1;
         const mockInv = {
             invoiceNumber: formatInvoiceNumber(ic, currentCounter),
             invoiceType: 'tax_invoice',

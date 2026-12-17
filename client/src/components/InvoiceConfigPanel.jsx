@@ -113,16 +113,6 @@ const InvoiceConfigPanel = () => {
         }
     };
 
-    const onSave = async (payload) => {
-        try {
-            await axios.put(`${import.meta.env.VITE_API_URL}/api/system/settings`, payload);
-            showToast({ type: 'success', title: 'Saved', message: 'Configuration saved successfully' });
-            fetchConfig();
-        } catch (err) {
-            showToast({ type: 'error', title: 'Error', message: 'Failed to save configuration' });
-            throw err;
-        }
-    };
 
     const ic = config?.settings?.invoiceConfig || {};
     const [form, setForm] = useState({ ...ic });
@@ -209,10 +199,27 @@ const InvoiceConfigPanel = () => {
             const freshRes = await axios.get(`${import.meta.env.VITE_API_URL}/api/system`);
             const freshSettings = freshRes.data?.settings || {};
 
-            await onSave({
+            await axios.put(`${import.meta.env.VITE_API_URL}/api/system/settings`, {
                 settings: { ...freshSettings, invoiceConfig: { ...form } }
             });
+
+            // The next invoice number is kept apart from the settings (a settings save never changes it):
+            // send it only when the admin changed it here.
+            const loadedNext = Number(ic.currentInvoiceSequence || ic.invoiceStartNumber || 1);
+            const wantedNext = Number(form.currentInvoiceSequence || form.invoiceStartNumber || 1);
+            if (wantedNext !== loadedNext) {
+                try {
+                    await axios.put(`${import.meta.env.VITE_API_URL}/api/invoices/counter`, { nextValue: wantedNext });
+                } catch (err) {
+                    showToast({ type: 'error', title: 'Next invoice number not changed', message: err.response?.data?.error || 'Could not set the next invoice number' });
+                    fetchConfig();
+                    return;
+                }
+            }
+            showToast({ type: 'success', title: 'Saved', message: 'Configuration saved successfully' });
+            fetchConfig();
         } catch (err) {
+            showToast({ type: 'error', title: 'Error', message: 'Failed to save configuration' });
             console.error(err);
         } finally {
             setSaving(false);
@@ -309,7 +316,7 @@ const InvoiceConfigPanel = () => {
                                 const prefix = form.invoicePrefix || 'INV';
                                 const format = form.invoiceFormat || '{PREFIX}-{YYYY}-{SEQ}';
                                 const padding = parseInt(form.invoiceSequencePadding) || 4;
-                                const current = form.invoiceStartNumber || 1;
+                                const current = form.currentInvoiceSequence || form.invoiceStartNumber || 1;
                                 
                                 const date = new Date();
                                 const year = date.getFullYear();

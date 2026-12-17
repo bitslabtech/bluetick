@@ -1079,7 +1079,7 @@ const RoadmapManager = ({ items, refresh }) => {
                                             }
                                         })
                                         .map(item => {
-                                            const hasVoted = item.voters?.includes(user?.id);
+                                            const hasVoted = !!item.hasVoted;
                                             const isNew = user?.isAdmin && (!user?.lastSeenRoadmapAt || new Date(item.createdAt) > new Date(user.lastSeenRoadmapAt));
                                             return (
                                                 <MotionDiv
@@ -1104,7 +1104,7 @@ const RoadmapManager = ({ items, refresh }) => {
                                                         <motion.button
                                                             whileTap={{ scale: 0.9 }}
                                                             onClick={async () => {
-                                                                const wasVoted = item.voters?.includes(user?.id);
+                                                                const wasVoted = !!item.hasVoted;
                                                                 await axios.post(`${import.meta.env.VITE_API_URL}/api/support/roadmap/${item.id}/upvote`);
                                                                 if (!wasVoted) {
                                                                     setActiveConfettiId(item.id);
