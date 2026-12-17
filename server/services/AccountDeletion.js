@@ -127,11 +127,11 @@ async function purgeUser(user) {
     // ── Step 2: Delete direct-userId operational models ────────────────────
     // ⚠️  INTENTIONALLY EXCLUDED to preserve admin dashboard reports:
     //     Transaction, AiTokenLog, ActivityLog
+    // Also kept: TechPartnerPayout rows (a partner's commission records, like payments; userId there is the
+    // buyer). The account's own TechPartner profile is handled after this list (Step 2c).
     const OPERATIONAL_MODELS_WITH_USERID = [
         'VcardEnquiry', 'Vcard',
         'NfcOrder', 'NfcCard',
-        'TechPartnerPayout', // has userId field
-        'TechPartner',
         'MetaAdCampaign',
         'FlowExecutionLog', 'Flow',
         'Form', // its responses and payment sessions cascade
@@ -161,6 +161,19 @@ async function purgeUser(user) {
         const TechPartnerEarning = require('../models/TechPartnerEarning');
         await TechPartnerEarning.destroy({ where: { [Op.or]: [{ referrerId: uid }, { referredUserId: uid }] } });
     } catch (e) { /* ignore */ }
+
+    // ── Step 2c: The account's tech partner profile ────────────────────────
+    // Payout records keep their partner (foreign key, migration 0019): a partner with payouts is switched off
+    // instead of deleted, so its code stops working and the money records stay complete.
+    await step('TechPartner', async () => {
+        const TechPartner = require('../models/TechPartner');
+        try {
+            await TechPartner.destroy({ where: { userId: uid } });
+        } catch (e) {
+            if (e.name !== 'SequelizeForeignKeyConstraintError') throw e;
+            await TechPartner.update({ enabled: false }, { where: { userId: uid } });
+        }
+    });
 
     // Delete Settings
     await step('Settings', () => require('../models/Settings').destroy({ where: { userId: uid } }));

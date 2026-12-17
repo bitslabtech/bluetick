@@ -346,7 +346,7 @@ router.get('/data/enquiries', async (req, res) => {
         });
 
         // Also fetch the vcard names to attach to the data
-        const vcardIds = [...new Set(enquiries.map(e => e.vcardId))];
+        const vcardIds = [...new Set(enquiries.map(e => e.vcardId).filter(Boolean))];
         const vcards = await Vcard.findAll({ where: { id: vcardIds }, attributes: ['id', 'name', 'slug'] });
         const vcardMap = {};
         vcards.forEach(v => vcardMap[v.id] = { name: v.name, slug: v.slug });
