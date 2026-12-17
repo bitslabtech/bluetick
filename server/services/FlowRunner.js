@@ -181,29 +181,18 @@ class FlowRunner {
                     if (actionValue) {
                         const Contact = require('../models/Contact');
                         const Label = require('../models/Label');
-                        const contact = await Contact.findByPk(contactId);
+                        const contact = await Contact.findByPk(contactId, { attributes: ['id'] });
                         if (contact) {
-                            let currentLabels = Array.isArray(contact.labels) ? [...contact.labels] : [];
-
-                            if (actionType === 'add_tag') {
-                                // Look up an existing label ONLY — do NOT create new ones
-                                const existingLabel = await Label.findOne({
-                                    where: { name: actionValue, userId: this.userId }
-                                });
-                                const alreadyAdded = currentLabels.some(l => l.id === existingLabel?.id || l.name === actionValue);
-                                if (!existingLabel) {
-                                    // Tags are read from the link table (plan 5.2 release 2), which only holds real
-                                    // labels, so the old "fallback badge" {id: name} would never show. Skip it.
-                                    console.warn(`[FLOW RUNNER] Tag "${actionValue}" does not exist for this account; not added`);
-                                } else if (!alreadyAdded) {
-                                    currentLabels.push({ id: existingLabel.id, name: existingLabel.name, color: existingLabel.color || '#6366f1' });
-                                }
+                            const { addLabels, removeLabels } = require('./labelLinks');
+                            // The account's existing label(s) with this name ONLY — never create new ones
+                            const matching = await Label.findAll({ where: { name: actionValue, userId: this.userId }, attributes: ['id'] });
+                            if (!matching.length) {
+                                console.warn(`[FLOW RUNNER] Tag "${actionValue}" does not exist for this account; not ${actionType === 'add_tag' ? 'added' : 'removed'}`);
+                            } else if (actionType === 'add_tag') {
+                                await addLabels('contact', contact.id, [matching[0].id]);
                             } else {
-                                currentLabels = currentLabels.filter(l => l.name !== actionValue);
+                                await removeLabels('contact', contact.id, matching.map(l => l.id));
                             }
-
-                            contact.labels = currentLabels;
-                            await contact.save();
                             console.log(`[FLOW RUNNER] Contact ${contactId} label ${actionType}: "${actionValue}"`);
                         }
                     }

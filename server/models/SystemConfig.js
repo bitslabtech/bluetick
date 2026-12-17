@@ -151,7 +151,7 @@ const SystemConfig = sequelize.define('SystemConfig', {
                 invoiceSequencePadding: 4,        // Number of digits for {SEQ} zero-padding
                 invoicePrefix: 'INV',
                 invoiceStartNumber: 1,
-                currentInvoiceSequence: 1,
+                // The next invoice number lives in the InvoiceCounters table (5g), set via PUT /api/invoices/counter
 
                 // Seller / Business Identity (frozen onto every invoice)
                 sellerName: '',

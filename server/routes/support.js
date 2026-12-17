@@ -443,8 +443,8 @@ router.delete('/kb/:id', async (req, res) => {
 
 // --- ROADMAP ---
 
-// Votes are rows in RoadmapVotes (one per user per item, 5g migration 0018). Until 5g release 2 the item's
-// "voters" JSON is kept in step for an undo; "upvotes" is the count shown and sorted on.
+// Votes are rows in RoadmapVotes (one per user per item, 5g migration 0018); "upvotes" is the count shown and
+// sorted on, set from the table on every vote. (The old "voters" JSON column was dropped in migration 0020.)
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Ids of the given roadmap items this user has voted for. */
@@ -471,10 +471,9 @@ async function toggleRoadmapVote(itemId, userId) {
             await q(`INSERT INTO "RoadmapVotes" ("itemId", "userId", "createdAt") VALUES (:itemId, :userId, NOW()) ON CONFLICT DO NOTHING`);
         }
         const [[counts]] = await q(`
-            SELECT COUNT(*)::int AS "upvotes", COALESCE(json_agg("userId" ORDER BY "createdAt"), '[]'::json) AS "voters"
+            SELECT COUNT(*)::int AS "upvotes"
               FROM "RoadmapVotes" WHERE "itemId" = :itemId`);
         item.upvotes = counts.upvotes;
-        item.voters = counts.voters;
         await item.save({ transaction });
         return { item, hasVoted: !removed.length };
     });
@@ -491,8 +490,7 @@ router.get('/roadmap', async (req, res) => {
             const obj = i.toJSON();
             obj.hasVoted = voted.has(obj.id);
             if (!isAdmin) {
-                // Hide who voted and who suggested it
-                delete obj.voters;
+                // Hide who suggested it
                 delete obj.suggesterId;
             }
             return obj;
@@ -605,7 +603,6 @@ router.post('/roadmap/:id/upvote', async (req, res) => {
         const response = result.item.toJSON();
         response.hasVoted = result.hasVoted;
         if (!req.user.isAdmin) {
-            delete response.voters;
             delete response.suggesterId;
         }
         res.json(response);

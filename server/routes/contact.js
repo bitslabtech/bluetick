@@ -142,7 +142,6 @@ router.post('/demo', async (req, res) => {
                     name,
                     phone: fullPhone,
                     tags: [...new Set(['demo request', ...parsedCrmGroups])],
-                    labels: newLabelsToAdd,
                     createdById: primaryOwnerId
                 }
             });
@@ -152,14 +151,11 @@ router.post('/demo', async (req, res) => {
                 let currentGroups = contact.tags || [];
                 contact.tags = [...new Set([...currentGroups, 'demo request', ...parsedCrmGroups])];
                 
-                let currentLabels = contact.labels || [];
-                const existingLabelIds = new Set(currentLabels.map(l => l.id));
-                const addedLabels = newLabelsToAdd.filter(l => !existingLabelIds.has(l.id));
-                contact.labels = [...currentLabels, ...addedLabels];
-
                 if (contact.name === 'AI Chatbot Lead') contact.name = name;
                 await contact.save();
             }
+            // Tags (labels) are links (ContactLabels); ones the contact already has keep their place
+            await require('../services/labelLinks').addLabels('contact', contact.id, newLabelsToAdd);
 
             // 3. Notify admin
             await AdminNotification.create({

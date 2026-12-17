@@ -23,10 +23,6 @@ const RoadmapItem = sequelize.define('RoadmapItem', {
         type: DataTypes.INTEGER,
         defaultValue: 0
     },
-    voters: {
-        type: DataTypes.JSON,
-        defaultValue: []
-    },
     date: {
         type: DataTypes.DATE, // Expected release date
         allowNull: true

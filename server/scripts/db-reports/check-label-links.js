@@ -1,80 +1,53 @@
-// Check for Phase 5.2 release 1 (migration 0017): the label link rows must equal the JSON label copies.
-// READ-ONLY: it only runs SELECTs. Output is counts only: no names, ids or labels.
+#!/usr/bin/env node
+// Read-only check for labels (shown as "Tags" in the app) after release 3 (migration 0021): the link tables
+// ContactLabels / ConversationLabels are the only copy.
 //
-// Per table (contacts, conversations):
-//   rows with labels     rows whose "labels" JSON has at least one entry
-//   entries              all entries in those lists
-//   left out             entries that are not a real label of the same account (fallback badges, old {label, color}
-//                        shape, another account's label); these are not copied on purpose
-//   links                link rows
-//   missing / extra      links the JSON says should exist but do not, and links the JSON no longer has
-//   order differs        links whose position is not the entry's place in the list
-//   triggers             the two mirror triggers (insert, update) must both be there
-// "Differences: 0" means the links match. Run after deploy and again a day later.
-//
-// How to run: Coolify -> the app (server) -> Terminal:
 //   node scripts/db-reports/check-label-links.js
+//
+// Per table: owners with at least one label, links, links whose label belongs to another account (must be 0),
+// owners whose list has the same position twice (must be 0), and that the old JSON "labels" column and its
+// mirror triggers are gone. "Differences" should be 0.
 require('dotenv').config();
+const { sequelize } = require('../../config/database');
 
-const { TABLES, validLinks } = require('../../migrations/0017-label-link-tables');
+const TABLES = [['ContactLabels', 'Contacts', 'contactId'], ['ConversationLabels', 'Conversations', 'conversationId']];
 
-async function checkLabelLinks(sequelize) {
-    const q = (sql) => sequelize.query(sql, { type: sequelize.QueryTypes.SELECT });
+async function checkLabelLinks(db = sequelize) {
     const results = [];
+    let differences = 0;
     for (const [link, owner, key] of TABLES) {
-        const [entries] = await q(`
-            SELECT COUNT(DISTINCT o."id")::int AS "rowsWithLabels", COUNT(*)::int AS entries
-              FROM "${owner}" o
-             CROSS JOIN LATERAL json_array_elements(
-                   CASE WHEN json_typeof(o."labels") = 'array' THEN o."labels" ELSE '[]'::json END) AS e(v)`);
-        const [valid] = await q(`
-            SELECT COUNT(*)::int AS n FROM "${owner}" o
-             CROSS JOIN LATERAL json_array_elements(
-                   CASE WHEN json_typeof(o."labels") = 'array' THEN o."labels" ELSE '[]'::json END) AS e(v)
-              JOIN "Labels" l ON json_typeof(e.v) = 'object' AND l."id"::text = e.v->>'id' AND l."userId" = o."userId"`);
-        const [cmp] = await q(`
-            WITH want AS (SELECT o."id" AS "ownerId", v."labelId", v."position"
-                            FROM "${owner}" o CROSS JOIN LATERAL (${validLinks('o')}) v),
-                 have AS (SELECT "${key}" AS "ownerId", "labelId", "position" FROM "${link}")
-            SELECT (SELECT COUNT(*)::int FROM have) AS links,
-                   (SELECT COUNT(*)::int FROM want w WHERE NOT EXISTS
-                       (SELECT 1 FROM have h WHERE h."ownerId" = w."ownerId" AND h."labelId" = w."labelId")) AS missing,
-                   (SELECT COUNT(*)::int FROM have h WHERE NOT EXISTS
-                       (SELECT 1 FROM want w WHERE w."ownerId" = h."ownerId" AND w."labelId" = h."labelId")) AS extra,
-                   (SELECT COUNT(*)::int FROM have h JOIN want w ON w."ownerId" = h."ownerId" AND w."labelId" = h."labelId"
-                     WHERE w."position" <> h."position") AS "orderDiffers"`);
-        const [trig] = await q(`
-            SELECT COUNT(*)::int AS n FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
-             WHERE c.relname = '${owner}' AND NOT t.tgisinternal
-               AND t.tgname IN ('mirror_${owner.toLowerCase()}_labels_insert', 'mirror_${owner.toLowerCase()}_labels_update')`);
-        results.push({
-            table: owner,
-            rowsWithLabels: entries.rowsWithLabels,
-            entries: entries.entries,
-            leftOut: entries.entries - valid.n,
-            links: cmp.links,
-            missing: cmp.missing,
-            extra: cmp.extra,
-            orderDiffers: cmp.orderDiffers,
-            triggers: trig.n,
-        });
+        const one = async (sql) => (await db.query(sql))[0][0];
+        const counts = await one(`SELECT COUNT(DISTINCT "${key}")::int AS owners, COUNT(*)::int AS links FROM "${link}"`);
+        const foreign = await one(`
+            SELECT COUNT(*)::int AS n FROM "${link}" k
+              JOIN "${owner}" o ON o."id" = k."${key}" JOIN "Labels" l ON l."id" = k."labelId"
+             WHERE o."userId" IS DISTINCT FROM l."userId"`);
+        const dupPos = await one(`
+            SELECT COUNT(*)::int AS n FROM (SELECT 1 FROM "${link}" GROUP BY "${key}", "position" HAVING COUNT(*) > 1) d`);
+        const column = await one(`SELECT COUNT(*)::int AS n FROM information_schema.columns
+                                   WHERE table_name = '${owner}' AND column_name = 'labels'`);
+        const triggers = await one(`SELECT COUNT(*)::int AS n FROM pg_trigger
+                                     WHERE NOT tgisinternal AND tgname LIKE 'mirror_${owner.toLowerCase()}_labels%'`);
+        const r = { table: owner, owners: counts.owners, links: counts.links, otherAccount: foreign.n,
+            samePosition: dupPos.n, oldColumn: column.n > 0, oldTriggers: triggers.n };
+        differences += r.otherAccount + r.samePosition + (r.oldColumn ? 1 : 0) + r.oldTriggers;
+        results.push(r);
     }
-    const differences = results.reduce((n, r) => n + r.missing + r.extra + r.orderDiffers + (2 - r.triggers), 0);
     return { results, differences };
 }
 
-module.exports = { checkLabelLinks };
-
 if (require.main === module) {
-    (async () => {
-        const { sequelize } = require('../../config/database');
-        const { results, differences } = await checkLabelLinks(sequelize);
-        console.log('table           rows with labels  entries  left out   links  missing  extra  order differs  triggers');
+    checkLabelLinks().then(({ results, differences }) => {
+        console.log('table           owners with tags   links  other account  same position  old column  old triggers');
         for (const r of results) {
-            console.log(`${r.table.padEnd(15)} ${String(r.rowsWithLabels).padStart(16)} ${String(r.entries).padStart(8)} ${String(r.leftOut).padStart(9)} ${String(r.links).padStart(7)} ${String(r.missing).padStart(8)} ${String(r.extra).padStart(6)} ${String(r.orderDiffers).padStart(14)} ${String(r.triggers).padStart(9)}/2`);
+            console.log(r.table.padEnd(16) + String(r.owners).padStart(16) + String(r.links).padStart(8)
+                + String(r.otherAccount).padStart(15) + String(r.samePosition).padStart(15)
+                + (r.oldColumn ? 'STILL THERE' : 'gone').padStart(12) + String(r.oldTriggers).padStart(14));
         }
         console.log('');
         console.log(`Differences: ${differences}`);
-        await sequelize.close();
-    })().catch((err) => { console.error('Check failed:', err.message); process.exit(1); });
+        return sequelize.close();
+    }).catch(err => { console.error(err.message); process.exit(1); });
 }
+
+module.exports = { checkLabelLinks };
