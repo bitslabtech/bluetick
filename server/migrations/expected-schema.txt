@@ -141,6 +141,10 @@ column ContactFlowStates.flowId uuid NOT NULL
 column ContactFlowStates.id uuid NOT NULL
 column ContactFlowStates.updatedAt timestamp with time zone NOT NULL
 column ContactFlowStates.variables json DEFAULT '{}'::json
+column ContactLabels.contactId uuid NOT NULL
+column ContactLabels.createdAt timestamp with time zone NOT NULL DEFAULT now()
+column ContactLabels.labelId uuid NOT NULL
+column ContactLabels.position integer NOT NULL
 column ContactMessages.countryCode character varying(255) NOT NULL DEFAULT ''::character varying
 column ContactMessages.createdAt timestamp with time zone NOT NULL
 column ContactMessages.email character varying(255) NOT NULL
@@ -163,6 +167,10 @@ column Contacts.tagExpiry jsonb
 column Contacts.tags character varying(255)[] DEFAULT (ARRAY[]::character varying[])::character varying(255)[]
 column Contacts.updatedAt timestamp with time zone NOT NULL
 column Contacts.userId uuid NOT NULL
+column ConversationLabels.conversationId uuid NOT NULL
+column ConversationLabels.createdAt timestamp with time zone NOT NULL DEFAULT now()
+column ConversationLabels.labelId uuid NOT NULL
+column ConversationLabels.position integer NOT NULL
 column Conversations.assignedTo uuid
 column Conversations.assignedToName character varying(255)
 column Conversations.botStatus "enum_Conversations_botStatus" DEFAULT 'active'::"enum_Conversations_botStatus"
@@ -1143,8 +1151,14 @@ constraint ChatMessages: u UNIQUE ("messageId") [ChatMessages_messageId_key]
 constraint ContactFlowStates: f FOREIGN KEY ("contactId") REFERENCES "Contacts"(id) ON UPDATE CASCADE [ContactFlowStates_contactId_fkey]
 constraint ContactFlowStates: f FOREIGN KEY ("flowId") REFERENCES "Flows"(id) ON UPDATE CASCADE [ContactFlowStates_flowId_fkey]
 constraint ContactFlowStates: p PRIMARY KEY (id) [ContactFlowStates_pkey]
+constraint ContactLabels: f FOREIGN KEY ("contactId") REFERENCES "Contacts"(id) ON UPDATE CASCADE ON DELETE CASCADE [ContactLabels_contactId_fkey]
+constraint ContactLabels: f FOREIGN KEY ("labelId") REFERENCES "Labels"(id) ON UPDATE CASCADE ON DELETE CASCADE [ContactLabels_labelId_fkey]
+constraint ContactLabels: p PRIMARY KEY ("contactId", "labelId") [ContactLabels_pkey]
 constraint ContactMessages: p PRIMARY KEY (id) [ContactMessages_pkey]
 constraint Contacts: p PRIMARY KEY (id) [Contacts_pkey]
+constraint ConversationLabels: f FOREIGN KEY ("conversationId") REFERENCES "Conversations"(id) ON UPDATE CASCADE ON DELETE CASCADE [ConversationLabels_conversationId_fkey]
+constraint ConversationLabels: f FOREIGN KEY ("labelId") REFERENCES "Labels"(id) ON UPDATE CASCADE ON DELETE CASCADE [ConversationLabels_labelId_fkey]
+constraint ConversationLabels: p PRIMARY KEY ("conversationId", "labelId") [ConversationLabels_pkey]
 constraint Conversations: p PRIMARY KEY (id) [Conversations_pkey]
 constraint Coupons: p PRIMARY KEY (id) [Coupons_pkey]
 constraint Coupons: u UNIQUE (code) [Coupons_code_key]
@@ -1320,6 +1334,8 @@ index ChatMessages: CREATE UNIQUE INDEX ON "ChatMessages" USING btree (id) [Chat
 index ContactFlowStates: CREATE INDEX ON "ContactFlowStates" USING btree ("contactId") [contact_flow_states_contact_id]
 index ContactFlowStates: CREATE INDEX ON "ContactFlowStates" USING btree ("flowId") [contact_flow_states_flow_id]
 index ContactFlowStates: CREATE UNIQUE INDEX ON "ContactFlowStates" USING btree (id) [ContactFlowStates_pkey]
+index ContactLabels: CREATE INDEX ON "ContactLabels" USING btree ("labelId") [contactlabels_label_id]
+index ContactLabels: CREATE UNIQUE INDEX ON "ContactLabels" USING btree ("contactId", "labelId") [ContactLabels_pkey]
 index ContactMessages: CREATE UNIQUE INDEX ON "ContactMessages" USING btree (id) [ContactMessages_pkey]
 index Contacts: CREATE INDEX ON "Contacts" USING btree ("userId", (("ctwaSource" ->> 'source_id'::text))) WHERE ("ctwaSource" IS NOT NULL) [contacts_user_id_ctwa_source_id]
 index Contacts: CREATE INDEX ON "Contacts" USING gin (email gin_trgm_ops) [contacts_email_trgm]
@@ -1327,6 +1343,8 @@ index Contacts: CREATE INDEX ON "Contacts" USING gin (name gin_trgm_ops) [contac
 index Contacts: CREATE INDEX ON "Contacts" USING gin (phone gin_trgm_ops) [contacts_phone_trgm]
 index Contacts: CREATE UNIQUE INDEX ON "Contacts" USING btree ("userId", phone) [contacts_user_id_phone_unique]
 index Contacts: CREATE UNIQUE INDEX ON "Contacts" USING btree (id) [Contacts_pkey]
+index ConversationLabels: CREATE INDEX ON "ConversationLabels" USING btree ("labelId") [conversationlabels_label_id]
+index ConversationLabels: CREATE UNIQUE INDEX ON "ConversationLabels" USING btree ("conversationId", "labelId") [ConversationLabels_pkey]
 index Conversations: CREATE INDEX ON "Conversations" USING btree ("updatedAt") [conversations_updated_at]
 index Conversations: CREATE INDEX ON "Conversations" USING btree ("userId", "lastMessageAt" DESC) [conversations_user_id_last_message_at]
 index Conversations: CREATE INDEX ON "Conversations" USING gin ("contactName" gin_trgm_ops) [conversations_contact_name_trgm]
@@ -1494,8 +1512,10 @@ table AutoTagRules
 table Calls
 table ChatMessages
 table ContactFlowStates
+table ContactLabels
 table ContactMessages
 table Contacts
+table ConversationLabels
 table Conversations
 table Coupons
 table DeviceTokens
@@ -1550,3 +1570,7 @@ table WebhookEvents
 table Webhooks
 table WhatsappAccounts
 table blogs
+trigger Contacts: CREATE TRIGGER AFTER INSERT ON "Contacts" FOR EACH ROW WHEN ((new.labels IS NOT NULL)) EXECUTE FUNCTION mirror_contacts_labels() [mirror_contacts_labels_insert]
+trigger Contacts: CREATE TRIGGER AFTER UPDATE OF labels ON "Contacts" FOR EACH ROW WHEN (((new.labels)::text IS DISTINCT FROM (old.labels)::text)) EXECUTE FUNCTION mirror_contacts_labels() [mirror_contacts_labels_update]
+trigger Conversations: CREATE TRIGGER AFTER INSERT ON "Conversations" FOR EACH ROW WHEN ((new.labels IS NOT NULL)) EXECUTE FUNCTION mirror_conversations_labels() [mirror_conversations_labels_insert]
+trigger Conversations: CREATE TRIGGER AFTER UPDATE OF labels ON "Conversations" FOR EACH ROW WHEN (((new.labels)::text IS DISTINCT FROM (old.labels)::text)) EXECUTE FUNCTION mirror_conversations_labels() [mirror_conversations_labels_update]

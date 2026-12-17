@@ -75,6 +75,17 @@ async function snapshot(client) {
     const seqs = await client.query(`SELECT sequencename AS name, data_type AS type FROM pg_sequences WHERE schemaname = 'public'`);
     for (const r of seqs.rows) lines.push(`sequence ${r.name} ${r.type}`);
 
+    // Triggers written by migrations (0017 label mirror). The function body is not compared, only that the trigger
+    // exists on the right table and event.
+    const trigs = await client.query(`
+        SELECT c.relname AS tbl, t.tgname AS name, pg_get_triggerdef(t.oid) AS def
+        FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND NOT t.tgisinternal`);
+    for (const r of trigs.rows) {
+        if (skip(r.tbl)) continue;
+        lines.push(`trigger ${r.tbl}: ${r.def.replace(/ ON public\./, ' ON ').replace(/^CREATE TRIGGER \S+ /, 'CREATE TRIGGER ')} [${r.name}]`);
+    }
+
     return [...new Set(lines)].sort();
 }
 
