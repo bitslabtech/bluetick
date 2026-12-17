@@ -46,7 +46,8 @@ const maskSystemConfigForClient = (config) => {
     return json;
 };
 
-// The admin pages show settings.invoiceConfig.currentInvoiceSequence; the real value is in InvoiceCounters (5g).
+// The invoice panel's "next number" box reads settings.invoiceConfig.currentInvoiceSequence: filled in here from
+// InvoiceCounters (5g). It is not stored in the settings (removed in migration 0020).
 async function showInvoiceCounter(json) {
     const ic = json?.settings?.invoiceConfig;
     if (!ic || typeof ic !== 'object') return;

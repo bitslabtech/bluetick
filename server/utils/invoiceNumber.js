@@ -40,16 +40,6 @@ function formatInvoiceNumber(ic, sequence, date = new Date()) {
 
 const COUNTER = 'invoice';
 
-/** Keep settings.invoiceConfig.currentInvoiceSequence in step with the counter (until 5g release 2). One statement,
- * so no other settings key is touched. */
-async function mirrorToSettings(value, transaction) {
-    await sequelize.query(
-        `UPDATE "SystemConfigs"
-            SET "settings" = jsonb_set("settings"::jsonb, '{invoiceConfig,currentInvoiceSequence}', to_jsonb(:value::int))::json
-          WHERE "id" = 1 AND json_typeof("settings"->'invoiceConfig') = 'object'`,
-        { replacements: { value }, transaction });
-}
-
 /** The {SEQ} the next invoice will get (InvoiceCounters, migration 0018), or null if the row is missing. */
 async function readInvoiceCounter(transaction) {
     const [rows] = await sequelize.query(
@@ -93,7 +83,6 @@ async function withNextInvoiceNumber(invoiceConfig, use, { date = new Date() } =
         await sequelize.query(
             `UPDATE "InvoiceCounters" SET "nextValue" = :next, "updatedAt" = NOW() WHERE "name" = :name`,
             { replacements: { name: COUNTER, next: seq + 1 }, transaction });
-        await mirrorToSettings(seq + 1, transaction);
         return result;
     });
 }
@@ -118,7 +107,6 @@ async function setNextInvoiceNumber(invoiceConfig, next) {
             `INSERT INTO "InvoiceCounters" ("name", "nextValue", "updatedAt") VALUES (:name, :value, NOW())
              ON CONFLICT ("name") DO UPDATE SET "nextValue" = EXCLUDED."nextValue", "updatedAt" = NOW()`,
             { replacements: { name: COUNTER, value }, transaction });
-        await mirrorToSettings(value, transaction);
         return { ok: true, nextValue: value };
     });
 }
