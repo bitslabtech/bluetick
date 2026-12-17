@@ -54,7 +54,7 @@ jest.mock('../models/WaCategory', () => ({
     },
 }));
 
-const { syncStore, buildCategoryIndex, projectStoreCategories } = require('../services/storeCategories');
+const { buildCategoryIndex, projectStoreCategories } = require('../services/storeCategories');
 const edits = require('../services/storeCategoryEdits');
 
 const S = 's1';
@@ -90,13 +90,21 @@ const product = (id) => mockDb.products.find((p) => p.id === id);
 beforeEach(async () => {
     mockSeq = 0;
     mockDb.stores = [freshStore()];
-    mockDb.products = [
-        { id: 'p1', storeId: S, category: 'Honey', subCategories: ['Raw'], categoryId: null, subCategoryIds: [] },
-        { id: 'p2', storeId: S, category: 'honey', subCategories: [], categoryId: null, subCategoryIds: [] },
-        { id: 'p3', storeId: S, category: 'Jam', subCategories: [], categoryId: null, subCategoryIds: [] },
+    mockDb.stores[0].categoryIdsSyncedAt = new Date('2026-12-05T00:00:00Z');
+    // Rows as the one-time conversion (commands/migrateCategoryIds.js, before step 3 part 2
+    // dropped the name columns it read) would have built them from the fixture above: Honey and
+    // Jam at the top, Raw under Honey, products linked by id. The name columns on the products
+    // are left exactly as a pre-conversion product would have had them (never touched since).
+    mockDb.categories = [
+        { id: 'c-honey', storeId: S, parentId: null, name: 'Honey', slug: 'honey', position: 0, hidden: false, image: null, description: null, metaTitle: null, metaDesc: null, aliases: [] },
+        { id: 'c-jam', storeId: S, parentId: null, name: 'Jam', slug: 'jam', position: 1, hidden: false, image: null, description: null, metaTitle: null, metaDesc: null, aliases: [] },
+        { id: 'c-raw', storeId: S, parentId: 'c-honey', name: 'Raw', slug: 'raw', position: 0, hidden: false, image: null, description: null, metaTitle: null, metaDesc: null, aliases: [] },
     ];
-    mockDb.categories = [];
-    await syncStore(S, { apply: true, force: true }); // the conversion command
+    mockDb.products = [
+        { id: 'p1', storeId: S, category: 'Honey', subCategories: ['Raw'], categoryId: 'c-honey', subCategoryIds: ['c-raw'] },
+        { id: 'p2', storeId: S, category: 'honey', subCategories: [], categoryId: 'c-honey', subCategoryIds: [] },
+        { id: 'p3', storeId: S, category: 'Jam', subCategories: [], categoryId: 'c-jam', subCategoryIds: [] },
+    ];
 });
 
 describe('rename', () => {

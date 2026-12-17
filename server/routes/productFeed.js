@@ -90,7 +90,7 @@ router.get('/:storeSlug/products.xml', async (req, res) => {
         const products = (await WaProduct.findAll({
             where: { storeId: store.id },
             attributes: ['id', 'name', 'slug', 'description', 'price', 'compareAtPrice', 'taxRate',
-                'imageUrls', 'category', 'subCategories', 'categoryId', 'subCategoryIds', 'inStock', 'sku'],
+                'imageUrls', 'categoryId', 'subCategoryIds', 'inStock', 'sku'],
             order: [['createdAt', 'ASC']],
             limit: MAX_ITEMS,
         })).map((p) => projectProductCategories(p.toJSON ? p.toJSON() : { ...p }, categoryIndex));

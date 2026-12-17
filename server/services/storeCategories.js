@@ -1,17 +1,19 @@
 /**
- * Store categories with fixed ids (WaCategory), built from the name-based store data.
+ * Store categories with fixed ids (WaCategory): the only source of truth now (database plan,
+ * step 3). A product's category / subCategories names are never stored; a reply recomputes them
+ * fresh from the rows (projectStoreCategories / projectProductCategories). Writes resolve a name
+ * straight to a row's id (resolveCategoryIds) instead of writing the name and syncing afterward.
  *
- * Stage 1 of moving categories from names to ids. The app still reads the names
- * (WaStore.categories, categoryImages, hiddenCategories, categoryDetails, subcategories, and
- * WaProduct.category / subCategories); this keeps WaCategory rows and the products'
- * categoryId / subCategoryIds in step with them.
- *
+ * planStore / diffStore / syncStore are the stage-1 name-based conversion machinery, from when a
+ * store's categories still lived in its name fields. The only store they still run for is a
+ * brand-new one (routes/wastore.js, store creation) -- never one with real name data any more, so
+ * they always see an empty plan and just create the (empty) WaCategory rows for it:
  *   planStore(store, products)          what the rows should be (pure)
  *   diffStore(plan, rows, products)     what to create, update, delete and relink (pure)
  *   syncStore(storeId, { apply, force }) read, diff and (with apply) write in one transaction
  *
- * Names that differ only in letter case or spaces ("Honey", "honey", "Honey ") are one
- * category: the first spelling in the store's list wins. The old name fields are never changed.
+ * Names that differ only in letter case or spaces ("Honey", "honey", "Honey ") are one category:
+ * the first spelling in the store's list wins.
  */
 const crypto = require('crypto');
 
@@ -273,7 +275,11 @@ const oldNameFixes = (products, idx) => {
     return fixes;
 };
 
-const STORE_FIELDS = ['id', 'name', 'slug', 'categories', 'categoryImages', 'hiddenCategories', 'categoryDetails', 'subcategories', 'categoryIdsSyncedAt'];
+// The name fields (categories, categoryImages, hiddenCategories, categoryDetails, subcategories,
+// and WaProduct.category / subCategories below) are dropped (database plan, step 3 part 2): the
+// only store this ever still runs for is a brand-new one (routes/wastore.js, store creation),
+// which has none of them -- planStore/diffStore degrade to an empty plan exactly as they should.
+const STORE_FIELDS = ['id', 'name', 'slug', 'categoryIdsSyncedAt'];
 
 /**
  * Build or refresh one store's WaCategory rows and its products' ids.
@@ -298,7 +304,7 @@ const syncStore = async (storeId, { apply = false, force = false } = {}) => {
         if (!force && !store.categoryIdsSyncedAt) return { storeId, skipped: 'not converted' };
 
         let products = await WaProduct.findAll({
-            where: { storeId }, attributes: ['id', 'category', 'subCategories', 'categoryId', 'subCategoryIds'],
+            where: { storeId }, attributes: ['id', 'categoryId', 'subCategoryIds'],
             order: [['createdAt', 'ASC']], raw: true, transaction,
         });
         const rows = await WaCategory.findAll({ where: { storeId }, raw: true, transaction });

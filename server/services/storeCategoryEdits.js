@@ -172,32 +172,24 @@ const nameFieldsFromRows = (store, after) => {
  * unless the name was a deleted category's.
  * @returns {Array<{ id, values }>} only products that change
  */
-const productNameUpdates = (products, before, after, dropIds = new Set()) => {
+const productNameUpdates = (products, after, dropIds = new Set()) => {
     const updates = [];
     for (const p of products) {
         const ids = parseJson(p.subCategoryIds, []);
         const oldSubIds = Array.isArray(ids) ? ids : [];
-        const oldSubs = parseJson(p.subCategories, []);
         let categoryId = p.categoryId || null;
         let subIds = oldSubIds;
-        let category = p.category ?? null;
-        let subs = Array.isArray(oldSubs) ? oldSubs : [];
 
         if (categoryId) {
             if (dropIds.has(categoryId) || !after.byId.has(categoryId)) {
-                categoryId = null; category = null; subIds = []; subs = [];
+                categoryId = null; subIds = [];
             } else {
-                category = after.byId.get(categoryId).name;
                 subIds = oldSubIds.filter((id) => after.byId.has(id) && !dropIds.has(id));
-                if (oldSubIds.length) subs = subIds.map((id) => after.byId.get(id).name);
             }
-        } else if (category) {
-            const r = before.find(category);
-            if (r && dropIds.has(r.id)) { category = null; subs = []; subIds = []; }
         }
 
-        // The name columns are retired (database plan, step 3) and never written here any
-        // more; only the ids -- a dropped or merged category still has to clear/relink them
+        // The name columns are retired (database plan, step 3) and never read or written here
+        // any more; only the ids -- a dropped or merged category still has to clear/relink them
         const values = {};
         if ((p.categoryId || null) !== categoryId) values.categoryId = categoryId;
         if (JSON.stringify(oldSubIds) !== JSON.stringify(subIds)) values.subCategoryIds = subIds;
@@ -219,9 +211,8 @@ const countProducts = (products) => {
 
 // ── Database ────────────────────────────────────────────────────────────────
 
-const STORE_ATTRS = ['id', 'userId', 'categoryIdsSyncedAt', 'categories', 'categoryImages', 'hiddenCategories',
-    'categoryDetails', 'subcategories', 'featuredCategories', 'homepageCollections', 'collectionProducts', 'megaMenu'];
-const PRODUCT_ATTRS = ['id', 'category', 'subCategories', 'categoryId', 'subCategoryIds'];
+const STORE_ATTRS = ['id', 'userId', 'categoryIdsSyncedAt', 'featuredCategories', 'homepageCollections', 'collectionProducts', 'megaMenu'];
+const PRODUCT_ATTRS = ['id', 'categoryId', 'subCategoryIds'];
 
 const models = () => ({
     sequelize: require('../config/database').sequelize,
@@ -261,7 +252,7 @@ const withStore = async (storeId, userId, edit) => {
         if (Object.keys(storeChanges).length) await store.update(storeChanges, { transaction });
 
         const products = await WaProduct.findAll({ where: { storeId }, attributes: PRODUCT_ATTRS, raw: true, transaction });
-        const updates = productNameUpdates(products, before, after, dropIds);
+        const updates = productNameUpdates(products, after, dropIds);
         const groups = new Map();
         for (const u of updates) {
             const k = JSON.stringify(u.values);

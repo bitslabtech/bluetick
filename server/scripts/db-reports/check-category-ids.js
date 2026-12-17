@@ -1,6 +1,10 @@
 // Check of the store category move to ids (database plan, "retire the old category name fields").
 // READ-ONLY: it only runs SELECTs. Output is counts and store ids only: no category or product names.
 //
+// Obsolete once the old name columns are dropped (step 3 part 2): this script exists to compare
+// them against the rows, a check that made sense only before the drop. It was last run and
+// confirmed clean (8/8 stores converted, 0 differences) right before step 3 part 1 began.
+//
 // Before the old name fields (WaStores.categories, categoryImages, hiddenCategories, categoryDetails,
 // subcategories, WaProducts.category / subCategories) can be retired, every store must be converted and every
 // product must point at its category by id. This shows how far that is:

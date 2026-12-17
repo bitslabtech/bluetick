@@ -162,24 +162,29 @@ describe('syncStore', () => {
         expect(mockDb.writes).toBe(0);
     });
 
+    // Since step 3 part 2 dropped the old name columns, WaStore/WaProduct are never fetched with
+    // them any more (STORE_FIELDS, the WaProduct attributes below): even a store or product row
+    // that still has legacy-looking name data (as these mocks do, left over from the earlier
+    // stages of this test file) is read as if it had none. The only store syncStore ever still
+    // runs for is a brand-new one with nothing to convert, so it always sees an empty plan now.
+
     test('dry run reports and writes nothing', async () => {
         const r = await syncStore('s1', { force: true });
-        expect(r).toMatchObject({ storeSlug: 'bee', alreadyConverted: false, categories: 3, subcategories: 2, create: 5, relinkProducts: 2 });
-        expect(r.slugs).toEqual([{ name: 'Honey', slug: 'honey' }, { name: 'Oils', slug: 'oils' }, { name: 'Ghee', slug: 'ghee' }]);
+        expect(r).toMatchObject({ storeSlug: 'bee', alreadyConverted: false, categories: 0, subcategories: 0, create: 0, relinkProducts: 0 });
+        expect(r.slugs).toEqual([]);
         expect(mockDb.writes).toBe(0);
         expect(mockDb.categories).toEqual([]);
     });
 
-    test('apply converts one store only, marks it, and a second run changes nothing', async () => {
+    test('apply converts one store only (creating nothing), marks it, and a second run changes nothing', async () => {
         const r = await syncStore('s1', { apply: true, force: true });
-        expect(r.create).toBe(5);
-        expect(mockDb.categories.every((c) => c.storeId === 's1')).toBe(true);
+        expect(r.create).toBe(0);
+        expect(mockDb.categories).toEqual([]);
         expect(mockDb.stores[0].categoryIdsSyncedAt).toBeInstanceOf(Date);
         expect(mockDb.stores[1].categoryIdsSyncedAt).toBeNull();
-        const honey = mockDb.categories.find((c) => c.name === 'Honey');
-        expect(mockDb.products.find((p) => p.id === 'p1').categoryId).toBe(honey.id);
+        expect(mockDb.products.find((p) => p.id === 'p1').categoryId).toBeNull(); // nothing to link
         expect(mockDb.products.find((p) => p.id === 'q1').categoryId).toBeUndefined(); // other store untouched
-        // name fields are never changed
+        // name fields are never read or changed
         expect(mockDb.stores[0].categories).toEqual(['Honey', 'Oils', ' honey ']);
         expect(mockDb.products.find((p) => p.id === 'p1').category).toBe('honey');
 
@@ -189,23 +194,23 @@ describe('syncStore', () => {
         expect(mockDb.writes).toBe(0);
     });
 
-    test('after conversion, a new category on a product gets a row and the product its id', async () => {
+    test('a converted store is never read for names again: a quiet re-sync still creates nothing', async () => {
         await syncStore('s1', { apply: true, force: true });
         mockDb.products.push({ id: 'p5', storeId: 's1', category: 'Jam', subCategories: [], categoryId: null, subCategoryIds: [] });
         const r = await syncStoreQuietly('s1');
-        expect(r.create).toBe(1);
-        const jam = mockDb.categories.find((c) => c.name === 'Jam');
-        expect(mockDb.products.find((p) => p.id === 'p5').categoryId).toBe(jam.id);
+        expect(r).toMatchObject({ alreadyConverted: true, create: 0 });
+        expect(mockDb.categories.find((c) => c.name === 'Jam')).toBeUndefined();
+        expect(mockDb.products.find((p) => p.id === 'p5').categoryId).toBeNull();
     });
 
-    test('a new store (force) starts on ids: not converted without it, converted and linked with it', async () => {
+    test('a new store (force) starts on ids: not converted without it, converted with it, creating nothing', async () => {
         expect(await syncStoreQuietly('s2')).toEqual({ storeId: 's2', skipped: 'not converted' });
         expect(mockDb.stores[1].categoryIdsSyncedAt).toBeNull();
         const r = await syncStoreQuietly('s2', { force: true });
-        expect(r).toMatchObject({ create: 1 });
+        expect(r).toMatchObject({ create: 0 });
         expect(mockDb.stores[1].categoryIdsSyncedAt).toBeInstanceOf(Date);
-        const tea = mockDb.categories.find((c) => c.name === 'Tea');
-        expect(mockDb.products.find((p) => p.id === 'q1').categoryId).toBe(tea.id);
+        expect(mockDb.categories.find((c) => c.storeId === 's2')).toBeUndefined();
+        expect(mockDb.products.find((p) => p.id === 'q1').categoryId).toBeUndefined();
     });
 
     test('the create-store route converts the new store, and a failure there never fails the creation', () => {

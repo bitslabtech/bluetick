@@ -83,7 +83,7 @@ async function storeEntries(store, { onPlatform = false } = {}) {
     if (!(await (onPlatform ? isStoreIndexable(store) : isStoreSearchable(store)))) return '';
     let products = await WaProduct.findAll({
         where: onPlatform ? { storeId: store.id, inStock: true } : { storeId: store.id },
-        attributes: ['id', 'name', 'slug', 'category', 'categoryId', 'description', 'imageUrls', 'inStock', 'updatedAt'],
+        attributes: ['id', 'name', 'slug', 'categoryId', 'description', 'imageUrls', 'inStock', 'updatedAt'],
         order: [['updatedAt', 'DESC']],
         limit: MAX_SITEMAP_URLS - 100,
     });
