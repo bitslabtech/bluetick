@@ -633,4 +633,4 @@ Migrations 0005 (43 indexes), 0006 (4 search indexes) and 0007 (drop 7 redundant
 | `LOGIN_LOCKOUT_WINDOW_MIN` | `15` | minutes the failed-login counter accumulates over (#37) |
 | `LOGIN_LOCKOUT_MINUTES` | `15` | minutes an account stays locked once tripped (#37) |
 | `LOG_DIR` | unset (`<server>/logs` inside the container) | point at a mounted volume (writable by uid 1000) so logs survive redeploys (#55) |
-| `DB_SCHEMA_MODE` | `sync` | set `migrations` once `npm run db:check-schema` prints MATCH for that database (33 F) |
+| `DB_SCHEMA_MODE` | (removed 17 Dec 2026) | no longer read: start-up always runs migrations only, never `sequelize.sync()`. You can delete it from Coolify. |

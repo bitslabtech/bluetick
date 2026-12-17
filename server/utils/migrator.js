@@ -8,7 +8,7 @@
 //   - Wrap a migration's statements in sequelize.transaction() so it applies fully or not at all,
 //     except index builds on big tables: CREATE INDEX CONCURRENTLY can't run inside a transaction.
 //   - Freeze SQL in the file: never read today's model definitions from inside a migration.
-//   - Once DB_SCHEMA_MODE=migrations, every model change needs a migration (sync no longer runs).
+//   - Every model change needs a migration: sequelize.sync() is never run (removed 17 Dec 2026).
 const path = require('path');
 const { Client } = require('pg');
 const { Umzug, SequelizeStorage } = require('umzug');
