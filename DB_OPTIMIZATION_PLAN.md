@@ -847,6 +847,24 @@ Every split follows the same steps:
 | L5 | Live checks that were never done | Real Embedded Signup with a real number (since the account table), a real campaign with a button click and a retry, the staging webhooks (staging gets none; only production can be checked) | You, with a real phone number |
 | L6 | 5.2, 5c, 5d, rest of 5g, Phase 6 | Only when a measurement or a bug asks for it | Decide later |
 
+**5.2 labels and groups: what the code looks like (17 Dec, read before any change)**
+- A contact belongs to a group by carrying the group's **name** in `Contacts.tags` (text array). Groups are rows in `Groups`, but many writers add tags without a group row (Facebook sign-up and plan tags, landing page, API v1, flow actions, demo form, billing and admin plan changes): about 20 write sites in 13 files. `tagExpiry` (JSON, tag name to date) is read by the nightly scheduler and written by `AutoTagger`.
+- A contact's labels are a JSON copy `{id, name, color}` in `Contacts.labels`; a conversation has its own copy in `Conversations.labels`, **sent whole by the client** (`PATCH /conversations/:id/labels`). Renaming or deleting a label rewrites both tables with SQL (`rewriteLabels`); filtering contacts by label is a text match on the JSON (`LIKE '%"id":"..."%'`).
+- Readers: group and label counts, campaign targeting, contact filters, flows, retry and campaign variables, inbox badges (6 client files read `labels` and `tags` as they are today).
+
+**5.2 design (rechecked 17 Dec; labels first, groups need a decision)**
+- **Recheck finding, groups:** the first design turned every tag without a group row into a group row. That would show "App User", "Plan: ...", "demo request" and the like on the Groups page and count them toward the plan's group limit (`getGroupCount` counts group rows), so it changes behaviour and could block an owner from creating groups. The two problems a group link table was meant to fix are already fixed: renaming a group moves its contacts in one SQL statement (5.21, `renameContactTag`) and member counts are one SQL count (`countTags`). **Recommendation: no group link table now;** keep `tags` (a Postgres text array) and `tagExpiry`. Revisit only if group filters get slow (then a GIN index on `tags`, not a split).
+- **Labels:** link tables fit well: labels have real ids, and the JSON copies carry a name and colour that only `rewriteLabels` keeps in step.
+
+| Table | Columns | Replaces |
+|---|---|---|
+| `ContactLabels` | contactId, labelId, position (place in the list), createdAt; primary key (contactId, labelId); both keys `ON DELETE CASCADE`; index on labelId | `Contacts.labels` |
+| `ConversationLabels` | conversationId, labelId, position, createdAt; same | `Conversations.labels` |
+
+- **Release 1, written 17 Dec (migration `0017-label-link-tables`), no behaviour change:** the two tables; a copy of every label entry that points to a real label of the same account (entries that do not, such as the flow fallback badge `{id: "<name>"}`, the old `{label, color}` shape or another account's label, are left out and counted); a trigger on `Contacts` and `Conversations` that mirrors `labels` into the links on insert and on any update that sets `labels` (an update of status or tags does not run it). Nothing reads the links yet. `db:check-schema` now also lists triggers (1576 items). Check script `scripts/db-reports/check-label-links.js`: counts only, `Differences: 0` expected. Tested on scratch Postgres: odd shapes, duplicates, Sequelize create/save/bulkCreate, raw SQL, `rewriteLabels` rename and delete, label/contact delete cascade, undo and redo of the migration. Soft-deleted conversations keep their links, as they keep their JSON.
+- **Release 2:** replies, the contact label filter (today a text match on the JSON) and label counts read the links; replies keep the `{id, name, color}` shape built from `Labels`, so the client changes nothing and a renamed label shows its new name everywhere at once. `rewriteLabels` goes away. JSON columns and trigger stay as the undo.
+- **Release 3 (a week later, backup first):** the six label writers (`contacts.js` PUT, `chat.js` conversation labels, `contact.js` demo form, `FlowRunner` add/remove label, `labels.js`) write the links through one module; the trigger and both `labels` columns are dropped.
+
 Rules that apply to every batch: staging first, then a check, then production; a fresh Coolify backup before anything that deletes data or columns; `npm test` before each production push; no `sequelize.sync()` any more, so each change is a numbered migration with `expected-schema.txt` regenerated.
 
 Outside the database plan, with their own tracking: plan IDs (next: M6), the 67-fix audit items #6 and #26 (deferred to last), the SEO deferred items, the add-on marketplace AI pricing decision (H5).
