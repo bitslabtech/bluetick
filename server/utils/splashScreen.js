@@ -5,7 +5,8 @@
 // (so old or missing values always come back complete). Unknown keys are dropped.
 
 const ANIMATIONS = ['fly-reveal', 'circle-reveal', 'fade', 'zoom-out', 'slide-up', 'curtain'];
-const LOGO_EFFECTS = ['none', 'pulse', 'glow', 'spin', 'bounce'];
+// 'spin' and 'bounce' were removed 2026-12-18; a saved one falls back to the default ('pulse')
+const LOGO_EFFECTS = ['none', 'pulse', 'glow', 'shimmer', 'ripple', 'fill', 'spinner'];
 const BACKGROUNDS = ['solid', 'radial', 'gradient'];
 const SPEEDS = ['slow', 'normal', 'fast'];
 const FREQUENCIES = ['session', 'always'];

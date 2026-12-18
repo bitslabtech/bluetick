@@ -17,8 +17,13 @@ const ANIMATIONS = [
     { id: 'curtain', label: 'Curtain', desc: 'Splash splits and opens left and right' },
 ];
 const EFFECTS = [
-    { id: 'none', label: 'None' }, { id: 'pulse', label: 'Pulse' }, { id: 'glow', label: 'Glow' },
-    { id: 'spin', label: 'Spin' }, { id: 'bounce', label: 'Bounce' },
+    { id: 'none', label: 'None', desc: 'Logo stays still' },
+    { id: 'pulse', label: 'Breathe', desc: 'Grows and shrinks very slightly' },
+    { id: 'glow', label: 'Glow', desc: 'Soft halo in the glow colour' },
+    { id: 'shimmer', label: 'Shimmer', desc: 'A light sweeps across the logo' },
+    { id: 'ripple', label: 'Ripple', desc: 'Rings spread out from the logo' },
+    { id: 'fill', label: 'Colour fill', desc: 'Logo colours in left to right, like progress' },
+    { id: 'spinner', label: 'Spinner', desc: 'Small loading circle under the logo' },
 ];
 const BACKGROUNDS = [
     { id: 'solid', label: 'Solid' }, { id: 'radial', label: 'Centre glow' }, { id: 'gradient', label: 'Gradient' },
@@ -174,6 +179,7 @@ export default function SplashScreenSettings({ value, onChange, showToast }) {
                         <div className="space-y-2">
                             <label className={labelCls}>Logo effect while waiting</label>
                             <Chips options={EFFECTS} value={s.logoEffect} onChange={v => set({ logoEffect: v })} />
+                            <p className="text-[11px] text-slate-500">{EFFECTS.find(e => e.id === s.logoEffect)?.desc}</p>
                         </div>
                         <div className="space-y-2">
                             <label className={labelCls}>Text under the logo (optional)</label>
@@ -189,8 +195,10 @@ export default function SplashScreenSettings({ value, onChange, showToast }) {
                     <Chips options={BACKGROUNDS} value={s.backgroundType} onChange={v => set({ backgroundType: v })} />
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <ColorField label={s.backgroundType === 'solid' ? 'Background colour' : 'Main colour'} value={s.backgroundColor} onChange={v => set({ backgroundColor: v })} />
-                        {s.backgroundType !== 'solid' && (
-                            <ColorField label={s.backgroundType === 'radial' ? 'Glow colour' : 'Second colour'} value={s.backgroundColor2} onChange={v => set({ backgroundColor2: v })} />
+                        {(s.backgroundType !== 'solid' || ['glow', 'ripple'].includes(s.logoEffect)) && (
+                            <ColorField
+                                label={s.backgroundType === 'gradient' ? 'Second colour (also glow & ripple)' : 'Glow colour (background glow, glow & ripple effects)'}
+                                value={s.backgroundColor2} onChange={v => set({ backgroundColor2: v })} />
                         )}
                     </div>
                 </div>

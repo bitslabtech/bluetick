@@ -10,14 +10,26 @@ import { backgroundCss } from '../utils/splashBackground';
 //   <SplashGate place="dashboard" />   decides whether to show it (settings, once per session, bots)
 //   <SplashScreen config={...} />      plays it once and calls onDone; also used for the admin preview
 //
-// The "fly to the corner" animation flies the logo to the first visible element marked data-splash-logo
-// (sidebar / header logo), then opens the page with a circle from that spot.
+// Timeline: the logo eases in → waits with its effect for `duration` → the exit animation runs → onDone.
+// All motion uses the Web Animations API with eased curves (transform / opacity), so it stays smooth.
+// "Fly to logo + circle" flies the logo on a gentle curve to the first visible element marked
+// data-splash-logo (sidebar / header logo), then opens the page with a circle from that spot.
 
 const CACHE_KEY = 'splash_cfg_v1';
-const SPEED = { slow: 1.5, normal: 1, fast: 0.6 };
-const IN_MS = 450;    // logo entry
-const OUT_MS = 750;   // exit animation
-const FLY_MS = 500;   // logo flight before the circle opens (fly-reveal)
+const SPEED = { slow: 1.45, normal: 1, fast: 0.65 };
+
+// Curves
+const EASE = {
+    inOut: 'cubic-bezier(0.76, 0, 0.24, 1)',      // slow start, quick middle, soft landing
+    inOutArc: 'cubic-bezier(0.55, 0, 0.2, 1)',    // the other axis of the flight: leads a little, so the path curves
+    reveal: 'cubic-bezier(0.7, 0, 0.2, 1)',       // circle opening
+    out: 'cubic-bezier(0.16, 1, 0.3, 1)',         // fast then settles (entries)
+    in: 'cubic-bezier(0.5, 0, 0.75, 0)',          // gathers speed (things leaving)
+    soft: 'cubic-bezier(0.45, 0, 0.55, 1)',       // loops
+};
+
+// Durations (ms) before the speed multiplier
+const T = { in: 750, textDelay: 200, textOut: 220, fly: 950, flyDelay: 120, circle: 1000, out: 850 };
 
 const apiUrl = (u) => (u && u.startsWith('/uploads') ? `${import.meta.env.VITE_API_URL || ''}${u}` : u);
 
@@ -33,6 +45,14 @@ function readCache() {
     try { return JSON.parse(localStorage.getItem(CACHE_KEY) || 'null'); } catch { return null; }
 }
 
+// A typed --splash-r lets the browser animate the circle's radius itself (with a curve), no per-frame script
+const CIRCLE_BY_CSS = (() => {
+    if (typeof window === 'undefined' || !window.CSS?.registerProperty) return false;
+    try {
+        window.CSS.registerProperty({ name: '--splash-r', syntax: '<length>', inherits: false, initialValue: '0px' });
+    } catch { /* already registered (hot reload) */ }
+    return true;
+})();
 
 // Where the logo flies to: the first on-screen element marked data-splash-logo
 function findTarget() {
@@ -43,14 +63,18 @@ function findTarget() {
     return { left: 24, top: 24, width: 40, height: 40 };
 }
 
+// Script fallback for the circle where typed CSS properties are missing (same curve as EASE.reveal, near enough)
+const easeInOutQuart = (p) => (p < 0.5 ? 8 * p ** 4 : 1 - (-2 * p + 2) ** 4 / 2);
+
 const KEYFRAMES = `
-@keyframes splash-logo-in { from { opacity: 0; transform: scale(.6) } to { opacity: 1; transform: scale(1) } }
-@keyframes splash-text-in { from { opacity: 0; transform: translateY(6px) } to { opacity: .85; transform: none } }
-@keyframes splash-pulse { 0%,100% { transform: scale(1) } 50% { transform: scale(1.08) } }
-@keyframes splash-spin { to { transform: rotate(360deg) } }
-@keyframes splash-bounce { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-14%) } }
-@keyframes splash-glow { 0%,100% { filter: drop-shadow(0 0 0 var(--splash-glow)) } 50% { filter: drop-shadow(0 0 22px var(--splash-glow)) } }
-@keyframes splash-progress { from { transform: scaleX(0) } to { transform: scaleX(1) } }
+@keyframes splash-breathe { 0%,100% { transform: scale(1) } 50% { transform: scale(1.045) } }
+@keyframes splash-halo { 0%,100% { opacity: .3; transform: scale(.88) } 50% { opacity: .9; transform: scale(1.06) } }
+@keyframes splash-logo-glow { 0%,100% { filter: drop-shadow(0 0 2px var(--sg-soft)) } 50% { filter: drop-shadow(0 0 12px var(--sg-strong)) } }
+@keyframes splash-shine { 0% { -webkit-mask-position: 100% 0; mask-position: 100% 0 } 60%,100% { -webkit-mask-position: 0% 0; mask-position: 0% 0 } }
+@keyframes splash-ripple { 0% { opacity: 0; transform: translate(-50%,-50%) scale(.55) } 15% { opacity: .7 } 100% { opacity: 0; transform: translate(-50%,-50%) scale(1.9) } }
+@keyframes splash-ambient { from { opacity: .7; transform: scale(1) } to { opacity: 1; transform: scale(1.12) } }
+@keyframes splash-rotate { to { transform: rotate(360deg) } }
+@keyframes splash-dash { 0% { stroke-dasharray: 1 150; stroke-dashoffset: 0 } 50% { stroke-dasharray: 90 150; stroke-dashoffset: -35 } 100% { stroke-dasharray: 90 150; stroke-dashoffset: -124 } }
 `;
 
 export default function SplashScreen({ config: c, onDone, preview = false }) {
@@ -58,159 +82,294 @@ export default function SplashScreen({ config: c, onDone, preview = false }) {
     const m = SPEED[c.speed] || 1;
     const reduced = prefersReducedMotion();
     const holdMs = Math.max(300, (c.duration || 1.2) * 1000);
-    const [phase, setPhase] = useState('in'); // in → hold → (fly) → out
     const [imgFailed, setImgFailed] = useState(false);
+
     const overlayRef = useRef(null);
+    const contentRef = useRef(null);
+    const flyXRef = useRef(null);
+    const flyYRef = useRef(null);
+    const entryRef = useRef(null);
+    const effectRef = useRef(null);
     const logoRef = useRef(null);
+    const fillRef = useRef(null);
+    const textRef = useRef(null);
+    const progressRef = useRef(null);
+    const curtainRefs = useRef([]);
     const doneRef = useRef(false);
 
     const logoSrc = apiUrl(c.logoUrl) || publicSettings?.logoUrl || '';
     const appName = publicSettings?.appName || 'OneDash';
-    const finish = () => { if (!doneRef.current) { doneRef.current = true; onDone?.(); } };
+    const effect = reduced ? 'none' : c.logoEffect;
+    const curtain = c.animation === 'curtain' && !reduced;
+    const glowSoft = `color-mix(in srgb, ${c.backgroundColor2} 45%, transparent)`;
+    const glowStrong = `color-mix(in srgb, ${c.backgroundColor2} 60%, #fff)`;
 
-    // Timeline
+    // The whole timeline, started once
     useEffect(() => {
-        const t = [];
+        const overlay = overlayRef.current;
+        if (!overlay) return undefined;
+        const anims = [];
+        const timers = [];
+        let raf = 0;
+        const play = (el, keyframes, opts) => {
+            if (!el?.animate) return null;
+            const a = el.animate(keyframes, { fill: 'both', ...opts });
+            anims.push(a);
+            return a;
+        };
+        const at = (ms, fn) => timers.push(setTimeout(fn, ms));
+        const finish = () => { if (!doneRef.current) { doneRef.current = true; onDone?.(); } };
+
         if (reduced) {
-            t.push(setTimeout(() => setPhase('out'), Math.min(holdMs, 600)));
-            t.push(setTimeout(finish, Math.min(holdMs, 600) + 250));
-            return () => t.forEach(clearTimeout);
+            play(contentRef.current, [{ opacity: 0 }, { opacity: 1 }], { duration: 200 });
+            const outAt = Math.min(holdMs, 700);
+            at(outAt, () => play(overlay, [{ opacity: 1 }, { opacity: 0 }], { duration: 250, easing: 'ease' }));
+            at(outAt + 280, finish);
+            return () => { timers.forEach(clearTimeout); anims.forEach(a => a.cancel()); };
         }
-        t.push(setTimeout(() => setPhase('hold'), IN_MS * m));
-        const outAt = IN_MS * m + holdMs;
-        if (c.animation === 'fly-reveal') {
-            t.push(setTimeout(() => setPhase('fly'), outAt));
-            t.push(setTimeout(() => setPhase('out'), outAt + FLY_MS * m));
-            t.push(setTimeout(finish, outAt + (FLY_MS + OUT_MS) * m + 50));
-        } else {
-            t.push(setTimeout(() => setPhase('out'), outAt));
-            t.push(setTimeout(finish, outAt + OUT_MS * m + 50));
-        }
-        return () => t.forEach(clearTimeout);
+
+        const inMs = T.in * m;
+        // Entry: logo rises out of a soft blur; the text follows a moment later
+        play(entryRef.current, [
+            { opacity: 0, transform: 'scale(.84)', filter: 'blur(10px)' },
+            { opacity: 1, transform: 'scale(1)', filter: 'blur(0px)' },
+        ], { duration: inMs, easing: EASE.out });
+        play(textRef.current, [
+            { opacity: 0, transform: 'translateY(10px)' },
+            { opacity: 0.9, transform: 'translateY(0)' },
+        ], { duration: inMs * 0.8, delay: T.textDelay * m, easing: EASE.out });
+        // Progress fills quickly at first, then slows, never reaching the end until the page opens
+        const progress = play(progressRef.current, [{ transform: 'scaleX(0)' }, { transform: 'scaleX(.9)' }],
+            { duration: inMs + holdMs, easing: 'cubic-bezier(.25,.75,.35,1)' });
+        // Colour fill: the logo colours in from left to right while it waits
+        play(fillRef.current, [{ clipPath: 'inset(0 100% 0 0)' }, { clipPath: 'inset(0 0% 0 0)' }],
+            { duration: inMs * 0.6 + holdMs, delay: inMs * 0.4, easing: 'cubic-bezier(.45,.05,.3,1)' });
+
+        const exitAt = inMs + holdMs;
+        at(exitAt, () => {
+            overlay.style.pointerEvents = 'none';
+            overlay.dataset.phase = 'out';
+
+            // Effects let go gently instead of snapping
+            overlay.querySelectorAll('[data-splash-extra]').forEach(el =>
+                play(el, [{ opacity: getComputedStyle(el).opacity }, { opacity: 0 }], { duration: 220, easing: 'ease-out' }));
+            for (const el of [effectRef.current, logoRef.current]) {
+                if (!el) continue;
+                const cs = getComputedStyle(el);
+                const from = { transform: cs.transform === 'none' ? 'scale(1)' : cs.transform, filter: cs.filter === 'none' ? 'blur(0px)' : cs.filter };
+                el.style.animation = 'none';
+                play(el, [from, { transform: 'scale(1)', filter: cs.filter === 'none' ? 'blur(0px)' : 'drop-shadow(0 0 0 transparent)' }], { duration: 260, easing: EASE.out });
+            }
+            if (progress) {
+                progress.pause();
+                play(progressRef.current, [{ transform: getComputedStyle(progressRef.current).transform, opacity: 0.7 }, { transform: 'scaleX(1)', opacity: 0 }],
+                    { duration: 320, easing: EASE.out });
+            }
+
+            // The text always leaves first (it never flies with the logo)
+            play(textRef.current, [{ opacity: 0.9, transform: 'translateY(0)' }, { opacity: 0, transform: 'translateY(6px)' }],
+                { duration: T.textOut * m, easing: 'cubic-bezier(0.25, 0.1, 0.25, 1)' });
+
+            const openCircle = (cx, cy, delay) => {
+                const maxR = Math.hypot(Math.max(cx, window.innerWidth - cx), Math.max(cy, window.innerHeight - cy)) + 4;
+                const dur = T.circle * m;
+                if (CIRCLE_BY_CSS) {
+                    overlay.style.setProperty('--splash-x', `${cx}px`);
+                    overlay.style.setProperty('--splash-y', `${cy}px`);
+                    const mask = 'radial-gradient(circle at var(--splash-x) var(--splash-y), transparent var(--splash-r), #000 calc(var(--splash-r) + 1.5px))';
+                    overlay.style.maskImage = mask;
+                    overlay.style.webkitMaskImage = mask;
+                    play(overlay, [{ '--splash-r': '0px' }, { '--splash-r': `${maxR}px` }], { duration: dur, delay, easing: EASE.reveal });
+                } else {
+                    at(delay, () => {
+                        const start = performance.now();
+                        const step = (now) => {
+                            const p = Math.min(1, (now - start) / dur);
+                            const r = easeInOutQuart(p) * maxR;
+                            const mask = `radial-gradient(circle at ${cx}px ${cy}px, transparent ${r}px, #000 ${r + 1.5}px)`;
+                            overlay.style.maskImage = mask;
+                            overlay.style.webkitMaskImage = mask;
+                            if (p < 1) raf = requestAnimationFrame(step);
+                        };
+                        raf = requestAnimationFrame(step);
+                    });
+                }
+                return delay + dur;
+            };
+
+            let total;
+            const anim = c.animation;
+            if (anim === 'fly-reveal') {
+                // The logo flies on a gentle curve (the two axes use different curves) and shrinks into the
+                // sidebar / header logo, fading as it lands; the circle starts opening just before it arrives.
+                const from = flyXRef.current.getBoundingClientRect();
+                const to = findTarget();
+                const scale = Math.min(to.height / from.height, to.width / from.width) || 0.4;
+                const dx = (to.left + to.width / 2) - (from.left + from.width / 2);
+                const dy = (to.top + to.height / 2) - (from.top + from.height / 2);
+                const fly = T.fly * m;
+                const delay = T.flyDelay * m;
+                play(flyXRef.current, [{ transform: 'translateX(0)' }, { transform: `translateX(${dx}px)` }],
+                    { duration: fly, delay, easing: EASE.inOut });
+                play(flyYRef.current, [
+                    { transform: 'translateY(0) scale(1)', opacity: 1 },
+                    { opacity: 1, offset: 0.8 },
+                    { transform: `translateY(${dy}px) scale(${scale})`, opacity: 0 },
+                ], { duration: fly, delay, easing: EASE.inOutArc });
+                total = openCircle(to.left + to.width / 2, to.top + to.height / 2, delay + fly * 0.68);
+            } else if (anim === 'circle-reveal') {
+                play(contentRef.current, [{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.9)' }],
+                    { duration: 380 * m, easing: EASE.in });
+                total = openCircle(window.innerWidth / 2, window.innerHeight / 2, 160 * m);
+            } else if (anim === 'zoom-out') {
+                play(contentRef.current, [{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(1.6)' }],
+                    { duration: 600 * m, easing: EASE.in });
+                play(overlay, [{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(1.05)' }],
+                    { duration: T.out * m, delay: 120 * m, easing: EASE.inOut });
+                total = (T.out + 120) * m;
+            } else if (anim === 'slide-up') {
+                play(contentRef.current, [{ opacity: 1, transform: 'translateY(0)' }, { opacity: 0, transform: 'translateY(-24px)' }],
+                    { duration: 420 * m, easing: EASE.in });
+                play(overlay, [{ transform: 'translateY(0)' }, { transform: 'translateY(-100%)' }],
+                    { duration: T.out * m, delay: 100 * m, easing: EASE.inOut });
+                total = (T.out + 100) * m;
+            } else if (anim === 'curtain') {
+                play(contentRef.current, [{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.94)' }],
+                    { duration: 300 * m, easing: EASE.in });
+                curtainRefs.current.forEach((el, i) => play(el, [
+                    { transform: 'translateX(0)' }, { transform: `translateX(${i === 0 ? '-100%' : '100%'})` },
+                ], { duration: (T.out + 150) * m, delay: 220 * m, easing: EASE.inOut }));
+                total = (T.out + 370) * m;
+            } else { // fade
+                play(contentRef.current, [{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.96)' }],
+                    { duration: 380 * m, easing: EASE.in });
+                play(overlay, [{ opacity: 1 }, { opacity: 0 }], { duration: 700 * m, delay: 120 * m, easing: 'cubic-bezier(.4,0,.2,1)' });
+                total = 820 * m;
+            }
+            at(total + 60, finish);
+        });
+
+        return () => {
+            timers.forEach(clearTimeout);
+            cancelAnimationFrame(raf);
+            anims.forEach(a => a.cancel());
+        };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    // Logo flight to the sidebar / header logo
-    useLayoutEffect(() => {
-        if (phase !== 'fly' || !logoRef.current) return;
-        const el = logoRef.current;
-        const from = el.getBoundingClientRect();
-        const to = findTarget();
-        const scale = Math.min(to.height / from.height, to.width / from.width) || 0.4;
-        const dx = (to.left + to.width / 2) - (from.left + from.width / 2);
-        const dy = (to.top + to.height / 2) - (from.top + from.height / 2);
-        el.style.transition = `transform ${FLY_MS * m}ms cubic-bezier(.65,0,.35,1)`;
-        el.style.transform = `translate(${dx}px, ${dy}px) scale(${scale})`;
-        el.dataset.cx = String(to.left + to.width / 2);
-        el.dataset.cy = String(to.top + to.height / 2);
-    }, [phase, m]);
+    const loop = (name, sec, easing = EASE.soft, delaySec = 0) =>
+        `${name} ${(sec * m).toFixed(2)}s ${easing} ${((T.in / 1000) * m * 0.7 + delaySec).toFixed(2)}s infinite both`;
 
-    // Circle opening (circle-reveal from the centre, fly-reveal from the logo's new spot)
-    useEffect(() => {
-        if (phase !== 'out' || reduced) return;
-        if (c.animation !== 'circle-reveal' && c.animation !== 'fly-reveal') return;
-        const el = overlayRef.current;
-        if (!el) return;
-        const cx = c.animation === 'fly-reveal' ? Number(logoRef.current?.dataset.cx ?? 24) : window.innerWidth / 2;
-        const cy = c.animation === 'fly-reveal' ? Number(logoRef.current?.dataset.cy ?? 24) : window.innerHeight / 2;
-        const maxR = Math.hypot(Math.max(cx, window.innerWidth - cx), Math.max(cy, window.innerHeight - cy));
-        const total = OUT_MS * m;
-        const start = performance.now();
-        let raf;
-        const step = (now) => {
-            const p = Math.min(1, (now - start) / total);
-            const e = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2; // ease-in-out cubic
-            const r = e * maxR;
-            const mask = `radial-gradient(circle at ${cx}px ${cy}px, transparent ${r}px, #000 ${r + 1}px)`;
-            el.style.maskImage = mask;
-            el.style.webkitMaskImage = mask;
-            if (p < 1) raf = requestAnimationFrame(step);
-        };
-        raf = requestAnimationFrame(step);
-        return () => cancelAnimationFrame(raf);
-    }, [phase, c.animation, m, reduced]);
+    // The logo (or the app's first letter in a coloured box when there is none / it fails to load)
+    const logoArt = (extraStyle = {}, key) => (logoSrc && !imgFailed ? (
+        <img key={key} src={logoSrc} alt={key ? '' : appName} aria-hidden={key ? 'true' : undefined} draggable="false"
+            onError={key ? undefined : () => setImgFailed(true)}
+            style={{ height: c.logoSize, maxWidth: '70vw', objectFit: 'contain', display: 'block', ...extraStyle }} />
+    ) : (
+        <div key={key} aria-hidden={key ? 'true' : undefined} className="flex items-center justify-center rounded-2xl bg-primary text-white font-black shadow-2xl"
+            style={{ width: c.logoSize, height: c.logoSize, fontSize: c.logoSize * 0.42, ...extraStyle }}>
+            {appName.trim().charAt(0).toUpperCase()}
+        </div>
+    ));
+    const copyStyle = { position: 'absolute', inset: 0, width: '100%', height: '100%' };
 
-    const outMs = (reduced ? 250 : OUT_MS * m);
     const bg = backgroundCss(c);
-    const leaving = phase === 'out';
-
-    // Exit styles per animation (circle ones are drawn by the mask above)
-    let overlayStyle = { background: bg };
-    if (leaving) {
-        const tr = `opacity ${outMs}ms ease, transform ${outMs}ms cubic-bezier(.65,0,.35,1)`;
-        if (reduced || c.animation === 'fade') overlayStyle = { ...overlayStyle, opacity: 0, transition: tr };
-        else if (c.animation === 'zoom-out') overlayStyle = { ...overlayStyle, opacity: 0, transform: 'scale(1.25)', transition: tr };
-        else if (c.animation === 'slide-up') overlayStyle = { ...overlayStyle, transform: 'translateY(-100%)', transition: tr };
-    }
-    const curtain = c.animation === 'curtain' && !reduced;
-    if (curtain) overlayStyle = { background: 'transparent' };
-
-    const effect = phase === 'hold' && !reduced ? {
-        pulse: `splash-pulse ${1.2 * m}s ease-in-out infinite`,
-        spin: `splash-spin ${1.4 * m}s linear infinite`,
-        bounce: `splash-bounce ${0.9 * m}s ease-in-out infinite`,
-        glow: `splash-glow ${1.6 * m}s ease-in-out infinite`,
-    }[c.logoEffect] : undefined;
-
-    const contentHidden = leaving && c.animation !== 'fly-reveal';
+    const overlayBg = curtain ? 'transparent' : (c.backgroundType === 'radial' ? c.backgroundColor : bg);
 
     const node = (
         <div
             ref={overlayRef}
             role="status"
-            data-phase={phase}
             aria-live="polite"
             aria-label={`Loading ${appName}`}
+            data-phase="in"
             className="fixed inset-0 flex flex-col items-center justify-center overflow-hidden select-none"
-            style={{ zIndex: 2147483000, ...overlayStyle, pointerEvents: leaving ? 'none' : 'auto', '--splash-glow': c.backgroundColor2 }}
-            onClick={preview ? finish : undefined}
+            style={{ zIndex: 2147483000, background: overlayBg, '--sg-soft': glowSoft, '--sg-strong': glowStrong }}
+            onClick={preview ? () => { if (!doneRef.current) { doneRef.current = true; onDone?.(); } } : undefined}
         >
             <style>{KEYFRAMES}</style>
 
-            {curtain && ['left', 'right'].map(side => (
-                <div key={side} className="absolute top-0 h-full overflow-hidden" style={{
-                    [side]: 0, width: '50%',
-                    transform: leaving ? `translateX(${side === 'left' ? '-100%' : '100%'})` : 'none',
-                    transition: `transform ${outMs}ms cubic-bezier(.65,0,.35,1)`,
-                }}>
+            {/* Centre glow that slowly breathes */}
+            {!curtain && c.backgroundType === 'radial' && (
+                <div className="absolute inset-0 pointer-events-none" style={{
+                    background: `radial-gradient(circle at 50% 50%, ${c.backgroundColor2} 0%, transparent 62%)`,
+                    animation: reduced ? undefined : `splash-ambient ${(4.5 * m).toFixed(2)}s ${EASE.soft} infinite alternate`,
+                }} />
+            )}
+
+            {curtain && ['left', 'right'].map((side, i) => (
+                <div key={side} ref={el => { curtainRefs.current[i] = el; }} className="absolute top-0 h-full overflow-hidden"
+                    style={{ [side]: 0, width: '50.5%' }}>
                     <div className="absolute top-0 h-full" style={{ [side]: 0, width: '100vw', background: bg }} />
                 </div>
             ))}
 
-            <div className="relative flex flex-col items-center gap-3" style={{
-                opacity: contentHidden ? 0 : 1,
-                transition: `opacity ${Math.min(outMs, 300)}ms ease`,
-            }}>
-                <div ref={logoRef} style={{ willChange: 'transform' }}>
-                    <div style={{ animation: reduced ? undefined : `splash-logo-in ${IN_MS * m}ms cubic-bezier(.2,.9,.3,1.2) both` }}>
-                        <div style={{ animation: effect }}>
-                            {logoSrc && !imgFailed ? (
-                                <img src={logoSrc} alt={appName} draggable="false" onError={() => setImgFailed(true)}
-                                    style={{ height: c.logoSize, maxWidth: '70vw', objectFit: 'contain', display: 'block' }} />
-                            ) : (
-                                <div className="flex items-center justify-center rounded-2xl bg-primary text-white font-black shadow-2xl"
-                                    style={{ width: c.logoSize, height: c.logoSize, fontSize: c.logoSize * 0.42 }}>
-                                    {appName.trim().charAt(0).toUpperCase()}
+            <div ref={contentRef} className="relative flex flex-col items-center">
+                <div ref={flyXRef} style={{ willChange: 'transform' }}>
+                    <div ref={flyYRef} style={{ willChange: 'transform, opacity' }}>
+                        <div ref={entryRef}>
+                            <div ref={effectRef} className="relative" style={{ animation: effect === 'pulse' ? loop('splash-breathe', 2.4) : undefined }}>
+                                {effect === 'glow' && (
+                                    <div data-splash-extra aria-hidden="true" className="absolute pointer-events-none" style={{
+                                        inset: '-55% -30%', borderRadius: '50%',
+                                        background: `radial-gradient(closest-side, ${glowStrong} 0%, ${glowSoft} 45%, transparent 100%)`,
+                                        filter: 'blur(14px)', animation: loop('splash-halo', 2.8),
+                                    }} />
+                                )}
+                                {effect === 'ripple' && [0, 1, 2].map(i => (
+                                    <div key={i} data-splash-extra aria-hidden="true" className="absolute pointer-events-none rounded-full" style={{
+                                        // sized from the logo's real width, so wide logos get rings that clear them
+                                        left: '50%', top: '50%', width: `max(calc(100% + 36px), ${Math.round(c.logoSize * 1.6)}px)`, aspectRatio: '1 / 1',
+                                        border: `2px solid ${glowStrong}`, boxShadow: `0 0 12px ${glowSoft}`,
+                                        animation: loop('splash-ripple', 2.7, EASE.out, i * 0.9),
+                                    }} />
+                                ))}
+                                <div ref={logoRef} className="relative" style={{ animation: effect === 'glow' ? loop('splash-logo-glow', 2.8) : undefined }}>
+                                    {effect === 'fill'
+                                        ? <>
+                                            {logoArt({ filter: 'grayscale(1)', opacity: 0.35 })}
+                                            <div ref={fillRef} style={copyStyle}>{logoArt({ height: '100%', width: '100%' }, 'fill')}</div>
+                                        </>
+                                        : logoArt()}
+                                    {effect === 'shimmer' && (
+                                        <div data-splash-extra aria-hidden="true" style={{
+                                            ...copyStyle, opacity: 0.75,
+                                            WebkitMaskImage: 'linear-gradient(105deg, transparent 42%, #000 50%, transparent 58%)',
+                                            maskImage: 'linear-gradient(105deg, transparent 42%, #000 50%, transparent 58%)',
+                                            WebkitMaskSize: '300% 100%', maskSize: '300% 100%',
+                                            WebkitMaskRepeat: 'no-repeat', maskRepeat: 'no-repeat',
+                                            animation: loop('splash-shine', 2.3, EASE.inOut),
+                                        }}>
+                                            {/* a white copy of the logo's own shape, so the shine only lands on the logo */}
+                                            {logoArt({ height: '100%', width: '100%', filter: 'brightness(0) invert(1)' }, 'shine')}
+                                        </div>
+                                    )}
                                 </div>
-                            )}
+                            </div>
                         </div>
                     </div>
                 </div>
+
+                {effect === 'spinner' && (
+                    <svg data-splash-extra aria-hidden="true" viewBox="0 0 50 50" width="30" height="30" className="mt-6"
+                        style={{ animation: `splash-rotate ${(1.4 * m).toFixed(2)}s linear infinite` }}>
+                        <circle cx="25" cy="25" r="20" fill="none" stroke={c.textColor} strokeOpacity="0.18" strokeWidth="3.5" />
+                        <circle cx="25" cy="25" r="20" fill="none" stroke={c.textColor} strokeWidth="3.5" strokeLinecap="round"
+                            style={{ animation: `splash-dash ${(1.5 * m).toFixed(2)}s ${EASE.soft} infinite` }} />
+                    </svg>
+                )}
+
                 {c.text && (
-                    <div className="text-sm font-semibold tracking-wide" style={{
-                        color: c.textColor,
-                        opacity: phase === 'fly' ? 0 : undefined,
-                        transition: 'opacity 200ms ease',
-                        animation: reduced ? undefined : `splash-text-in ${IN_MS * m}ms ease ${IN_MS * m * 0.4}ms both`,
-                    }}>{c.text}</div>
+                    <div ref={textRef} className={`text-sm font-semibold tracking-wide ${effect === 'spinner' ? 'mt-3' : 'mt-4'}`}
+                        style={{ color: c.textColor, opacity: reduced ? 0.9 : 0 }}>
+                        {c.text}
+                    </div>
                 )}
             </div>
 
-            {c.showProgress && !leaving && (
-                <div className="absolute bottom-0 left-0 right-0 h-1 origin-left" style={{
-                    background: c.textColor, opacity: 0.7,
-                    animation: `splash-progress ${IN_MS * m + holdMs}ms linear both`,
-                }} />
+            {c.showProgress && (
+                <div ref={progressRef} data-splash-progress className="absolute bottom-0 left-0 right-0 h-[3px] origin-left"
+                    style={{ background: c.textColor, opacity: 0.7, transform: 'scaleX(0)' }} />
             )}
             {preview && (
                 <div className="absolute bottom-4 right-4 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-black/40 text-white/80">
