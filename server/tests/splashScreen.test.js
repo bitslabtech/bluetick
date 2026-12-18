@@ -1,6 +1,6 @@
 const path = require('path');
 const fs = require('fs');
-const { clean, DEFAULTS } = require('../utils/splashScreen');
+const { clean, DEFAULTS, isSplashUpload } = require('../utils/splashScreen');
 
 describe('splash screen settings', () => {
     test('nothing saved gives the defaults (splash off)', () => {
@@ -54,5 +54,15 @@ describe('splash screen settings', () => {
         const expected = fs.readFileSync(path.join(dir, 'expected-schema.txt'), 'utf8');
         expect(expected).toMatch(/^column LandingPages\.splashScreen json$/m);
         expect(require('../models/LandingPage').rawAttributes.splashScreen).toBeDefined();
+    });
+
+    test('only splash uploads count as deletable', () => {
+        expect(isSplashUpload('https://cdn.onedash.cloud/users/abc/splash/171_x1_logo.webp')).toBe(true);
+        expect(isSplashUpload('https://api.onedash.cloud/uploads/users/abc/splash/logo.png?v=2')).toBe(true);
+        expect(isSplashUpload('https://cdn.onedash.cloud/users/abc/hero/logo.png')).toBe(false);
+        expect(isSplashUpload('https://cdn.onedash.cloud/users/abc/splash/')).toBe(false);
+        expect(isSplashUpload('/uploads/users/abc/splash/../settings/logo.png')).toBe(false);
+        expect(isSplashUpload('')).toBe(false);
+        expect(isSplashUpload(null)).toBe(false);
     });
 });

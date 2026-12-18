@@ -83,6 +83,7 @@ export default function SplashScreenSettings({ value, onChange, showToast }) {
     const upload = async (file) => {
         if (!file) return;
         const fd = new FormData();
+        if (s.logoUrl) fd.append('replaces', s.logoUrl); // before the file, so the server reads it with the upload
         fd.append('image', file);
         setUploading(true);
         try {

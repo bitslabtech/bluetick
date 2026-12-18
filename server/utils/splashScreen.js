@@ -70,4 +70,12 @@ function clean(input) {
     };
 }
 
-module.exports = { clean, DEFAULTS, ANIMATIONS, LOGO_EFFECTS, BACKGROUNDS, SPEEDS, FREQUENCIES };
+// True only for files uploaded through POST /api/landing/upload-splash (stored under .../splash/<file>).
+// Used before deleting a replaced logo, so the Branding logo or any other file is never removed.
+function isSplashUpload(url) {
+    if (typeof url !== 'string' || !url) return false;
+    const pathPart = url.split(/[?#]/)[0];
+    return /\/splash\/[^/]+$/.test(pathPart) && !pathPart.includes('..');
+}
+
+module.exports = { clean, isSplashUpload, DEFAULTS, ANIMATIONS, LOGO_EFFECTS, BACKGROUNDS, SPEEDS, FREQUENCIES };
