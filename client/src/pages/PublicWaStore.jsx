@@ -885,7 +885,7 @@ export default function PublicWaStore({ customSlug }) {
                 <div className="h-8 w-8 rounded-full bg-gray-200 dark:bg-zinc-800 animate-pulse" />
             </div>
             {/* Hero Banner Skeleton */}
-            <div className="w-full aspect-[4/3] sm:aspect-[16/9] lg:aspect-[2.5/1] bg-gray-200 dark:bg-zinc-800 animate-pulse relative overflow-hidden">
+            <div className="w-full aspect-[8/3] bg-gray-200 dark:bg-zinc-800 animate-pulse relative overflow-hidden">
                 <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/30 to-transparent -translate-x-full animate-[shimmer_1.6s_infinite]" style={{backgroundSize:'200% 100%', animation:'shimmer 1.6s ease-in-out infinite'}} />
             </div>
             {/* Category Pills Skeleton */}
@@ -963,7 +963,7 @@ export default function PublicWaStore({ customSlug }) {
                                 <div key="hero" id="section-hero" className="relative group w-[100vw] mb-6 md:mb-10 left-1/2 -translate-x-1/2" onMouseEnter={() => setSliderPaused(true)} onMouseLeave={() => setSliderPaused(false)}>
                                     {slides.length > 0 ? (
                                         <>
-                                        <div className={`relative bg-black w-full aspect-[4/3] sm:aspect-[16/9] lg:aspect-[2.5/1] overflow-hidden ${theme.heroShape || ''}`}>
+                                        <div className={`relative bg-black w-full aspect-[8/3] overflow-hidden ${theme.heroShape || ''}`}>
                                         {slides.map((slide, idx) => (
                                             <div key={idx} className={`absolute inset-0 ${
                                                 idx === 0

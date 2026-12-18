@@ -682,7 +682,7 @@ export default function WaStoreBasicDetails() {
                                         {/* Slide image uploader */}
                                         <ImageUploader
                                             label="Slide Media (Image or Video)"
-                                            hint="Recommended: 1600×600px. Supports JPG, PNG, MP4, WEBM (Max 15MB)"
+                                            hint="Recommended: 1600×600px (8:3 shape, same on phone and desktop). Supports JPG, PNG, MP4, WEBM (Max 15MB)"
                                             fieldName="slide"
                                             endpoint={`${storeId}/upload/slide`}
                                             currentUrl={slide.imageUrl || ''}
