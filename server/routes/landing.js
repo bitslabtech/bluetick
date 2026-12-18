@@ -276,8 +276,11 @@ router.put('/', [auth, admin], async (req, res) => {
         if (req.body.industries !== undefined) settings.industries = req.body.industries;
         if (req.body.aiChatbot !== undefined) settings.aiChatbot = req.body.aiChatbot;
         if (req.body.bookDemo !== undefined) settings.bookDemo = req.body.bookDemo;
+        let replacedSplashLogo = null;
         if (req.body.splashScreen !== undefined) {
+            const oldLogo = splashScreen.clean(settings.splashScreen).logoUrl;
             settings.splashScreen = splashScreen.clean(req.body.splashScreen);
+            if (oldLogo && oldLogo !== settings.splashScreen.logoUrl) replacedSplashLogo = oldLogo;
             settings.changed('splashScreen', true);
         }
 
@@ -291,6 +294,11 @@ router.put('/', [auth, admin], async (req, res) => {
 
         // Invalidate landing page cache
         cacheManager.invalidate('landing_page');
+
+        // The saved splash logo was replaced or removed: delete the old file (never throws).
+        if (replacedSplashLogo && splashScreen.isSplashUpload(replacedSplashLogo)) {
+            await storageProvider.deleteStorageFile(replacedSplashLogo);
+        }
 
         res.json(withoutFeaturePages(settings));
     } catch (err) {
@@ -748,10 +756,19 @@ router.post('/upload-capability', [auth, admin], storageProvider('capabilities',
 
 // @route   POST /api/landing/upload-splash
 // @desc    Upload the splash screen logo (Admin only). JPG, PNG or WebP; kept as uploaded (no WebP conversion) so the logo stays sharp.
-router.post('/upload-splash', [auth, admin], storageProvider('splash', { fileFilter: storageProvider.generalImageFilter }).single('image'), async (req, res) => {
+// Each upload gets a unique name, so the same file can be uploaded again after switching to another one.
+// "replaces" = the logo shown before this upload; if it was an earlier upload that was never saved, it is deleted.
+router.post('/upload-splash', [auth, admin], storageProvider('splash', { fileFilter: storageProvider.generalImageFilter, uniqueNames: true }).single('image'), async (req, res) => {
     try {
         if (!req.file) {
             return res.status(400).json({ error: 'No image provided' });
+        }
+        const replaces = typeof req.body?.replaces === 'string' ? req.body.replaces : '';
+        if (replaces && replaces !== req.file.publicUrl && splashScreen.isSplashUpload(replaces)) {
+            const saved = await LandingPage.findOne({ attributes: ['id', 'splashScreen'] });
+            if (splashScreen.clean(saved?.splashScreen).logoUrl !== replaces) {
+                await storageProvider.deleteStorageFile(replaces);
+            }
         }
         res.json({ success: true, imageUrl: req.file.publicUrl });
     } catch (err) {
