@@ -832,18 +832,18 @@ Every split follows the same steps:
 | 5.1 store order counters (was "5b small") | Done on production (0012) |
 | 5.3 money to `NUMERIC(12,2)` (money half of "5h") | Done on production (0013) |
 | Category names retired (rest of "5b") | Done on production (0016, 17 Dec) |
-| 5.4 foreign keys (the other half of "5h") | **Pending**; the report script is written (below). Found 17 Dec: **50** uuid reference columns without a key now, not 57 (later migrations added some) |
-| 5.2 label and group link tables ("5f") | Pending, optional: you chose to skip it for now; do it only if renaming a label/group or the counts become a real problem |
-| 5g tickets, roadmap votes, add-on config, ad insights, invoice counter | Pending, low traffic. Two have a real bug and are worth doing first: the invoice-number counter kept inside the `SystemConfig` JSON (two payments at once can get the same number) and roadmap votes saved as a JSON array without a lock (votes can be lost) |
+| 5.4 foreign keys (the other half of "5h") | Done on production (0019, 17 Dec; OutboundMessages has no keys by design) |
+| 5.2 label and group link tables ("5f") | Labels done on production (0017, 0021, 17 Dec; JSON columns dropped). Groups stay on `Contacts.tags` |
+| 5g tickets, roadmap votes, add-on config, ad insights, invoice counter | Invoice counter and roadmap votes done on production (0018, 0020, 17 Dec). Tickets, add-on config, ad insights: later, low traffic, no known bug |
 | 5c users/team/subscriptions, 5d Settings split, rest of the store split | Later: the login check and storefront are cached, so the gain is small; revisit after launch with measurements |
 
 **Order of the leftover work**
 | Batch | What | Method | Needs from you |
 |---|---|---|---|
-| L1 | 5.4 foreign keys, part 1: read-only orphan report | `node scripts/db-reports/check-fk-orphans.js` on staging and production (counts only). Shows per column: parent, can be empty, rows, orphans, proposed rule | Run it in the Coolify terminal on both and paste the output |
-| L2 | 5.4 part 2: decide and clean up | Per column with orphans: clear the value or delete the row. A rule for the `DECIDE` columns (billing and legal records, team links). Migration cannot add a key while an orphan exists | Decisions; a Coolify backup before any clean-up |
-| L3 | 5.4 part 3: add the keys | Migration 0017 (and 0018), in groups: pure children `CASCADE`, history links `SET NULL`, then the `DECIDE` group. Keys added `NOT VALID`, then validated, so no long lock. Then `AccountDeletion.js` and `StoreDeletion.js` lose the hand-written delete lists they no longer need | Backup, then approval for each production push, as always |
-| L4 | 5g bug fixes: invoice counter table, roadmap votes table | Same three-release method as the earlier splits (copy and write both, switch reads, drop) | Approval per release |
+| L1 (done 17 Dec) | 5.4 foreign keys, part 1: read-only orphan report | `node scripts/db-reports/check-fk-orphans.js` on staging and production (counts only). Shows per column: parent, can be empty, rows, orphans, proposed rule | Run it in the Coolify terminal on both and paste the output |
+| L2 (done 17 Dec) | 5.4 part 2: decide and clean up | Per column with orphans: clear the value or delete the row. A rule for the `DECIDE` columns (billing and legal records, team links). Migration cannot add a key while an orphan exists | Decisions; a Coolify backup before any clean-up |
+| L3 (done 17 Dec) | 5.4 part 3: add the keys | Migration 0017 (and 0018), in groups: pure children `CASCADE`, history links `SET NULL`, then the `DECIDE` group. Keys added `NOT VALID`, then validated, so no long lock. Then `AccountDeletion.js` and `StoreDeletion.js` lose the hand-written delete lists they no longer need | Backup, then approval for each production push, as always |
+| L4 (done 17 Dec) | 5g bug fixes: invoice counter table, roadmap votes table | Same three-release method as the earlier splits (copy and write both, switch reads, drop) | Approval per release |
 | L5 | Live checks that were never done | Real Embedded Signup with a real number (since the account table), a real campaign with a button click and a retry, the staging webhooks (staging gets none; only production can be checked) | You, with a real phone number |
 | L6 | 5.2, 5c, 5d, rest of 5g, Phase 6 | Only when a measurement or a bug asks for it | Decide later |
 
