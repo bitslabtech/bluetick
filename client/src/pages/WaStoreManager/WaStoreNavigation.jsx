@@ -312,7 +312,7 @@ export default function WaStoreNavigation() {
                             </div>
                             <div className="flex items-center justify-center">
                                 {store.logo ? (
-                                    <img src={imgUrl(store.logo)} alt={store.name} className="h-12 max-w-[180px] object-contain" />
+                                    <img src={imgUrl(store.logo)} alt={store.name} className="h-16 w-auto max-w-[220px] object-contain" />
                                 ) : (
                                     <span className="text-xl tracking-[0.25em] uppercase text-black font-normal">{store.name}</span>
                                 )}
