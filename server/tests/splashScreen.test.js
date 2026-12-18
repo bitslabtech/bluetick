@@ -14,13 +14,13 @@ describe('splash screen settings', () => {
             enabled: true, showOnDashboard: false, showOnLanding: true, frequency: 'always',
             logoUrl: '/uploads/splash/logo.png', logoSize: 100, text: '  OneDash  ', textColor: '#FFF',
             backgroundType: 'gradient', backgroundColor: '#000000', backgroundColor2: '#123abc',
-            logoEffect: 'spin', animation: 'curtain', speed: 'fast', duration: 2.25, showProgress: true,
+            logoEffect: 'shimmer', animation: 'curtain', speed: 'fast', duration: 2.25, showProgress: true,
         });
         expect(s).toEqual({
             enabled: true, showOnDashboard: false, showOnLanding: true, frequency: 'always',
             logoUrl: '/uploads/splash/logo.png', logoSize: 100, text: 'OneDash', textColor: '#FFF',
             backgroundType: 'gradient', backgroundColor: '#000000', backgroundColor2: '#123abc',
-            logoEffect: 'spin', animation: 'curtain', speed: 'fast', duration: 2.3, showProgress: true,
+            logoEffect: 'shimmer', animation: 'curtain', speed: 'fast', duration: 2.3, showProgress: true,
         });
     });
 
@@ -38,6 +38,10 @@ describe('splash screen settings', () => {
         expect(s.duration).toBe(0.3);
         expect(s.text).toHaveLength(80);
         expect(s).not.toHaveProperty('evil');
+        // removed effects fall back to the default
+        expect(clean({ logoEffect: 'spin' }).logoEffect).toBe(DEFAULTS.logoEffect);
+        expect(clean({ logoEffect: 'bounce' }).logoEffect).toBe(DEFAULTS.logoEffect);
+        for (const e of ['shimmer', 'ripple', 'fill', 'spinner']) expect(clean({ logoEffect: e }).logoEffect).toBe(e);
         expect(clean({ logoUrl: 'data:image/png;base64,AAAA' }).logoUrl).toBe('');
         expect(clean({ logoUrl: 'https://cdn.example.com/a.png' }).logoUrl).toBe('https://cdn.example.com/a.png');
     });
