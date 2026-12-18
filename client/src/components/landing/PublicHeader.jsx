@@ -37,7 +37,7 @@ const PublicHeader = () => {
     return (
         <nav className="fixed top-0 w-full z-50 bg-white/70 backdrop-blur-xl border-b border-slate-200 transition-colors duration-300">
             <div className="max-w-7xl mx-auto px-4 md:px-6 h-20 flex items-center justify-between">
-                <Link to="/" className="flex items-center gap-2 font-bold text-xl tracking-tight">
+                <Link to="/" data-splash-logo className="flex items-center gap-2 font-bold text-xl tracking-tight">
                     {loading ? (
                         <div className="w-8 h-8 rounded-lg bg-slate-200 dark:bg-slate-700 animate-pulse"></div>
                     ) : logoUrl ? (

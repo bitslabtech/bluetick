@@ -3,13 +3,14 @@ import TrialBanner from '../components/TrialBanner';
 import axios from 'axios';
 import DOMPurify from 'dompurify';
 
-import { Save, RefreshCw, LayoutTemplate, MessageSquare, BarChart, Users, Type, Image as ImageIcon, Plus, Trash2, CheckCircle, CheckCircle2, Smartphone, Globe, Monitor, Target, Zap, Tag, DollarSign, Percent, Calendar, FileText, Palette, Key, Server, Edit, X, Phone, Upload, ChevronUp, ChevronDown, Search, ArrowUpRight, ExternalLink, Activity, Eye, ShieldCheck, History, Badge } from 'lucide-react';
+import { Save, RefreshCw, LayoutTemplate, MessageSquare, BarChart, Users, Type, Image as ImageIcon, Plus, Trash2, CheckCircle, CheckCircle2, Smartphone, Globe, Monitor, Target, Zap, Tag, DollarSign, Percent, Calendar, FileText, Palette, Key, Server, Edit, X, Phone, Upload, ChevronUp, ChevronDown, Search, ArrowUpRight, ExternalLink, Activity, Eye, ShieldCheck, History, Badge, Sparkles } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useUI } from '../context/UIContext';
 import AdminHeader from '../components/AdminHeader';
 import ThemeToggle from '../components/ThemeToggle';
 import BlogManager from '../components/landing/BlogManager';
 import FeaturePagesManager from '../components/landing/FeaturePagesManager';
+import SplashScreenSettings from '../components/landing/SplashScreenSettings';
 import RichTextEditor from '../components/RichTextEditor';
 import { unsupportedHtmlFeatures } from '../utils/richContent';
 import { advancedFeatures, FEATURE_CATEGORIES, industries } from './LandingPage';
@@ -724,6 +725,7 @@ const AdminLandingPage = () => {
                                     { id: 'faqs', icon: MessageSquare, label: 'FAQs', desc: 'Frequently asked questions' },
                                     { id: 'cta', icon: Zap, label: 'Call to Action', desc: 'Bottom CTA block' },
                                     { id: 'brand', icon: Target, label: 'Branding', desc: 'Name, theme' },
+                                    { id: 'splash', icon: Sparkles, label: 'Splash Screen', desc: 'Logo, colours, animation' },
                                     { id: 'footer', icon: LayoutTemplate, label: 'Footer Menu', desc: 'Columns & bottom text' },
                                     { id: 'public_pages', icon: FileText, label: 'Custom Pages', desc: 'About, Privacy, Terms...' },
                                     { id: 'contact_page', icon: Phone, label: 'Contact Settings', desc: 'Email, Address, Phone' },
@@ -751,6 +753,14 @@ const AdminLandingPage = () => {
 
                             {/* RIGHT: Content Panel */}
                             <div className="flex-1 min-w-0 w-full overflow-y-auto p-4 md:p-8">
+
+                                {contentTab === 'splash' && config.splashScreen && (
+                                    <SplashScreenSettings
+                                        value={config.splashScreen}
+                                        onChange={v => setConfig(prev => ({ ...prev, splashScreen: v }))}
+                                        showToast={showToast}
+                                    />
+                                )}
 
                                 {contentTab === 'feature_pages' && (savedFeaturePages
                                     ? <FeaturePagesManager pages={featurePages} savedPages={savedFeaturePages} starters={featureStarters} onChange={setFeaturePages} />

@@ -422,6 +422,7 @@ export default function Sidebar({ isOpen, setIsOpen }) {
                 <div className="flex flex-col gap-8">
                     {/* Logo Area */}
                     <div className="flex gap-3 items-center px-2">
+                        <div data-splash-logo className="flex items-center">
                         {publicSettings?.logoUrl ? (
                             <img 
                                 src={publicSettings.logoUrl} 
@@ -432,6 +433,7 @@ export default function Sidebar({ isOpen, setIsOpen }) {
                         ) : null}
                         <div className="flex items-center justify-center rounded-lg bg-primary size-10 text-white shadow-lg shadow-blue-500/20" style={{ display: publicSettings?.logoUrl ? 'none' : 'flex' }}>
                             <MessageSquare className="w-6 h-6" />
+                        </div>
                         </div>
                         {/* Mobile Close Button */}
                         <button

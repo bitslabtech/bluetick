@@ -1,0 +1,54 @@
+const path = require('path');
+const fs = require('fs');
+const { clean, DEFAULTS } = require('../utils/splashScreen');
+
+describe('splash screen settings', () => {
+    test('nothing saved gives the defaults (splash off)', () => {
+        expect(clean(null)).toEqual({ ...DEFAULTS });
+        expect(clean(undefined).enabled).toBe(false);
+        expect(clean([]).animation).toBe('fly-reveal');
+    });
+
+    test('keeps good values', () => {
+        const s = clean({
+            enabled: true, showOnDashboard: false, showOnLanding: true, frequency: 'always',
+            logoUrl: '/uploads/splash/logo.png', logoSize: 100, text: '  OneDash  ', textColor: '#FFF',
+            backgroundType: 'gradient', backgroundColor: '#000000', backgroundColor2: '#123abc',
+            logoEffect: 'spin', animation: 'curtain', speed: 'fast', duration: 2.25, showProgress: true,
+        });
+        expect(s).toEqual({
+            enabled: true, showOnDashboard: false, showOnLanding: true, frequency: 'always',
+            logoUrl: '/uploads/splash/logo.png', logoSize: 100, text: 'OneDash', textColor: '#FFF',
+            backgroundType: 'gradient', backgroundColor: '#000000', backgroundColor2: '#123abc',
+            logoEffect: 'spin', animation: 'curtain', speed: 'fast', duration: 2.3, showProgress: true,
+        });
+    });
+
+    test('bad values fall back to the defaults, unknown keys are dropped', () => {
+        const s = clean({
+            enabled: 'yes', animation: 'explode', speed: 'warp', backgroundColor: 'red;}body{display:none',
+            logoUrl: 'javascript:alert(1)', logoSize: 9999, duration: -4, text: 'x'.repeat(200), evil: 1,
+        });
+        expect(s.enabled).toBe(false);
+        expect(s.animation).toBe(DEFAULTS.animation);
+        expect(s.speed).toBe(DEFAULTS.speed);
+        expect(s.backgroundColor).toBe(DEFAULTS.backgroundColor);
+        expect(s.logoUrl).toBe('');
+        expect(s.logoSize).toBe(240);
+        expect(s.duration).toBe(0.3);
+        expect(s.text).toHaveLength(80);
+        expect(s).not.toHaveProperty('evil');
+        expect(clean({ logoUrl: 'data:image/png;base64,AAAA' }).logoUrl).toBe('');
+        expect(clean({ logoUrl: 'https://cdn.example.com/a.png' }).logoUrl).toBe('https://cdn.example.com/a.png');
+    });
+
+    test('migration 0022 adds the column and expected-schema.txt has it', () => {
+        const dir = path.join(__dirname, '..', 'migrations');
+        const m = require(path.join(dir, '0022-landing-splash-screen.js'));
+        expect(typeof m.up).toBe('function');
+        expect(typeof m.down).toBe('function');
+        const expected = fs.readFileSync(path.join(dir, 'expected-schema.txt'), 'utf8');
+        expect(expected).toMatch(/^column LandingPages\.splashScreen json$/m);
+        expect(require('../models/LandingPage').rawAttributes.splashScreen).toBeDefined();
+    });
+});
