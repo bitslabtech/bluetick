@@ -125,7 +125,8 @@ function applyPageSeo(response, seo, status) {
   const desc200 = clip(seo.description, 200);
   const image = typeof seo.image === 'string' && /^https?:\/\//i.test(seo.image) ? seo.image : '';
   const canonical = typeof seo.canonical === 'string' && /^https?:\/\//i.test(seo.canonical) ? seo.canonical : '';
-  const indexable = status === 200 && !/noindex/i.test(seo.robots || '');
+  const found = status === 200;
+  const indexable = found && !/noindex/i.test(seo.robots || '');
 
   const tags = [
     title ? `<title>${escHtml(title)}</title>` : '',
@@ -133,7 +134,9 @@ function applyPageSeo(response, seo, status) {
     `<meta name="robots" content="${escHtml(seo.robots || (indexable ? 'index, follow' : 'noindex, follow'))}">`,
     indexable && canonical ? `<link rel="canonical" href="${escHtml(canonical)}">` : '',
   ];
-  if (indexable) {
+  // Link previews (WhatsApp, Facebook, X) on every page that exists, listed on Google or not:
+  // "noindex" keeps a store out of search, it must not take away the preview of a shared link
+  if (found) {
     const pm = seo.productMeta || {};
     tags.push(
       `<meta property="og:type" content="${escHtml(seo.ogType === 'product' ? 'product' : 'website')}">`,
@@ -149,6 +152,11 @@ function applyPageSeo(response, seo, status) {
       `<meta name="twitter:title" content="${escHtml(title)}">`,
       desc200 ? `<meta name="twitter:description" content="${escHtml(desc200)}">` : '',
       image ? `<meta name="twitter:image" content="${escHtml(image)}">` : '',
+    );
+  }
+  // Structured data is for search engines only
+  if (indexable) {
+    tags.push(
       ...(Array.isArray(seo.jsonLd) ? seo.jsonLd : [])
         .filter(b => b && typeof b === 'object')
         .map(b => `<script type="application/ld+json">${safeJsonLd(b)}</script>`),
