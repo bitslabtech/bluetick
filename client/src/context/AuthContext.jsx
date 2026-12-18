@@ -1,6 +1,7 @@
 import { createContext, useState, useEffect, useContext, useCallback, useRef } from 'react';
 import axios from 'axios';
 import { can as canCapability } from '../utils/capabilities';
+import { resetSplashSeen } from '../utils/splashSeen';
 
 const AuthContext = createContext();
 
@@ -185,6 +186,7 @@ export const AuthProvider = ({ children }) => {
             console.error("Logout request failed", e);
         }
         localStorage.removeItem('user');
+        resetSplashSeen(); // the dashboard splash plays again after the next sign-in
         setUser(null);
         setIsImpersonating(false);
     };
@@ -263,6 +265,7 @@ export const AuthProvider = ({ children }) => {
         } catch (err) {
             if (err.response && (err.response.status === 401 || err.response.status === 404)) {
                 localStorage.removeItem('user');
+                resetSplashSeen(); // signed out (session ended): splash again after signing back in
                 setUser(null);
                 setIsImpersonating(false);
             } else {

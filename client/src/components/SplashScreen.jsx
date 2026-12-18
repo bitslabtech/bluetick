@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import axios from 'axios';
 import { useUI } from '../context/UIContext';
 import { backgroundCss } from '../utils/splashBackground';
+import { splashSeen, markSplashSeen } from '../utils/splashSeen';
 
 // Splash screen shown while the dashboard or the landing page opens.
 // Set by the Superadmin in Landing Page → Splash Screen (server: utils/splashScreen.js, GET /api/landing/splash).
@@ -389,9 +390,7 @@ export function SplashGate({ place }) {
     const wanted = (c) => {
         if (!c?.enabled) return false;
         if (place === 'dashboard' ? !c.showOnDashboard : !c.showOnLanding) return false;
-        if (c.frequency !== 'always') {
-            try { if (sessionStorage.getItem(`splash_seen_${place}`)) return false; } catch { /* private mode */ }
-        }
+        if (c.frequency !== 'always' && splashSeen(place)) return false; // once per visit (cleared on sign-out)
         return true;
     };
 
@@ -420,7 +419,7 @@ export function SplashGate({ place }) {
         <SplashScreen
             config={config}
             onDone={() => {
-                try { sessionStorage.setItem(`splash_seen_${place}`, '1'); } catch { /* private mode */ }
+                markSplashSeen(place);
                 setConfig(null);
             }}
         />
