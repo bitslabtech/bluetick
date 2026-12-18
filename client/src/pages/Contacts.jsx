@@ -194,13 +194,29 @@ const Contacts = () => {
     const [editingContact, setEditingContact] = useState(null); // for edit modal
     const navigate = useNavigate();
 
+    // Selection. selectAllMatching = every contact matching the filters, on all pages, is selected
+    const [selectedIds, setSelectedIds] = useState([]);
+    const [selectAllMatching, setSelectAllMatching] = useState(false);
+    const clearSelection = () => { setSelectedIds([]); setSelectAllMatching(false); };
+
     // Pagination
     const [page, setPage] = useState(1);
     const [totalPages, setTotalPages] = useState(1);
     const [totalContacts, setTotalContacts] = useState(0);
     // Account-wide counts for the stat cards (plan bug 5.15: they counted the current page only)
     const [statusCounts, setStatusCounts] = useState(null);
-    const limit = 50;
+    const selectedCount = selectAllMatching ? totalContacts : selectedIds.length;
+    // Contacts per page, picked in the page bar and remembered on this browser
+    const PAGE_SIZE_OPTIONS = [25, 50, 100, 200, 500];
+    const [limit, setLimit] = useState(() => {
+        const saved = parseInt(localStorage.getItem('contactsPageSize'), 10);
+        return PAGE_SIZE_OPTIONS.includes(saved) ? saved : 50;
+    });
+    const handlePageSizeChange = (size) => {
+        localStorage.setItem('contactsPageSize', String(size));
+        setLimit(size);
+        setPage(1);
+    };
 
     // Label & Group Picker States for Slide-over
     const [availableLabels, setAvailableLabels] = useState([]);
@@ -282,9 +298,12 @@ const Contacts = () => {
     // We now filter on backend, so filteredContacts is just contacts
     const filteredContacts = contacts;
 
-    // Reset pagination when filters change
+    // Reset pagination and the selection when filters change (a selection made under other
+    // filters would act on contacts the user no longer sees)
     useEffect(() => {
         setPage(1);
+        setSelectedIds([]);
+        setSelectAllMatching(false);
     }, [searchTerm, statusFilter, groupFilter, labelFilter]);
 
     // Debounce search input
@@ -417,7 +436,7 @@ const Contacts = () => {
         fetchGroups();
         fetchLabels();
         fetchBilling();
-    }, [page, searchTerm, statusFilter, groupFilter, labelFilter]);
+    }, [page, limit, searchTerm, statusFilter, groupFilter, labelFilter]);
 
     useEffect(() => {
         if (!showLabelsModal) {
@@ -513,7 +532,6 @@ const Contacts = () => {
         });
     };
 
-    const [selectedIds, setSelectedIds] = useState([]);
     const [viewingContact, setViewingContact] = useState(null);
     const contactPanelRef = useRef(null);
 
@@ -587,20 +605,29 @@ const Contacts = () => {
     };
 
     // Bulk Actions
+    const hasFilters = !!searchTerm || statusFilter !== 'All' || groupFilter !== 'All' || labelFilter !== 'All';
+    // What the bulk endpoints act on: the ticked ids, or everything matching the current filters
+    const bulkTarget = () => selectAllMatching
+        ? { all: true, filters: { search: searchTerm, status: statusFilter, group: groupFilter, label: labelFilter } }
+        : { ids: selectedIds };
+
     const handleBulkDelete = async () => {
-        if (selectedIds.length === 0) return;
+        if (selectedCount === 0) return;
+        const target = bulkTarget();
 
         showModal({
             type: 'warning',
             title: 'Delete Contacts',
-            message: `Are you sure you want to delete ${selectedIds.length} contacts? This cannot be undone.`,
+            message: selectAllMatching
+                ? `Are you sure you want to delete all ${selectedCount} contacts${hasFilters ? ' matching the current filters' : ''}? This cannot be undone.`
+                : `Are you sure you want to delete ${selectedCount} contacts? This cannot be undone.`,
             confirmText: 'Delete All',
             cancelText: 'Cancel',
             onConfirm: async () => {
                 try {
-                    await axios.post(`${import.meta.env.VITE_API_URL}/api/contacts/bulk-delete`, { ids: selectedIds });
+                    await axios.post(`${import.meta.env.VITE_API_URL}/api/contacts/bulk-delete`, target);
+                    clearSelection();
                     fetchContacts();
-                    setSelectedIds([]);
                     showToast({ type: 'success', title: 'Contacts Deleted', message: 'Selected contacts have been deleted.' });
                 } catch (err) {
                     showToast({ type: 'error', title: 'Error', message: 'Error deleting contacts: ' + (err.response?.data?.error || err.message) });
@@ -611,9 +638,9 @@ const Contacts = () => {
 
     const handleBulkAddToGroup = async (groupName) => {
         try {
-            await axios.post(`${import.meta.env.VITE_API_URL}/api/contacts/bulk-tag`, { ids: selectedIds, tag: groupName });
+            const res = await axios.post(`${import.meta.env.VITE_API_URL}/api/contacts/bulk-tag`, { ...bulkTarget(), tag: groupName });
             fetchContacts();
-            showToast({ type: 'success', title: 'Group Updated', message: `Added ${selectedIds.length} contacts to "${groupName}"` });
+            showToast({ type: 'success', title: 'Group Updated', message: `Added ${res.data?.count ?? selectedCount} contacts to "${groupName}"` });
             setShowGroupsModal(false);
         } catch (err) {
             showToast({ type: 'error', title: 'Error', message: 'Error adding to group: ' + (err.response?.data?.error || err.message) });
@@ -730,22 +757,83 @@ const Contacts = () => {
         first_message: { label: 'First Message', icon: Sparkles, color: 'text-emerald-400', desc: 'Brand new contact' },
     };
 
+    const pageIds = contacts.map(c => c.id);
+    const allOnPageSelected = pageIds.length > 0 && (selectAllMatching || pageIds.every(id => selectedIds.includes(id)));
+
+    // Header checkbox: ticks or unticks the contacts on this page (keeps ticks made on other pages)
     const handleSelectAll = (e) => {
         if (e.target.checked) {
-            setSelectedIds(contacts.map(c => c.id));
+            setSelectedIds(prev => [...new Set([...prev, ...pageIds])]);
         } else {
-            setSelectedIds([]);
+            setSelectAllMatching(false);
+            setSelectedIds(prev => prev.filter(id => !pageIds.includes(id)));
         }
     };
 
+    const isSelected = (id) => selectAllMatching || selectedIds.includes(id);
 
     const handleSelectOne = (id) => {
+        if (selectAllMatching) {
+            // Unticking one contact while "all" is selected: keep this page ticked except that one
+            setSelectAllMatching(false);
+            setSelectedIds(pageIds.filter(pid => pid !== id));
+            return;
+        }
         if (selectedIds.includes(id)) {
             setSelectedIds(selectedIds.filter(sid => sid !== id));
         } else {
             setSelectedIds([...selectedIds, id]);
         }
     };
+
+    // Gmail-style: once the whole page is ticked, offer to select every matching contact
+    const selectAllBanner = allOnPageSelected && totalContacts > pageIds.length ? (
+        <div className="px-4 py-2.5 text-sm text-center bg-primary/5 border-b border-primary/10 text-slate-700 dark:text-gray-200">
+            {selectAllMatching ? (
+                <>
+                    All <b>{totalContacts}</b> contacts{hasFilters ? ' matching the filters' : ''} are selected.{' '}
+                    <button onClick={clearSelection} className="font-semibold text-primary hover:underline">Clear selection</button>
+                </>
+            ) : (
+                <>
+                    All <b>{pageIds.length}</b> contacts on this page are selected.{' '}
+                    <button onClick={() => setSelectAllMatching(true)} className="font-semibold text-primary hover:underline">
+                        Select all {totalContacts} contacts
+                    </button>
+                </>
+            )}
+        </div>
+    ) : null;
+
+    const paginationBar = (
+        <div className="bg-slate-50 dark:bg-background-dark/30 border-t border-slate-200 dark:border-white/5 px-4 md:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3 text-sm text-slate-500 dark:text-text-secondary">
+                <label className="flex items-center gap-2">
+                    <span>Show</span>
+                    <select
+                        value={limit}
+                        onChange={(e) => handlePageSizeChange(Number(e.target.value))}
+                        className="rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-surface-dark text-slate-900 dark:text-white text-sm py-1 pl-2 pr-8 focus:ring-1 focus:ring-primary focus:border-primary"
+                    >
+                        {PAGE_SIZE_OPTIONS.map(n => <option key={n} value={n}>{n}</option>)}
+                    </select>
+                    <span className="hidden sm:inline">per page</span>
+                </label>
+                <span>
+                    Showing <span className="font-medium text-slate-900 dark:text-white">{Math.min((page - 1) * limit + 1, totalContacts)}</span> to <span className="font-medium text-slate-900 dark:text-white">{Math.min(page * limit, totalContacts)}</span> of <span className="font-medium text-slate-900 dark:text-white">{totalContacts}</span>
+                </span>
+            </div>
+            <div className="flex items-center gap-2">
+                <button onClick={() => setPage(Math.max(1, page - 1))} disabled={page <= 1} className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-surface-dark text-slate-500 dark:text-text-secondary text-sm hover:bg-slate-50 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-white disabled:opacity-50 transition-colors">
+                    Previous
+                </button>
+                <span className="text-sm text-slate-500 dark:text-text-secondary whitespace-nowrap">Page {page} of {Math.max(1, totalPages)}</span>
+                <button onClick={() => setPage(Math.min(totalPages, page + 1))} disabled={page >= totalPages || totalPages === 0} className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-surface-dark text-slate-500 dark:text-text-secondary text-sm hover:bg-slate-50 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-white disabled:opacity-50 transition-colors">
+                    Next
+                </button>
+            </div>
+        </div>
+    );
 
     return (
         <div className="flex flex-col h-full bg-slate-50 dark:bg-background-dark text-slate-900 dark:text-white font-display transition-colors duration-300">
@@ -1015,8 +1103,37 @@ const Contacts = () => {
                                 </table>
                             </div>
                         </div>
+                    ) : filteredContacts.length === 0 ? (
+                        <div className="flex flex-col items-center justify-center py-20 px-4 bg-white dark:bg-surface-dark border border-slate-200 dark:border-white/5 rounded-2xl shadow-sm transition-colors duration-300">
+                            <div className="w-24 h-24 mb-6 rounded-full bg-slate-50 dark:bg-white/5 flex items-center justify-center border border-slate-100 dark:border-white/10">
+                                <Users className="w-10 h-10 text-slate-300 dark:text-slate-600" />
+                            </div>
+                            <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-2">No contacts found</h3>
+                            <p className="text-slate-500 dark:text-slate-400 text-center max-w-sm mb-8">
+                                {searchTerm || groupFilter !== 'All' || labelFilter !== 'All' 
+                                    ? "We couldn't find any contacts matching your current filters. Try adjusting your search."
+                                    : "You haven't added any contacts yet. Add your first contacts to get started."}
+                            </p>
+                            {!(searchTerm || groupFilter !== 'All' || labelFilter !== 'All') && (
+                                <button
+                                    onClick={() => {
+                                        if (contacts.length >= contactLimit && contactLimit !== -1) {
+                                            showToast({ type: 'warning', title: 'Limit Reached', message: 'You have reached your contact limit. Upgrade to add more.' });
+                                        } else {
+                                            setContactModalTab('file');
+                                            setShowContactModal(true);
+                                        }
+                                    }}
+                                    className="flex items-center gap-2 px-6 py-3 bg-primary hover:bg-blue-600 text-white rounded-xl font-semibold shadow-md shadow-primary/20 transition-all hover:-translate-y-0.5 active:scale-95"
+                                >
+                                    <Plus className="w-5 h-5" />
+                                    Add Your First Contacts
+                                </button>
+                            )}
+                        </div>
                     ) : viewMode === 'list' ? (
                         <div className="bg-white dark:bg-surface-dark border border-slate-200 dark:border-white/5 rounded-xl overflow-hidden shadow-sm transition-colors duration-300">
+                            {selectAllBanner}
                             <div className="overflow-x-auto">
                                 <table className="w-full text-left text-sm table-fixed md:table-auto">
                                     <thead className="bg-slate-50 dark:bg-background-dark/50 text-slate-500 dark:text-text-secondary font-semibold border-b border-slate-200 dark:border-white/5">
@@ -1025,7 +1142,7 @@ const Contacts = () => {
                                                 <input
                                                     type="checkbox"
                                                     className="rounded border-slate-300 dark:border-gray-600 bg-white dark:bg-background-dark text-primary focus:ring-0 focus:ring-offset-0 size-4"
-                                                    checked={selectedIds.length === contacts.length && contacts.length > 0}
+                                                    checked={allOnPageSelected}
                                                     onChange={handleSelectAll}
                                                 />
                                             </th>
@@ -1049,14 +1166,14 @@ const Contacts = () => {
                                                         if (viewingContact?.id === contact.id) setViewingContact(null);
                                                         else setViewingContact(contact);
                                                     }}
-                                                    className={`contact-trigger hover:bg-slate-50 dark:hover:bg-white/5 transition-colors group ${isLocked ? 'cursor-default opacity-60 grayscale-[0.5]' : 'cursor-pointer'} ${selectedIds.includes(contact.id) ? 'bg-primary/5' : ''} cursor-pointer`}
+                                                    className={`contact-trigger hover:bg-slate-50 dark:hover:bg-white/5 transition-colors group ${isLocked ? 'cursor-default opacity-60 grayscale-[0.5]' : 'cursor-pointer'} ${isSelected(contact.id) ? 'bg-primary/5' : ''} cursor-pointer`}
                                                 >
                                                     <td className="px-1 md:px-6 py-4 text-center cursor-pointer" onClick={(e) => e.stopPropagation()}>
                                                         {!isLocked && (
                                                             <input
                                                                 type="checkbox"
                                                                 className="rounded border-slate-300 dark:border-gray-600 bg-white dark:bg-background-dark text-primary focus:ring-0 focus:ring-offset-0 size-4 cursor-pointer"
-                                                                checked={selectedIds.includes(contact.id)}
+                                                                checked={isSelected(contact.id)}
                                                                 onChange={() => handleSelectOne(contact.id)}
                                                             />
                                                         )}
@@ -1186,58 +1303,20 @@ const Contacts = () => {
                                     </tbody>
                                 </table>
                             </div>
-                            {/* Pagination */}
-                            <div className="bg-slate-50 dark:bg-background-dark/30 border-t border-slate-200 dark:border-white/5 px-4 md:px-6 py-4 flex items-center justify-between">
-                                <div className="text-sm text-slate-500 dark:text-text-secondary">
-                                    Showing <span className="font-medium text-slate-900 dark:text-white">{Math.min((page - 1) * limit + 1, totalContacts)}</span> to <span className="font-medium text-slate-900 dark:text-white">{Math.min(page * limit, totalContacts)}</span> of <span className="font-medium text-slate-900 dark:text-white">{totalContacts}</span> results
-                                </div>
-                                <div className="flex gap-2">
-                                    <button
-                                        onClick={() => setPage(Math.max(1, page - 1))}
-                                        disabled={page === 1}
-                                        className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-surface-dark text-slate-500 dark:text-text-secondary text-sm hover:bg-slate-50 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-white disabled:opacity-50 transition-colors"
-                                    >
-                                        Previous
-                                    </button>
-                                    <button
-                                        onClick={() => setPage(Math.min(totalPages, page + 1))}
-                                        disabled={page === totalPages || totalPages === 0}
-                                        className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-surface-dark text-slate-500 dark:text-text-secondary text-sm hover:bg-slate-50 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-white disabled:opacity-50 transition-colors"
-                                    >
-                                        Next
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-                    ) : filteredContacts.length === 0 ? (
-                        <div className="flex flex-col items-center justify-center py-20 px-4 bg-white dark:bg-surface-dark border border-slate-200 dark:border-white/5 rounded-2xl shadow-sm transition-colors duration-300">
-                            <div className="w-24 h-24 mb-6 rounded-full bg-slate-50 dark:bg-white/5 flex items-center justify-center border border-slate-100 dark:border-white/10">
-                                <Users className="w-10 h-10 text-slate-300 dark:text-slate-600" />
-                            </div>
-                            <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-2">No contacts found</h3>
-                            <p className="text-slate-500 dark:text-slate-400 text-center max-w-sm mb-8">
-                                {searchTerm || groupFilter !== 'All' || labelFilter !== 'All' 
-                                    ? "We couldn't find any contacts matching your current filters. Try adjusting your search."
-                                    : "You haven't added any contacts yet. Add your first contacts to get started."}
-                            </p>
-                            {!(searchTerm || groupFilter !== 'All' || labelFilter !== 'All') && (
-                                <button
-                                    onClick={() => {
-                                        if (contacts.length >= contactLimit && contactLimit !== -1) {
-                                            showToast({ type: 'warning', title: 'Limit Reached', message: 'You have reached your contact limit. Upgrade to add more.' });
-                                        } else {
-                                            setContactModalTab('file');
-                                            setShowContactModal(true);
-                                        }
-                                    }}
-                                    className="flex items-center gap-2 px-6 py-3 bg-primary hover:bg-blue-600 text-white rounded-xl font-semibold shadow-md shadow-primary/20 transition-all hover:-translate-y-0.5 active:scale-95"
-                                >
-                                    <Plus className="w-5 h-5" />
-                                    Add Your First Contacts
-                                </button>
-                            )}
+                            {paginationBar}
                         </div>
                     ) : (
+                        <>
+                        <div className="flex items-center gap-2 mb-3 text-sm text-slate-600 dark:text-text-secondary">
+                            <input
+                                type="checkbox"
+                                className="rounded border-slate-300 dark:border-gray-600 bg-white dark:bg-background-dark text-primary focus:ring-0 focus:ring-offset-0 size-4"
+                                checked={allOnPageSelected}
+                                onChange={handleSelectAll}
+                            />
+                            <span>Select this page</span>
+                        </div>
+                        {selectAllBanner && <div className="mb-3 rounded-xl overflow-hidden">{selectAllBanner}</div>}
                         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
                             {filteredContacts.map((contact, index) => {
                                 // We need actual index in the full sorted list for locking
@@ -1252,7 +1331,7 @@ const Contacts = () => {
                                             if (viewingContact?.id === contact.id) setViewingContact(null);
                                             else setViewingContact(contact);
                                         }}
-                                        className={`contact-trigger group bg-white dark:bg-surface-dark border transition-all duration-200 rounded-xl p-4 flex flex-col items-center text-center gap-3 relative overflow-hidden ${isLocked ? 'cursor-default opacity-80 grayscale-[0.2] border-slate-200 dark:border-white/5' : 'cursor-pointer border-slate-200 dark:border-white/5 hover:border-slate-300 dark:hover:border-white/10 hover:shadow-lg'} ${selectedIds.includes(contact.id) ? 'border-primary/50 shadow-[0_0_15px_rgba(37,99,235,0.1)]' : ''} cursor-pointer`}
+                                        className={`contact-trigger group bg-white dark:bg-surface-dark border transition-all duration-200 rounded-xl p-4 flex flex-col items-center text-center gap-3 relative overflow-hidden ${isLocked ? 'cursor-default opacity-80 grayscale-[0.2] border-slate-200 dark:border-white/5' : 'cursor-pointer border-slate-200 dark:border-white/5 hover:border-slate-300 dark:hover:border-white/10 hover:shadow-lg'} ${isSelected(contact.id) ? 'border-primary/50 shadow-[0_0_15px_rgba(37,99,235,0.1)]' : ''} cursor-pointer`}
                                     >
                                         {/* Locked Overlay */}
                                         {isLocked && (
@@ -1269,7 +1348,7 @@ const Contacts = () => {
                                                 <input
                                                     type="checkbox"
                                                     className="rounded border-slate-300 dark:border-gray-600 bg-white dark:bg-background-dark text-primary focus:ring-0 focus:ring-offset-0 size-3.5 cursor-pointer"
-                                                    checked={selectedIds.includes(contact.id)}
+                                                    checked={isSelected(contact.id)}
                                                     onChange={() => handleSelectOne(contact.id)}
                                                 />
                                             </div>
@@ -1360,15 +1439,19 @@ const Contacts = () => {
                                 );
                             })}
                         </div>
+                        <div className="mt-4 bg-white dark:bg-surface-dark border border-slate-200 dark:border-white/5 rounded-xl overflow-hidden">
+                            {paginationBar}
+                        </div>
+                        </>
                     )}
                 </div>
             </div>
             {/* Floating Action Bar */}
             {
-                selectedIds.length > 0 && (
+                selectedCount > 0 && (
                     <div className="fixed bottom-4 md:bottom-8 left-1/2 transform -translate-x-1/2 bg-primary text-white px-4 md:px-6 py-3 rounded-full shadow-2xl flex items-center gap-3 md:gap-6 z-50 animate-in slide-in-from-bottom-5 duration-300 w-[95%] md:w-auto justify-center max-w-full overflow-x-auto hide-scrollbar">
                         <div className="flex items-center gap-3 border-r border-white/20 pr-4">
-                            <span className="bg-white text-primary font-bold rounded-full size-6 flex items-center justify-center text-xs">{selectedIds.length}</span>
+                            <span className="bg-white text-primary font-bold rounded-full min-w-6 h-6 px-1.5 flex items-center justify-center text-xs">{selectedCount}</span>
                             <span className="font-medium text-sm">Selected</span>
                         </div>
                         <div className="flex items-center gap-2">
@@ -1383,7 +1466,7 @@ const Contacts = () => {
                             </button>
                         </div>
                         <button
-                            onClick={() => setSelectedIds([])}
+                            onClick={clearSelection}
                             className="ml-2 text-xs font-semibold uppercase tracking-wider hover:text-white/80"
                         >
                             Cancel

@@ -319,44 +319,65 @@ router.get('/by-phone/:phone', async (req, res) => {
 });
 
 // GET all contacts for logged in user (Paginated)
+// The filters of the contacts list (search, status, group, label), shared by the list and the
+// "all matching contacts" bulk actions so both pick exactly the same contacts.
+const buildContactWhere = (userId, { search = '', status = 'All', group = 'All', label = 'All' } = {}) => {
+    const whereClause = { userId };
+
+    if (search) {
+        whereClause[Op.or] = [
+            { name: { [Op.iLike]: `%${search}%` } },
+            { phone: { [Op.iLike]: `%${search}%` } },
+            { email: { [Op.iLike]: `%${search}%` } }
+        ];
+    }
+
+    if (status && status !== 'All') {
+        whereClause.status = status;
+    }
+
+    if (group && group !== 'All') {
+        whereClause.tags = { [Op.contains]: [group] };
+    }
+
+    // Label ("Tag") filter: a lookup in the link table (plan 5.2 release 2); it was a text match on the JSON copy
+    if (label && label !== 'All') {
+        whereClause[Op.and] = whereClause[Op.and] || [];
+        whereClause[Op.and].push(hasLabelWhere('contact', label, Contact.name));
+    }
+
+    return whereClause;
+};
+
+const MAX_PAGE_SIZE = 500;
+
 router.get('/', async (req, res) => {
     try {
-        const { page = 1, limit = 50, search = '', status = 'All', group = 'All', label = 'All' } = req.query;
-        const pageNum = parseInt(page);
-        const limitNum = parseInt(limit);
-        const offset = (pageNum - 1) * limitNum;
+        const { page = 1, limit = 50 } = req.query;
+        let pageNum = Math.max(1, parseInt(page) || 1);
+        const limitNum = Math.min(MAX_PAGE_SIZE, Math.max(1, parseInt(limit) || 50));
 
-        // Build Where Clause
-        const whereClause = { userId: req.user.id };
+        const whereClause = buildContactWhere(req.user.id, req.query);
 
-        if (search) {
-            whereClause[Op.or] = [
-                { name: { [Op.iLike]: `%${search}%` } },
-                { phone: { [Op.iLike]: `%${search}%` } },
-                { email: { [Op.iLike]: `%${search}%` } }
-            ];
-        }
-
-        if (status !== 'All') {
-            whereClause.status = status;
-        }
-
-        if (group !== 'All') {
-            whereClause.tags = { [Op.contains]: [group] };
-        }
-
-        // Label ("Tag") filter: a lookup in the link table (plan 5.2 release 2); it was a text match on the JSON copy
-        if (label !== 'All') {
-            whereClause[Op.and] = whereClause[Op.and] || [];
-            whereClause[Op.and].push(hasLabelWhere('contact', label, Contact.name));
-        }
-
-        const { count, rows } = await Contact.findAndCountAll({
+        let { count, rows } = await Contact.findAndCountAll({
             where: whereClause,
             order: [['createdAt', 'DESC']],
             limit: limitNum,
-            offset: offset
+            offset: (pageNum - 1) * limitNum
         });
+
+        // Past the last page (e.g. the contacts on the last page were just deleted): send the last
+        // page that still has contacts, so the screen does not show an empty list.
+        const lastPage = Math.max(1, Math.ceil(count / limitNum));
+        if (rows.length === 0 && count > 0 && pageNum > lastPage) {
+            pageNum = lastPage;
+            rows = await Contact.findAll({
+                where: whereClause,
+                order: [['createdAt', 'DESC']],
+                limit: limitNum,
+                offset: (pageNum - 1) * limitNum
+            });
+        }
 
         // Account-wide counts for the stat cards (whatever the filter). The page used to count the
         // contacts on the current page only, so "Not on WhatsApp" and "Opted Out" were wrong (plan bug 5.15).
@@ -668,24 +689,28 @@ router.delete('/:id', async (req, res) => {
     }
 });
 
+// The contacts a bulk action applies to: either the listed ids, or every contact matching the
+// list filters ({ all: true, filters }), so "select all" covers every page, not only the one shown.
+const bulkTargetWhere = (req) => {
+    const { ids, all, filters } = req.body || {};
+    if (all === true) return buildContactWhere(req.user.id, filters || {});
+    if (Array.isArray(ids) && ids.length > 0) return { id: ids, userId: req.user.id };
+    return null;
+};
+
 // BULK DELETE
 router.post('/bulk-delete', async (req, res) => {
     try {
-        const { ids } = req.body;
-        if (!Array.isArray(ids) || ids.length === 0) {
+        const where = bulkTargetWhere(req);
+        if (!where) {
             return res.status(400).json({ error: 'No IDs provided' });
         }
-        await Contact.destroy({
-            where: {
-                id: ids,
-                userId: req.user.id
-            }
-        });
+        const deleted = await Contact.destroy({ where });
 
         // Log Activity
-        await logActivity(req, 'Contacts Bulk Deleted', `Deleted ${ids.length} contacts`);
+        await logActivity(req, 'Contacts Bulk Deleted', `Deleted ${deleted} contacts`);
 
-        res.json({ message: 'Contacts deleted successfully' });
+        res.json({ message: 'Contacts deleted successfully', deleted });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
@@ -694,24 +719,32 @@ router.post('/bulk-delete', async (req, res) => {
 // BULK TAG (Add to Group)
 router.post('/bulk-tag', async (req, res) => {
     try {
-        const { ids, tag } = req.body;
-        if (!Array.isArray(ids) || ids.length === 0 || !tag) {
+        const { tag } = req.body;
+        const where = bulkTargetWhere(req);
+        if (!where || !tag) {
             return res.status(400).json({ error: 'Invalid request' });
         }
 
-        // One UPDATE for all the contacts, not a read plus one save per contact (plan 7.1, Phase 3).
+        const ids = req.body.all === true
+            ? (await Contact.findAll({ where, attributes: ['id'], raw: true })).map(r => r.id)
+            : req.body.ids;
+
+        // One UPDATE per chunk of contacts, not a read plus one save per contact (plan 7.1, Phase 3).
         // Contacts that already have the tag are left alone, as before.
-        await sequelize.query(`
-            UPDATE "Contacts" SET "tags" = array_append(COALESCE("tags", ARRAY[]::varchar[]), CAST(:tag AS varchar)),
-                   "updatedAt" = NOW()
-             WHERE "id" IN (:ids) AND "userId" = :userId
-               AND NOT (COALESCE("tags", ARRAY[]::varchar[]) @> ARRAY[CAST(:tag AS varchar)])`,
-            { replacements: { ids, userId: req.user.id, tag: String(tag) } });
+        const CHUNK = 5000;
+        for (let i = 0; i < ids.length; i += CHUNK) {
+            await sequelize.query(`
+                UPDATE "Contacts" SET "tags" = array_append(COALESCE("tags", ARRAY[]::varchar[]), CAST(:tag AS varchar)),
+                       "updatedAt" = NOW()
+                 WHERE "id" IN (:ids) AND "userId" = :userId
+                   AND NOT (COALESCE("tags", ARRAY[]::varchar[]) @> ARRAY[CAST(:tag AS varchar)])`,
+                { replacements: { ids: ids.slice(i, i + CHUNK), userId: req.user.id, tag: String(tag) } });
+        }
 
         // Log Activity
         await logActivity(req, 'Contacts Bulk Tagged', `Added tag "${tag}" to ${ids.length} contacts`);
 
-        res.json({ message: 'Contacts updated successfully' });
+        res.json({ message: 'Contacts updated successfully', count: ids.length });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
