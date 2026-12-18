@@ -78,6 +78,16 @@ const KEYFRAMES = `
 @keyframes splash-dash { 0% { stroke-dasharray: 1 150; stroke-dashoffset: 0 } 50% { stroke-dasharray: 90 150; stroke-dashoffset: -35 } 100% { stroke-dasharray: 90 150; stroke-dashoffset: -124 } }
 `;
 
+// Browsers play an animated image (GIF / animated WebP) only once per page: a second <img> with the same URL
+// shows the last frame. So every show after the first (and every admin preview, whose settings thumbnail already
+// played it) asks for the logo with its own ?play= number, which makes the browser start the animation again.
+let splashShows = 0;
+function replayableSrc(src, showNo, needsFreshCopy) {
+    if (!src || !needsFreshCopy || !/^(https?:)?\/\//i.test(src) && !src.startsWith('/')) return src;
+    const [base, hash = ''] = src.split('#');
+    return `${base}${base.includes('?') ? '&' : '?'}play=${showNo}${hash ? `#${hash}` : ''}`;
+}
+
 export default function SplashScreen({ config: c, onDone, preview = false }) {
     const { publicSettings } = useUI();
     const m = SPEED[c.speed] || 1;
@@ -98,7 +108,8 @@ export default function SplashScreen({ config: c, onDone, preview = false }) {
     const curtainRefs = useRef([]);
     const doneRef = useRef(false);
 
-    const logoSrc = apiUrl(c.logoUrl) || publicSettings?.logoUrl || '';
+    const [showNo] = useState(() => ++splashShows);
+    const logoSrc = replayableSrc(apiUrl(c.logoUrl) || publicSettings?.logoUrl || '', showNo, preview || showNo > 1);
     const appName = publicSettings?.appName || 'OneDash';
     const effect = reduced ? 'none' : c.logoEffect;
     const curtain = c.animation === 'curtain' && !reduced;
