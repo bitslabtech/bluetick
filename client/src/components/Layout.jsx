@@ -8,6 +8,7 @@ import { LogOut, Info, AlertTriangle, AlertOctagon, Menu, X, Zap } from 'lucide-
 import axios from 'axios';
 
 import NotificationBell from './NotificationBell';
+import { SplashGate } from './SplashScreen';
 import UserDropdown from './UserDropdown';
 
 // One loading boundary per page. React Router v7 runs every navigation as a transition, and React keeps
@@ -77,6 +78,7 @@ export default function Layout() {
 
     return (
         <div className="flex h-screen bg-background-light dark:bg-background-dark transition-colors duration-300 relative">
+            <SplashGate place="dashboard" />
             {/* Mobile Sidebar Overlay */}
             {isSidebarOpen && (
                 <div
@@ -98,7 +100,7 @@ export default function Layout() {
                     </button>
 
                     {/* Logo - Centered */}
-                    <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center justify-center pointer-events-none">
+                    <div data-splash-logo className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center justify-center pointer-events-none">
                         {publicSettings?.logoUrl ? (
                             <img 
                                 src={publicSettings.logoUrl} 

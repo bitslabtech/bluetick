@@ -196,6 +196,12 @@ const LandingPage = sequelize.define('LandingPage', {
             crmGroups: []
         }
     },
+    splashScreen: {
+        type: DataTypes.JSON,
+        allowNull: true,
+        defaultValue: null,
+        comment: 'Splash screen settings; NULL = defaults (see utils/splashScreen.js)'
+    },
     aiChatbot: {
         type: DataTypes.JSON,
         defaultValue: {

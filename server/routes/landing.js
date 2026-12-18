@@ -12,6 +12,7 @@ const cacheManager = require('../utils/cacheManager');
 const { allPages, publishedPages, summary, cleanPages, toSlug } = require('../utils/featurePages');
 const { cleanImportedBlogs } = require('../utils/blogImport');
 const { sequelize } = require('../config/database');
+const splashScreen = require('../utils/splashScreen');
 
 // Auto-increment version string: '1.0' → '1.1', '2.9' → '2.10', '1' → '1.1'
 function bumpVersion(current) {
@@ -54,8 +55,26 @@ const toPageSlug = (value) => String(value || '')
 const withoutFeaturePages = (settings) => {
     const data = settings && typeof settings.toJSON === 'function' ? settings.toJSON() : { ...settings };
     delete data.featurePages;
+    data.splashScreen = splashScreen.clean(data.splashScreen);
     return data;
 };
+
+// @route   GET /api/landing/splash
+// @desc    Splash screen settings only (Public, small: read by the dashboard and landing page on open)
+router.get('/splash', async (req, res) => {
+    try {
+        let settings = _landingCache.get();
+        if (!settings) {
+            settings = await LandingPage.getSettings();
+            _landingCache.set(settings);
+        }
+        res.set('Cache-Control', 'public, max-age=60');
+        res.json(splashScreen.clean(settings.splashScreen));
+    } catch (err) {
+        console.error(err.message);
+        res.status(500).send('Server Error');
+    }
+});
 
 // ── Feature pages (/features/:slug) ──────────────────────────────────────────
 
@@ -257,6 +276,10 @@ router.put('/', [auth, admin], async (req, res) => {
         if (req.body.industries !== undefined) settings.industries = req.body.industries;
         if (req.body.aiChatbot !== undefined) settings.aiChatbot = req.body.aiChatbot;
         if (req.body.bookDemo !== undefined) settings.bookDemo = req.body.bookDemo;
+        if (req.body.splashScreen !== undefined) {
+            settings.splashScreen = splashScreen.clean(req.body.splashScreen);
+            settings.changed('splashScreen', true);
+        }
 
         settings.changed('publicPages', true);
         settings.changed('footer', true);
@@ -719,6 +742,20 @@ router.post('/upload-capability', [auth, admin], storageProvider('capabilities',
         res.json({ success: true, imageUrl: req.file.publicUrl });
     } catch (err) {
         console.error('Capability Image Upload Error:', err);
+        res.status(500).json({ error: 'Server Error' });
+    }
+});
+
+// @route   POST /api/landing/upload-splash
+// @desc    Upload the splash screen logo (Admin only). JPG, PNG or WebP; kept as uploaded (no WebP conversion) so the logo stays sharp.
+router.post('/upload-splash', [auth, admin], storageProvider('splash', { fileFilter: storageProvider.generalImageFilter }).single('image'), async (req, res) => {
+    try {
+        if (!req.file) {
+            return res.status(400).json({ error: 'No image provided' });
+        }
+        res.json({ success: true, imageUrl: req.file.publicUrl });
+    } catch (err) {
+        console.error('Splash Logo Upload Error:', err);
         res.status(500).json({ error: 'Server Error' });
     }
 });

@@ -242,15 +242,15 @@ export default function WaStoreHeader({
                             </div>
                         </div>
                         {/* CENTER – Logo or store name */}
-                        <div className="flex items-center justify-center cursor-pointer" onClick={() => navigate(getStoreRoute(slug))}>
-                            <div className={`flex items-center ${headerDisplayMode === 'both' ? 'gap-3' : ''}`}>
+                        <div className="min-w-0 flex items-center justify-center cursor-pointer" onClick={() => navigate(getStoreRoute(slug))}>
+                            <div className={`min-w-0 flex items-center ${headerDisplayMode === 'both' ? 'gap-3' : ''}`}>
                                 {showLogo && (
                                     <img
-                                        src={cdnImg(imgUrl(store.logo), { width: 268 })}
-                                        srcSet={`${cdnImg(imgUrl(store.logo), { width: 180 })} 180w, ${cdnImg(imgUrl(store.logo), { width: 268 })} 268w`}
-                                        sizes="(max-width: 640px) 180px, 268px"
+                                        src={cdnImg(imgUrl(store.logo), { width: 440 })}
+                                        srcSet={`${cdnImg(imgUrl(store.logo), { width: 220 })} 220w, ${cdnImg(imgUrl(store.logo), { width: 440 })} 440w`}
+                                        sizes="220px"
                                         alt={store.name}
-                                        className="h-12 max-w-[180px] object-contain"
+                                        className="h-16 w-auto max-w-full sm:max-w-[220px] object-contain"
                                         onError={e => e.target.style.display = 'none'}
                                     />
                                 )}

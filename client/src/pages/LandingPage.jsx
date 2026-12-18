@@ -15,6 +15,7 @@ import {
     LayoutGrid, ListOrdered, Tag, FileText, LineChart, Wifi, Search, Filter, Info, Phone, ChevronDown, Sparkles, CheckCircle, Lock, Clock
 } from 'lucide-react';
 import PublicHeader from '../components/landing/PublicHeader';
+import { SplashGate } from '../components/SplashScreen';
 import FloatingChatbot from '../components/landing/FloatingChatbot';
 import HeroShowcase from '../components/landing/HeroShowcase';
 import { trackLead } from '../utils/analytics';
@@ -1974,6 +1975,7 @@ export default function LandingPage() {
                         )}
                     </AnimatePresence>
                     {/* 1. NAVBAR */}
+                    <SplashGate place="landing" />
                     <PublicHeader />
 
                     {/* 2. HERO SECTION */}
