@@ -56,6 +56,14 @@ describe('splash screen settings', () => {
         expect(require('../models/LandingPage').rawAttributes.splashScreen).toBeDefined();
     });
 
+    test('animations: new exits kept, removed fade and zoom fall back to the default', () => {
+        for (const a of ['fly-reveal', 'circle-reveal', 'slide-up', 'curtain', 'iris-close', 'diagonal-wipe', 'blinds']) {
+            expect(clean({ animation: a }).animation).toBe(a);
+        }
+        expect(clean({ animation: 'fade' }).animation).toBe(DEFAULTS.animation);
+        expect(clean({ animation: 'zoom-out' }).animation).toBe(DEFAULTS.animation);
+    });
+
     test('only splash uploads count as deletable', () => {
         expect(isSplashUpload('https://cdn.onedash.cloud/users/abc/splash/171_x1_logo.webp')).toBe(true);
         expect(isSplashUpload('https://api.onedash.cloud/uploads/users/abc/splash/logo.png?v=2')).toBe(true);

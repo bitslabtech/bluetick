@@ -11,10 +11,11 @@ import { backgroundCss } from '../../utils/splashBackground';
 const ANIMATIONS = [
     { id: 'fly-reveal', label: 'Fly to logo + circle', desc: 'Logo flies to the sidebar / header logo, page opens in a circle from there' },
     { id: 'circle-reveal', label: 'Circle reveal', desc: 'Page opens in a growing circle from the centre' },
-    { id: 'fade', label: 'Fade', desc: 'Splash fades away' },
-    { id: 'zoom-out', label: 'Zoom & fade', desc: 'Splash grows and fades' },
     { id: 'slide-up', label: 'Slide up', desc: 'Splash slides up off the screen' },
     { id: 'curtain', label: 'Curtain', desc: 'Splash splits and opens left and right' },
+    { id: 'iris-close', label: 'Iris close', desc: 'Splash shrinks into a closing circle and the page appears around it' },
+    { id: 'diagonal-wipe', label: 'Diagonal wipe', desc: 'Splash is swept away to the right on a slant' },
+    { id: 'blinds', label: 'Blinds', desc: 'Splash folds away in horizontal strips, one after another' },
 ];
 const EFFECTS = [
     { id: 'none', label: 'None', desc: 'Logo stays still' },
