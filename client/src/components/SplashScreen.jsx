@@ -13,16 +13,16 @@ import { splashSeen, markSplashSeen } from '../utils/splashSeen';
 //
 // Timeline: the logo eases in → waits with its effect for `duration` → the exit animation runs → onDone.
 // All motion uses the Web Animations API with eased curves (transform / opacity), so it stays smooth.
-// "Fly to logo + circle" flies the logo on a gentle curve to the first visible element marked
+// "Fly to logo + circle" flies the logo in a straight line to the first visible element marked
 // data-splash-logo (sidebar / header logo), then opens the page with a circle from that spot.
 
 const CACHE_KEY = 'splash_cfg_v1';
+const BLINDS = 6; // strips in the Blinds exit
 const SPEED = { slow: 1.45, normal: 1, fast: 0.65 };
 
 // Curves
 const EASE = {
     inOut: 'cubic-bezier(0.76, 0, 0.24, 1)',      // slow start, quick middle, soft landing
-    inOutArc: 'cubic-bezier(0.55, 0, 0.2, 1)',    // the other axis of the flight: leads a little, so the path curves
     reveal: 'cubic-bezier(0.7, 0, 0.2, 1)',       // circle opening
     out: 'cubic-bezier(0.16, 1, 0.3, 1)',         // fast then settles (entries)
     in: 'cubic-bezier(0.5, 0, 0.75, 0)',          // gathers speed (things leaving)
@@ -106,13 +106,15 @@ export default function SplashScreen({ config: c, onDone, preview = false }) {
     const textRef = useRef(null);
     const progressRef = useRef(null);
     const curtainRefs = useRef([]);
+    const blindRefs = useRef([]);
     const doneRef = useRef(false);
 
     const [showNo] = useState(() => ++splashShows);
     const logoSrc = replayableSrc(apiUrl(c.logoUrl) || publicSettings?.logoUrl || '', showNo, preview || showNo > 1);
     const appName = publicSettings?.appName || 'OneDash';
     const effect = reduced ? 'none' : c.logoEffect;
-    const curtain = c.animation === 'curtain' && !reduced;
+    const blinds = c.animation === 'blinds' && !reduced;
+    const curtain = (c.animation === 'curtain' || blinds) && !reduced; // panels carry the background instead of the overlay
     const glowSoft = `color-mix(in srgb, ${c.backgroundColor2} 45%, transparent)`;
     const glowStrong = `color-mix(in srgb, ${c.backgroundColor2} 60%, #fff)`;
 
@@ -212,8 +214,8 @@ export default function SplashScreen({ config: c, onDone, preview = false }) {
             let total;
             const anim = c.animation;
             if (anim === 'fly-reveal') {
-                // The logo flies on a gentle curve (the two axes use different curves) and shrinks into the
-                // sidebar / header logo, fading as it lands; the circle starts opening just before it arrives.
+                // The logo flies in a straight line (one animation for both axes) with a slow-quick-slow curve,
+                // shrinking into the sidebar / header logo and fading as it lands; the circle starts opening just before.
                 const from = flyXRef.current.getBoundingClientRect();
                 const to = findTarget();
                 const scale = Math.min(to.height / from.height, to.width / from.width) || 0.4;
@@ -221,42 +223,53 @@ export default function SplashScreen({ config: c, onDone, preview = false }) {
                 const dy = (to.top + to.height / 2) - (from.top + from.height / 2);
                 const fly = T.fly * m;
                 const delay = T.flyDelay * m;
-                play(flyXRef.current, [{ transform: 'translateX(0)' }, { transform: `translateX(${dx}px)` }],
-                    { duration: fly, delay, easing: EASE.inOut });
                 play(flyYRef.current, [
-                    { transform: 'translateY(0) scale(1)', opacity: 1 },
+                    { transform: 'translate(0, 0) scale(1)', opacity: 1 },
                     { opacity: 1, offset: 0.8 },
-                    { transform: `translateY(${dy}px) scale(${scale})`, opacity: 0 },
-                ], { duration: fly, delay, easing: EASE.inOutArc });
+                    { transform: `translate(${dx}px, ${dy}px) scale(${scale})`, opacity: 0 },
+                ], { duration: fly, delay, easing: EASE.inOut });
                 total = openCircle(to.left + to.width / 2, to.top + to.height / 2, delay + fly * 0.68);
             } else if (anim === 'circle-reveal') {
                 play(contentRef.current, [{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.9)' }],
                     { duration: 380 * m, easing: EASE.in });
                 total = openCircle(window.innerWidth / 2, window.innerHeight / 2, 160 * m);
-            } else if (anim === 'zoom-out') {
-                play(contentRef.current, [{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(1.6)' }],
-                    { duration: 600 * m, easing: EASE.in });
-                play(overlay, [{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(1.05)' }],
-                    { duration: T.out * m, delay: 120 * m, easing: EASE.inOut });
-                total = (T.out + 120) * m;
             } else if (anim === 'slide-up') {
                 play(contentRef.current, [{ opacity: 1, transform: 'translateY(0)' }, { opacity: 0, transform: 'translateY(-24px)' }],
                     { duration: 420 * m, easing: EASE.in });
                 play(overlay, [{ transform: 'translateY(0)' }, { transform: 'translateY(-100%)' }],
                     { duration: T.out * m, delay: 100 * m, easing: EASE.inOut });
                 total = (T.out + 100) * m;
-            } else if (anim === 'curtain') {
+            } else if (anim === 'iris-close') {
+                // The splash closes like a camera iris around the centre; the logo shrinks and fades as it closes
+                play(contentRef.current, [{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.82)' }],
+                    { duration: 520 * m, easing: EASE.in });
+                const maxR = Math.hypot(window.innerWidth / 2, window.innerHeight / 2) + 4;
+                play(overlay, [{ clipPath: `circle(${maxR}px at 50% 50%)` }, { clipPath: 'circle(0px at 50% 50%)' }],
+                    { duration: (T.circle - 100) * m, delay: 140 * m, easing: EASE.inOut });
+                total = (T.circle + 40) * m;
+            } else if (anim === 'diagonal-wipe') {
+                // A slanted edge sweeps across and takes the splash with it
+                play(contentRef.current, [{ opacity: 1, transform: 'translateX(0)' }, { opacity: 0, transform: 'translateX(40px)' }],
+                    { duration: 420 * m, easing: EASE.in });
+                play(overlay, [
+                    { clipPath: 'polygon(0% 0%, 100% 0%, 100% 100%, -30% 100%)' },
+                    { clipPath: 'polygon(130% 0%, 100% 0%, 100% 100%, 100% 100%)' },
+                ], { duration: T.out * m, delay: 100 * m, easing: EASE.inOut });
+                total = (T.out + 100) * m;
+            } else if (anim === 'blinds') {
+                // Horizontal strips fold shut one after another, top to bottom
+                play(contentRef.current, [{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.94)' }],
+                    { duration: 300 * m, easing: EASE.in });
+                blindRefs.current.forEach((el, i) => play(el, [{ transform: 'scaleY(1)' }, { transform: 'scaleY(0)' }],
+                    { duration: 520 * m, delay: (160 + i * 75) * m, easing: EASE.inOut }));
+                total = (160 + (BLINDS - 1) * 75 + 520) * m;
+            } else { // curtain
                 play(contentRef.current, [{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.94)' }],
                     { duration: 300 * m, easing: EASE.in });
                 curtainRefs.current.forEach((el, i) => play(el, [
                     { transform: 'translateX(0)' }, { transform: `translateX(${i === 0 ? '-100%' : '100%'})` },
                 ], { duration: (T.out + 150) * m, delay: 220 * m, easing: EASE.inOut }));
                 total = (T.out + 370) * m;
-            } else { // fade
-                play(contentRef.current, [{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.96)' }],
-                    { duration: 380 * m, easing: EASE.in });
-                play(overlay, [{ opacity: 1 }, { opacity: 0 }], { duration: 700 * m, delay: 120 * m, easing: 'cubic-bezier(.4,0,.2,1)' });
-                total = 820 * m;
             }
             at(total + 60, finish);
         });
@@ -309,10 +322,17 @@ export default function SplashScreen({ config: c, onDone, preview = false }) {
                 }} />
             )}
 
-            {curtain && ['left', 'right'].map((side, i) => (
+            {curtain && !blinds && ['left', 'right'].map((side, i) => (
                 <div key={side} ref={el => { curtainRefs.current[i] = el; }} className="absolute top-0 h-full overflow-hidden"
                     style={{ [side]: 0, width: '50.5%' }}>
                     <div className="absolute top-0 h-full" style={{ [side]: 0, width: '100vw', background: bg }} />
+                </div>
+            ))}
+
+            {blinds && Array.from({ length: BLINDS }, (_, i) => (
+                <div key={i} ref={el => { blindRefs.current[i] = el; }} className="absolute left-0 w-full overflow-hidden"
+                    style={{ top: `${(i * 100) / BLINDS}%`, height: `${100 / BLINDS + 0.2}%`, transformOrigin: i % 2 ? 'bottom' : 'top' }}>
+                    <div className="absolute left-0 w-full" style={{ top: `-${i * 100}%`, height: `${BLINDS * 100}%`, background: bg }} />
                 </div>
             ))}
 

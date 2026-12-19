@@ -4,7 +4,7 @@
 // clean() is used both when saving (so only known keys and safe values are stored) and when reading
 // (so old or missing values always come back complete). Unknown keys are dropped.
 
-const ANIMATIONS = ['fly-reveal', 'circle-reveal', 'fade', 'zoom-out', 'slide-up', 'curtain'];
+const ANIMATIONS = ['fly-reveal', 'circle-reveal', 'slide-up', 'curtain', 'iris-close', 'diagonal-wipe', 'blinds'];
 // 'spin' and 'bounce' were removed 2026-12-18; a saved one falls back to the default ('pulse')
 const LOGO_EFFECTS = ['none', 'pulse', 'glow', 'shimmer', 'ripple', 'fill', 'spinner'];
 const BACKGROUNDS = ['solid', 'radial', 'gradient'];
