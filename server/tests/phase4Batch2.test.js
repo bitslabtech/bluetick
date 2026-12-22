@@ -46,7 +46,14 @@ const sent = () => {
     return mockEmitted.splice(0).map((e) => `${e.room}:${e.payload.kinds.slice().sort().join('+')}`).sort();
 };
 
-beforeAll(() => ev.registerBadgeHooks());
+// The tests send queued events themselves (sent()), so the real 1-second timer must not run: it
+// would fire after this file has finished and make Jest exit with an error. tick() needs the real
+// setImmediate.
+beforeAll(() => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] });
+    ev.registerBadgeHooks();
+});
+afterAll(() => jest.useRealTimers());
 beforeEach(() => { mockEmitted.length = 0; ev._pendingForTests.clear(); mockIoRunning = true; });
 
 describe('badge events', () => {
