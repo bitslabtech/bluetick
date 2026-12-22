@@ -1,10 +1,10 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { Suspense, useLayoutEffect, useRef, useState } from 'react';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Sparkles, Lock, ArrowRight, CheckCircle2, Shield, Zap, TrendingUp, Cpu, Workflow } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import TopHeader from '../components/TopHeader';
-import FlowBotVisual, { STAGE_W } from '../components/lockedFeature/FlowBotVisual';
+import { STAGE_H, STAGE_W } from '../components/lockedFeature/shared';
 
 
 const featureData = {
@@ -89,9 +89,10 @@ const AnimatedGraphic = ({ data }) => {
     );
 };
 
-// Features with a dedicated visual. `compact` is the version for phones.
+// Features with a dedicated visual, loaded when its page is opened. `compact` is the version for phones.
 const featureVisuals = {
-    'FlowBot Builder': FlowBotVisual,
+    'FlowBot Builder': React.lazy(() => import('../components/lockedFeature/FlowBotVisual')),
+    'Digital veCard': React.lazy(() => import('../components/lockedFeature/VcardVisual')),
 };
 
 // The visual is STAGE_W px wide on every PC and laptop. The space next to the sidebar decides the layout,
@@ -128,6 +129,8 @@ const UpgradeFunnel = () => {
         if (!Visual) graphic = <AnimatedGraphic data={data} />;
         else if (boxWidth >= STAGE_W) graphic = <Visual key="full" />;
         else graphic = <Visual key="compact" compact width={boxWidth} />;
+        // The empty box keeps the page from jumping while the visual loads (49px = its tabs)
+        graphic = <Suspense fallback={<div style={{ height: STAGE_H + 49 }} />}>{graphic}</Suspense>;
     }
 
     // Redirect admins/owners if they somehow hit this page directly but aren't restricted

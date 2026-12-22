@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { ArrowLeft, Camera, CheckCheck, EllipsisVertical, Mic, Paperclip, Phone, Reply, SendHorizontal, Smile, Video } from 'lucide-react';
+import { BEZEL, SCREEN_W, scaleOf, screenHeight, useTyping } from './shared';
 
 /**
- * A phone showing a WhatsApp chat, used by the locked-feature visuals.
+ * The phone used by the locked-feature visuals: PhoneShell is the device, WhatsAppScreen a chat to put on it,
+ * and PhoneFrame (the default export) the two together.
  *
  * The screen is laid out at the size of a real one (SCREEN_W px wide, 16px messages) and then scaled down
  * as a whole to fit `width`. That keeps text, icons and spacing in true proportion to each other at any size.
@@ -12,8 +14,6 @@ import { ArrowLeft, Camera, CheckCheck, EllipsisVertical, Mic, Paperclip, Phone,
  * `children` is the chat (ChatRow + ChatBubble). `typing` shows "typing…" under the business name,
  * `draft` is text the customer is writing in the message box.
  */
-const SCREEN_W = 330;
-const BEZEL = 5;
 const FONT = 'Roboto, -apple-system, "SF Pro Text", "Segoe UI", Inter, sans-serif';
 
 // Faint line drawings behind the chat, like WhatsApp's default wallpaper
@@ -35,8 +35,8 @@ const wallpaper = (stroke) => {
 };
 const WALLPAPER = { light: wallpaper('#e3dbd0'), dark: wallpaper('#17242c') };
 
-const StatusBar = ({ time }) => (
-    <div className="relative h-[34px] shrink-0 flex items-center justify-between pl-[22px] pr-[18px] text-[#1f2c34] dark:text-[#e9edef]">
+export const StatusBar = ({ time, className = 'text-[#1f2c34] dark:text-[#e9edef]' }) => (
+    <div className={`relative h-[34px] shrink-0 flex items-center justify-between pl-[22px] pr-[18px] ${className}`}>
         <span className="text-[14px] font-medium tracking-[.1px]">{time}</span>
         <span className="absolute left-1/2 top-[10px] -ml-[7px] w-[14px] h-[14px] rounded-full bg-black" />
         <span className="flex items-center gap-[6px]">
@@ -46,25 +46,23 @@ const StatusBar = ({ time }) => (
     </div>
 );
 
-// Writes `text` out letter by letter, the way a customer would type it
-const Typed = ({ text }) => {
-    const [n, setN] = useState(1);
-    useEffect(() => {
-        if (n >= text.length) return undefined;
-        const t = setTimeout(() => setN(n + 1), 85);
-        return () => clearTimeout(t);
-    }, [n, text]);
-    return (
-        <span className="text-[#111b21] dark:text-[#e9edef]">
-            {text.slice(0, n)}<span className="inline-block w-[2px] h-[19px] -mb-[4px] ml-[1px] bg-[#00a884]" />
-        </span>
-    );
-};
+const Written = ({ text }) => (
+    <span className="text-[#111b21] dark:text-[#e9edef]">
+        {text}<span className="inline-block w-[2px] h-[19px] -mb-[4px] ml-[1px] bg-[#00a884]" />
+    </span>
+);
 
-const PhoneFrame = ({ children, name = 'Glow Salon', initials = 'GS', time = '10:42', typing = false, draft = '', width = 234, height = 492 }) => {
-    const scale = (width - BEZEL * 2 - 2) / SCREEN_W;
+// Writes `text` out letter by letter, the way a customer would type it
+const Typed = ({ text }) => <Written text={useTyping(text)} />;
+
+export const GestureBar = ({ className = 'bg-[#1f2c34]/70 dark:bg-white/60' }) => (
+    <div className="h-[16px] shrink-0 flex justify-center pt-[4px]"><span className={`w-[104px] h-[4px] rounded-full ${className}`} /></div>
+);
+
+/** The device itself: body, buttons and a scaled screen. `children` is whatever is on the screen. */
+export const PhoneShell = ({ children, className = '', width = 234, height = 492 }) => {
+    const scale = scaleOf(width);
     const radius = Math.round(width * 0.155);
-    const icon = 'text-[#1f2c34] dark:text-[#e9edef]';
     return (
         <div
             className="relative bg-[#0c0d0f]"
@@ -80,51 +78,72 @@ const PhoneFrame = ({ children, name = 'Glow Salon', initials = 'GS', time = '10
 
             <div className="relative w-full h-full overflow-hidden" style={{ borderRadius: radius - BEZEL }}>
                 <div
-                    className="flex flex-col bg-[#f5f1eb] dark:bg-[#0b141a]"
-                    style={{ width: SCREEN_W, height: (height - BEZEL * 2 - 2) / scale, transform: `scale(${scale})`, transformOrigin: '0 0' }}
+                    className={`flex flex-col ${className}`}
+                    style={{ width: SCREEN_W, height: screenHeight(width, height), transform: `scale(${scale})`, transformOrigin: '0 0' }}
                 >
-                    <div className="shrink-0 bg-white dark:bg-[#111b21] relative z-10">
-                        <StatusBar time={time} />
-                        <div className="h-[56px] flex items-center pl-[8px] pr-[10px]">
-                            <ArrowLeft className={`w-[22px] h-[22px] ${icon}`} strokeWidth={2} />
-                            <span className="ml-[5px] w-[38px] h-[38px] rounded-full bg-[#6d3b47] text-[#f7e7dc] flex items-center justify-center shrink-0 text-[14px] tracking-[.5px]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>{initials}</span>
-                            <div className="ml-[10px] flex-1 min-w-0">
-                                <div className="text-[16.5px] leading-[20px] font-medium text-[#111b21] dark:text-[#e9edef] truncate">{name}</div>
-                                <div className="relative h-[16px] text-[12.5px] leading-[16px]">
-                                    <span className="absolute inset-0 whitespace-nowrap text-[#667781] dark:text-[#8696a0] transition-opacity duration-200" style={{ opacity: typing ? 0 : 1 }}>Business account</span>
-                                    <span className="absolute inset-0 whitespace-nowrap text-[#1b8755] dark:text-[#21c063] transition-opacity duration-200" style={{ opacity: typing ? 1 : 0 }}>typing…</span>
-                                </div>
-                            </div>
-                            <Video className={`w-[22px] h-[22px] ${icon}`} strokeWidth={1.8} />
-                            <Phone className={`ml-[15px] w-[19px] h-[19px] ${icon}`} strokeWidth={1.8} />
-                            <EllipsisVertical className={`ml-[10px] w-[20px] h-[20px] ${icon}`} strokeWidth={2} />
-                        </div>
-                    </div>
-
-                    <div className="relative flex-1 min-h-0">
-                        <div className="absolute inset-0 dark:hidden" style={{ backgroundImage: WALLPAPER.light }} />
-                        <div className="absolute inset-0 hidden dark:block" style={{ backgroundImage: WALLPAPER.dark }} />
-                        <div className="absolute inset-0 overflow-hidden flex flex-col justify-end px-[13px] pb-[4px]">{children}</div>
-                    </div>
-
-                    <div className="relative shrink-0 px-[7px] pb-[7px] flex items-center gap-[6px]">
-                        <div className="flex-1 min-w-0 h-[46px] rounded-full bg-white dark:bg-[#1f2c34] flex items-center px-[13px] text-[16px] text-[#8696a0]" style={{ boxShadow: '0 1px 1px rgba(11,20,26,.08)' }}>
-                            <Smile className="w-[22px] h-[22px] shrink-0" strokeWidth={1.8} />
-                            <span className="ml-[10px] flex-1 min-w-0 whitespace-nowrap">{draft ? <Typed key={draft} text={draft} /> : 'Message'}</span>
-                            <Paperclip className="w-[20px] h-[20px] shrink-0 -rotate-45" strokeWidth={1.8} />
-                            <Camera className={`w-[21px] h-[21px] shrink-0 transition-all duration-200 ${draft ? 'opacity-0 -mr-[21px]' : 'ml-[14px]'}`} strokeWidth={1.8} />
-                        </div>
-                        <div className="relative w-[46px] h-[46px] rounded-full bg-[#1daa61] text-white shrink-0">
-                            <Mic className="absolute left-[12px] top-[12px] w-[22px] h-[22px] transition-all duration-200" style={{ opacity: draft ? 0 : 1, transform: `scale(${draft ? 0.6 : 1})` }} strokeWidth={2} />
-                            <SendHorizontal className="absolute left-[13px] top-[12px] w-[22px] h-[22px] transition-all duration-200" style={{ opacity: draft ? 1 : 0, transform: `scale(${draft ? 1 : 0.6})` }} strokeWidth={2} />
-                        </div>
-                    </div>
-                    <div className="h-[16px] shrink-0 flex justify-center pt-[4px]"><span className="w-[104px] h-[4px] rounded-full bg-[#1f2c34]/70 dark:bg-white/60" /></div>
+                    {children}
                 </div>
             </div>
         </div>
     );
 };
+
+export const CHAT_BG = 'bg-[#f5f1eb] dark:bg-[#0b141a]';
+
+/**
+ * A WhatsApp chat, filling a PhoneShell. `draft` is typed letter by letter; with `prefilled` it is simply
+ * there, as when a link opens WhatsApp with a ready message. `sending` presses the send button.
+ */
+export const WhatsAppScreen = ({ children, name, initials, time, typing = false, draft = '', prefilled = false, sending = false, avatar = 'bg-[#6d3b47] text-[#f7e7dc]' }) => {
+    const icon = 'text-[#1f2c34] dark:text-[#e9edef]';
+    return (
+        <>
+            <div className="shrink-0 bg-white dark:bg-[#111b21] relative z-10">
+                <StatusBar time={time} />
+                <div className="h-[56px] flex items-center pl-[8px] pr-[10px]">
+                    <ArrowLeft className={`w-[22px] h-[22px] ${icon}`} strokeWidth={2} />
+                    <span className={`ml-[5px] w-[38px] h-[38px] rounded-full ${avatar} flex items-center justify-center shrink-0 text-[14px] tracking-[.5px]`} style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>{initials}</span>
+                    <div className="ml-[10px] flex-1 min-w-0">
+                        <div className="text-[16.5px] leading-[20px] font-medium text-[#111b21] dark:text-[#e9edef] truncate">{name}</div>
+                        <div className="relative h-[16px] text-[12.5px] leading-[16px]">
+                            <span className="absolute inset-0 whitespace-nowrap text-[#667781] dark:text-[#8696a0] transition-opacity duration-200" style={{ opacity: typing ? 0 : 1 }}>Business account</span>
+                            <span className="absolute inset-0 whitespace-nowrap text-[#1b8755] dark:text-[#21c063] transition-opacity duration-200" style={{ opacity: typing ? 1 : 0 }}>typing…</span>
+                        </div>
+                    </div>
+                    <Video className={`w-[22px] h-[22px] ${icon}`} strokeWidth={1.8} />
+                    <Phone className={`ml-[15px] w-[19px] h-[19px] ${icon}`} strokeWidth={1.8} />
+                    <EllipsisVertical className={`ml-[10px] w-[20px] h-[20px] ${icon}`} strokeWidth={2} />
+                </div>
+            </div>
+
+            <div className="relative flex-1 min-h-0">
+                <div className="absolute inset-0 dark:hidden" style={{ backgroundImage: WALLPAPER.light }} />
+                <div className="absolute inset-0 hidden dark:block" style={{ backgroundImage: WALLPAPER.dark }} />
+                <div className="absolute inset-0 overflow-hidden flex flex-col justify-end px-[13px] pb-[4px]">{children}</div>
+            </div>
+
+            <div className="relative shrink-0 px-[7px] pb-[7px] flex items-center gap-[6px]">
+                <div className="flex-1 min-w-0 h-[46px] rounded-full bg-white dark:bg-[#1f2c34] flex items-center px-[13px] text-[16px] text-[#8696a0]" style={{ boxShadow: '0 1px 1px rgba(11,20,26,.08)' }}>
+                    <Smile className="w-[22px] h-[22px] shrink-0" strokeWidth={1.8} />
+                    <span className="ml-[10px] flex-1 min-w-0 whitespace-nowrap">{!draft ? 'Message' : prefilled ? <Written text={draft} /> : <Typed key={draft} text={draft} />}</span>
+                    <Paperclip className="w-[20px] h-[20px] shrink-0 -rotate-45" strokeWidth={1.8} />
+                    <Camera className={`w-[21px] h-[21px] shrink-0 transition-all duration-200 ${draft ? 'opacity-0 -mr-[21px]' : 'ml-[14px]'}`} strokeWidth={1.8} />
+                </div>
+                <div className="relative w-[46px] h-[46px] rounded-full bg-[#1daa61] text-white shrink-0" style={sending ? { transform: 'scale(.88)', transition: 'transform .15s' } : { transition: 'transform .15s' }}>
+                    <Mic className="absolute left-[12px] top-[12px] w-[22px] h-[22px] transition-all duration-200" style={{ opacity: draft ? 0 : 1, transform: `scale(${draft ? 0.6 : 1})` }} strokeWidth={2} />
+                    <SendHorizontal className="absolute left-[13px] top-[12px] w-[22px] h-[22px] transition-all duration-200" style={{ opacity: draft ? 1 : 0, transform: `scale(${draft ? 1 : 0.6})` }} strokeWidth={2} />
+                </div>
+            </div>
+            <GestureBar />
+        </>
+    );
+};
+
+const PhoneFrame = ({ children, name = 'Glow Salon', initials = 'GS', time = '10:42', typing = false, draft = '', width = 234, height = 492 }) => (
+    <PhoneShell width={width} height={height} className={CHAT_BG}>
+        <WhatsAppScreen name={name} initials={initials} time={time} typing={typing} draft={draft}>{children}</WhatsAppScreen>
+    </PhoneShell>
+);
 
 /**
  * One line of the chat. All rows are always in the page; opening one grows its height, so the messages

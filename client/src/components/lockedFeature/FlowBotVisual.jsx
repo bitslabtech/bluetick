@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
-import { Calendar, Check, List, MessageSquare, MousePointerClick, Pause, Play, TextCursorInput, Zap } from 'lucide-react';
+import React, { useState } from 'react';
+import { motion } from 'framer-motion';
+import { Calendar, Check, List, MessageSquare, MousePointerClick, TextCursorInput, Zap } from 'lucide-react';
 import PhoneFrame, { ChatBubble, ChatRow, DateChip } from './PhoneFrame';
+import { EASE, GREEN, PHONE_W, RUN_W, STAGE_H, STAGE_W, cardShell, cardStyle, dots, makeTimeline, phoneHeight, windowShadow, windowShell } from './shared';
+import { IconTile, Pointer, VisualPlayer } from './visualKit';
 
 /**
  * Locked-feature visual for FlowBot Builder. One short salon-booking flow, shown twice:
@@ -12,11 +14,6 @@ import PhoneFrame, { ChatBubble, ChatRow, DateChip } from './PhoneFrame';
  * Desktop is a fixed STAGE_W x STAGE_H in px on every screen; `compact` is the phone layout. Block names,
  * icons and colours come from FlowSidebar.jsx, and "Wait for Date" really does save to booking_date.
  */
-
-export const STAGE_W = 600;
-const STAGE_H = 492;
-const PHONE_W = 234;
-const RUN_W = STAGE_W - PHONE_W - 14; // builder window once the phone is next to it
 
 const CARD_W = 144;
 const COL = [18, 188];
@@ -109,18 +106,13 @@ const STEPS = [
     { d: 3000, p: {} }, // hold the finished chat, then start again
 ];
 const RUN_AT = STEPS.findIndex((x) => x.p.phone);
-// STATES[i] = what is on screen while waiting for step i
-const STATES = STEPS.reduce((all, x) => [...all, { ...all[all.length - 1], ...x.p }], [START]);
-const CLOCK = STEPS.reduce((all, x) => [...all, all[all.length - 1] + x.d], [0]);
-const PHASES = [
+const TIMELINE = makeTimeline(START, STEPS, [
     { label: 'Build the flow', from: 0, to: RUN_AT + 1 },
     { label: 'Customer’s chat', from: RUN_AT + 1, to: STEPS.length },
-];
+]);
 
 /* ------------------------------------------------------------------ blocks */
 
-const GREEN = '#059669';
-const EASE = [0.32, 0.72, 0, 1];
 // The line fills first, then the block it reaches turns green
 const LINE_S = 0.5;
 
@@ -128,22 +120,6 @@ const statusOf = (i, s) => {
     if (!s.phone) return 'idle';
     if (i === s.active) return 'active';
     return i < s.active ? 'done' : 'waiting';
-};
-
-const IconTile = ({ node, status, size = 22 }) => {
-    const NodeIcon = node.icon;
-    const active = status === 'active';
-    const done = status === 'done';
-    const layer = 'absolute inset-0 flex items-center justify-center transition-opacity duration-300';
-    return (
-        <span
-            className="relative shrink-0 transition-colors duration-300"
-            style={{ width: size, height: size, borderRadius: size * 0.28, background: active ? 'rgba(255,255,255,.2)' : done ? `${GREEN}1f` : `${node.tint}1a`, color: active ? '#fff' : node.tint }}
-        >
-            <span className={layer} style={{ opacity: done ? 0 : 1 }}><NodeIcon size={size * 0.6} strokeWidth={2.2} /></span>
-            <span className={`${layer} text-emerald-600 dark:text-emerald-400`} style={{ opacity: done ? 1 : 0 }}><Check size={size * 0.62} strokeWidth={3} /></span>
-        </span>
-    );
 };
 
 const ReplyOption = ({ label, chosen, className = '', style }) => (
@@ -197,13 +173,6 @@ const CardBody = ({ i, s }) => {
     );
 };
 
-const cardShell = 'bg-white dark:bg-[#1d2b38] border';
-// The ring sits just outside the border, so nothing changes size when a block lights up
-const cardStyle = (active) => ({
-    borderColor: active ? GREEN : undefined,
-    boxShadow: active ? `0 0 0 1px ${GREEN}, 0 0 0 5px ${GREEN}24, 0 10px 20px -8px ${GREEN}59` : '0 0 0 0 transparent, 0 0 0 0 transparent, 0 1px 2px rgba(15,23,42,.07)',
-    transition: 'box-shadow .4s ease, border-color .3s ease',
-});
 const litDelay = (i, active) => (active && i > 0 ? `${LINE_S * 0.8}s` : '0s');
 
 const Handle = ({ side, top, lit }) => (
@@ -257,9 +226,6 @@ const Line = ({ d, shown, filled, fill = LINE_S }) => (
         <motion.path d={d} stroke={GREEN} strokeWidth="2.5" initial={false} animate={{ pathLength: filled ? 1 : 0, opacity: filled ? 1 : 0 }} transition={filled ? { duration: fill, ease: [0.45, 0, 0.3, 1], opacity: { duration: 0.05 } } : { duration: 0, delay: 0.3, opacity: { duration: 0.25 } }} />
     </g>
 );
-
-const dots = { backgroundImage: 'radial-gradient(rgba(100,116,139,.28) 1px, transparent 1.2px)', backgroundSize: '18px 18px' };
-const windowShell = 'bg-[#f8fafc] dark:bg-[#141f29] border border-slate-200 dark:border-white/10';
 
 const Toolbar = ({ live }) => (
     <div className="absolute inset-x-0 top-0 h-[46px] px-[16px] flex items-center justify-between bg-white dark:bg-[#1a2733] border-b border-slate-200 dark:border-white/10 z-[2]">
@@ -322,24 +288,11 @@ const BlockList = ({ hidden }) => (
     </motion.div>
 );
 
-const Pointer = ({ at, down }) => (
-    <motion.div
-        className="absolute left-0 top-0 z-20 pointer-events-none"
-        initial={false}
-        animate={at ? { x: at.x, y: at.y, opacity: 1 } : { opacity: 0 }}
-        transition={{ duration: 0.6, ease: EASE, opacity: { duration: 0.2 } }}
-    >
-        <svg width="20" height="22" viewBox="0 0 20 22" style={{ filter: 'drop-shadow(0 1px 1.5px rgba(0,0,0,.35))', transform: `scale(${down ? 0.86 : 1})`, transformOrigin: '2px 2px', transition: 'transform .15s' }}>
-            <path d="M2 1.500v15.200l3.900-3.600 2.500 5.900 2.900-1.200-2.500-5.800h5.300z" fill="#111" stroke="#fff" strokeWidth="1.400" strokeLinejoin="round" />
-        </svg>
-    </motion.div>
-);
-
 const DesktopStage = ({ s }) => (
     <div className="relative" style={{ width: STAGE_W, height: STAGE_H }}>
         <motion.div
             className={`absolute left-0 top-0 rounded-[14px] overflow-hidden ${windowShell}`}
-            style={{ height: STAGE_H, boxShadow: '0 1px 2px rgba(15,23,42,.05), 0 14px 32px -18px rgba(15,23,42,.22)' }}
+            style={{ height: STAGE_H, boxShadow: windowShadow }}
             initial={false}
             animate={{ width: s.phone ? RUN_W : STAGE_W }}
             transition={{ duration: 0.65, ease: EASE }}
@@ -380,8 +333,6 @@ const compactSlots = (canvasH) => {
     let y = (canvasH - cards - gap * 3) / 2;
     return M_HEIGHTS.map((h) => { const slot = { y, h }; y += h + gap; return slot; });
 };
-// Everything on a phone screen that is not the mock phone: app header, toolbar, step row, tabs
-const COMPACT_CHROME = 300;
 
 const CompactCard = ({ i, s, width, slot }) => {
     const n = NODES[i];
@@ -412,10 +363,9 @@ const CompactCard = ({ i, s, width, slot }) => {
 
 const CompactStage = ({ s, width }) => {
     const phoneW = Math.min(width - 40, 272);
-    // Slightly shorter on small screens, so more of it is in view. Read once: the browser's address bar
-    // changes the window height while scrolling.
+    // Read once: the browser's address bar changes the window height while scrolling
     const [screenH] = useState(() => window.innerHeight);
-    const phoneH = Math.round(Math.min(phoneW * 1.98, Math.max(phoneW * 1.78, screenH - COMPACT_CHROME)));
+    const phoneH = phoneHeight(phoneW, screenH);
     const canvasH = phoneH + 36;
     const slots = compactSlots(canvasH);
     const now = s.phone ? Math.max(0, Math.min(s.active, 3)) : s.placed - 1;
@@ -487,72 +437,15 @@ const CompactStage = ({ s, width }) => {
     );
 };
 
-/* ---------------------------------------------------------------- controls */
-
-const PhaseTab = ({ phase, pos, paused, onClick }) => {
-    const on = pos.i >= phase.from && pos.i < phase.to;
-    const at = (i) => (CLOCK[i] - CLOCK[phase.from]) / (CLOCK[phase.to] - CLOCK[phase.from]);
-    const passed = pos.i >= phase.to;
-    return (
-        <button type="button" onClick={onClick} aria-pressed={on} className="group flex-1 min-w-0 text-left py-[6px]">
-            <span className="relative block h-[3px] rounded-full bg-slate-200 dark:bg-white/12 overflow-hidden">
-                <motion.span
-                    key={`${pos.run}-${on}`}
-                    className="absolute inset-0 rounded-full bg-slate-800 dark:bg-slate-200"
-                    style={{ transformOrigin: '0 0' }}
-                    initial={{ scaleX: on ? at(pos.i) : passed ? 1 : 0 }}
-                    animate={{ scaleX: on ? at(paused ? pos.i : pos.i + 1) : passed ? 1 : 0 }}
-                    transition={{ duration: on && !paused ? STEPS[pos.i].d / 1000 : 0.2, ease: 'linear' }}
-                />
-            </span>
-            <span className={`block mt-[8px] text-[13px] leading-[18px] font-medium whitespace-nowrap transition-colors duration-300 ${on ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400 group-hover:text-slate-700 dark:group-hover:text-slate-200'}`}>{phase.label}</span>
-        </button>
-    );
-};
-
 /** `width` is only used by the compact layout: the px available to it. */
-const FlowBotVisual = ({ compact = false, width = 340 }) => {
-    const reduced = useReducedMotion();
-    // i = the step being waited for; run changes on every restart or jump, so the progress bars start afresh
-    const [pos, setPos] = useState(() => ({ i: reduced ? STEPS.length - 1 : 0, run: 0 }));
-    const [paused, setPaused] = useState(false);
-    const s = STATES[pos.i];
-    const still = reduced || paused;
-
-    useEffect(() => {
-        if (still) return undefined;
-        const t = setTimeout(() => setPos(({ i, run }) => (i + 1 < STEPS.length ? { i: i + 1, run } : { i: 0, run: run + 1 })), STEPS[pos.i].d);
-        return () => clearTimeout(t);
-    }, [pos, still]);
-
-    // With reduced motion the tabs switch between the two finished pictures instead of playing
-    const jump = (k) => {
-        setPaused(false);
-        setPos(({ run }) => ({ i: reduced ? PHASES[k].to - 1 : PHASES[k].from, run: run + 1 }));
-    };
-
-    return (
-        <div
-            role="group"
-            aria-label="Example FlowBot. A customer sends Hi, picks a haircut, gives a date and gets a booking confirmation, all answered by the flow."
-            style={{ '--spacing': '4px', width: compact ? '100%' : STAGE_W }}
-        >
-            <div aria-hidden="true">{compact ? <CompactStage s={s} width={width} /> : <DesktopStage s={s} />}</div>
-            <div className="mt-[14px] flex items-start gap-[14px]">
-                {PHASES.map((p, k) => <PhaseTab key={p.label} phase={p} pos={pos} paused={still} onClick={() => jump(k)} />)}
-                {!reduced && (
-                    <button
-                        type="button"
-                        onClick={() => setPaused((p) => !p)}
-                        aria-label={paused ? 'Play animation' : 'Pause animation'}
-                        className={`${compact ? 'w-[44px] h-[44px] -mr-[8px]' : 'w-[34px] h-[34px]'} shrink-0 rounded-[9px] text-slate-500 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-white/10 hover:text-slate-800 dark:hover:text-white flex items-center justify-center transition-colors`}
-                    >
-                        {paused ? <Play size={17} /> : <Pause size={17} />}
-                    </button>
-                )}
-            </div>
-        </div>
-    );
-};
+const FlowBotVisual = ({ compact = false, width = 340 }) => (
+    <VisualPlayer
+        timeline={TIMELINE}
+        compact={compact}
+        label="Example FlowBot. A customer sends Hi, picks a haircut, gives a date and gets a booking confirmation, all answered by the flow."
+    >
+        {(s) => (compact ? <CompactStage s={s} width={width} /> : <DesktopStage s={s} />)}
+    </VisualPlayer>
+);
 
 export default FlowBotVisual;
