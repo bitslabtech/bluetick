@@ -559,9 +559,11 @@ const processCampaign = async (campaignId, isRecovery = false) => {
             }
             if (markActiveIds.length) {
                 try {
+                    // Only 'New' contacts: Meta can accept a message and report "not on WhatsApp" seconds later, or
+                    // the customer can opt out, while this chunk is still sending. Those marks must stay.
                     await Contact.update(
                         { status: 'Active' },
-                        { where: { id: markActiveIds, status: { [require('sequelize').Op.ne]: 'Active' } } }
+                        { where: { id: markActiveIds, status: 'New' } }
                     );
                 } catch (statusErr) {
                     console.error('[CAMPAIGN] Failed to update contact status to Active:', statusErr.message);

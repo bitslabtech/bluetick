@@ -95,6 +95,6 @@ test('campaign: contact statuses written once per chunk; the recipient is the le
     expect(src).toMatch(/markActiveIds\.push\(contact\.id\)/);
     expect(src).toMatch(/markNotOnWaIds\.push\(contact\.id\)/);
     expect(src).toMatch(/await Contact\.update\(\{ status: 'Not on WhatsApp' \}, \{ where: \{ id: markNotOnWaIds \} \}\)/);
-    expect(src).toMatch(/where: \{ id: markActiveIds, status: \{ \[require\('sequelize'\)\.Op\.ne\]: 'Active' \} \}/);
+    expect(src).toMatch(/where: \{ id: markActiveIds, status: 'New' \}/);
     expect(src).not.toMatch(/MessageLog\.create\(/);
 });
