@@ -1,9 +1,10 @@
-import React, { useEffect } from 'react';
+import React, { Suspense, useLayoutEffect, useRef, useState } from 'react';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Sparkles, Lock, ArrowRight, CheckCircle2, Shield, Zap, TrendingUp, Cpu, Workflow } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import TopHeader from '../components/TopHeader';
+import { STAGE_H, STAGE_W } from '../components/lockedFeature/shared';
 
 
 const featureData = {
@@ -22,8 +23,8 @@ const featureData = {
     'Online Store': {
         icon: TrendingUp,
         color: 'from-amber-400 to-orange-500',
-        title: 'Sell Directly on WhatsApp',
-        desc: 'Launch a fully featured e-commerce catalog natively integrated into your messaging flows.'
+        title: 'Open your own online store',
+        desc: 'Sell under your own brand and domain, take payments by UPI or card, and manage products, orders, stock and invoices in one place. No coding needed.'
     },
     'Integrations & API': {
         icon: Cpu,
@@ -39,20 +40,10 @@ const featureData = {
     }
 };
 
-const UpgradeFunnel = () => {
-    const [searchParams] = useSearchParams();
-    const featureName = searchParams.get('feature') || 'Premium Feature';
-    const navigate = useNavigate();
-    const { user } = useAuth();
-    
-    const data = featureData[featureName] || featureData['default'];
+// Generic graphic for features that do not have their own visual yet
+const AnimatedGraphic = ({ data }) => {
     const Icon = data.icon;
-
-    // Redirect admins/owners if they somehow hit this page directly but aren't restricted
-    // Wait, admins are never restricted by plan, so if an admin is here, they might just be testing. Let them stay.
-    
-    // Abstract Animated Graphic Component
-    const AnimatedGraphic = () => (
+    return (
         <div className="relative w-full max-w-sm mx-auto h-64 md:h-80 flex items-center justify-center">
             {/* Background glowing orb */}
             <motion.div 
@@ -96,7 +87,56 @@ const UpgradeFunnel = () => {
             </div>
         </div>
     );
+};
 
+// Features with a dedicated visual, loaded when its page is opened. `compact` is the version for phones.
+const featureVisuals = {
+    'FlowBot Builder': React.lazy(() => import('../components/lockedFeature/FlowBotVisual')),
+    'Digital veCard': React.lazy(() => import('../components/lockedFeature/VcardVisual')),
+    'Online Store': React.lazy(() => import('../components/lockedFeature/StoreVisual')),
+};
+
+// The visual is STAGE_W px wide on every PC and laptop. The space next to the sidebar decides the layout,
+// not the window width: side by side when the text still gets a readable column, otherwise stacked.
+const SIDE_BY_SIDE_MIN = STAGE_W + 290;
+
+const useWidth = () => {
+    const ref = useRef(null);
+    const [width, setWidth] = useState(0);
+    useLayoutEffect(() => {
+        const el = ref.current;
+        const measure = () => setWidth(el.clientWidth);
+        measure();
+        const ro = new ResizeObserver(measure);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, []);
+    return [ref, width];
+};
+
+const UpgradeFunnel = () => {
+    const [searchParams] = useSearchParams();
+    const featureName = searchParams.get('feature') || 'Premium Feature';
+    const navigate = useNavigate();
+    const { user } = useAuth();
+    
+    const data = featureData[featureName] || featureData['default'];
+    const [boxRef, boxWidth] = useWidth();
+    const sideBySide = boxWidth >= SIDE_BY_SIDE_MIN;
+    const Visual = featureVisuals[featureName];
+
+    let graphic = null;
+    if (boxWidth > 0) {
+        if (!Visual) graphic = <AnimatedGraphic data={data} />;
+        else if (boxWidth >= STAGE_W) graphic = <Visual key="full" />;
+        else graphic = <Visual key="compact" compact width={boxWidth} />;
+        // The empty box keeps the page from jumping while the visual loads (49px = its tabs)
+        graphic = <Suspense fallback={<div style={{ height: STAGE_H + 49 }} />}>{graphic}</Suspense>;
+    }
+
+    // Redirect admins/owners if they somehow hit this page directly but aren't restricted
+    // Wait, admins are never restricted by plan, so if an admin is here, they might just be testing. Let them stay.
+    
     const handleUpgrade = () => {
         const raw = (featureName || '').toLowerCase().replace(/[^a-z0-9]/g, '');
         let slug = '';
@@ -127,16 +167,14 @@ const UpgradeFunnel = () => {
             />
 
 
-            <main className="flex-1 flex items-center justify-center p-4 md:p-8">
-                <div className="w-full max-w-5xl grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-16 items-center">
+            <main className="flex-1 flex items-center justify-center px-0 py-4 md:p-8">
+                <div ref={boxRef} className={`w-full max-w-[1160px] flex items-center ${sideBySide ? 'gap-10' : 'flex-col'}`}>
                     
                     {/* Left Side: Graphic */}
-                    <div className="order-2 md:order-1 hidden md:block">
-                        <AnimatedGraphic />
-                    </div>
+                    {sideBySide && <div className="shrink-0" style={{ width: STAGE_W }}>{graphic}</div>}
 
                     {/* Right Side: Copy & CTA */}
-                    <div className="order-1 md:order-2 space-y-6">
+                    <div className={`min-w-0 space-y-6 ${sideBySide ? 'flex-1' : 'w-full max-w-[600px]'}`}>
                         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-100 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 text-xs font-bold uppercase tracking-wider border border-amber-200 dark:border-amber-500/20">
                             <Lock className="w-3.5 h-3.5" /> Feature Locked
                         </motion.div>
@@ -149,10 +187,8 @@ const UpgradeFunnel = () => {
                             {data.title}. {data.desc}
                         </motion.p>
                         
-                        {/* Mobile graphic representation */}
-                        <div className="md:hidden block py-4">
-                            <AnimatedGraphic />
-                        </div>
+                        {/* Stacked layout: the graphic sits under the intro */}
+                        {!sideBySide && <div className="py-2">{graphic}</div>}
 
                         {/* Prorated Billing Notice */}
                         <motion.div 

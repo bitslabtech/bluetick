@@ -219,19 +219,37 @@ async function checkWebhookInbox() {
     return ok(`${pending} pending`, { details });
 }
 
+// Failures caused by the recipient or by Meta's own limits, not by a fault in the app or an account:
+// number not on WhatsApp, Meta A/B test, marketing frequency cap. Shown in the details, never alerted on.
+const EXPECTED_FAILURE_CODES = ['131026', '130472', '131049'];
+
+// Alerts on the share of messages that failed for a reason someone can fix (expired token, template error,
+// network, account restricted...). Admin alerts are left out of the rate, so an alert that fails to send
+// can't keep its own alarm on; their failures are in the details.
 async function checkOutbound() {
     const { Op } = require('sequelize');
     const OutboundMessage = require('../../models/OutboundMessage');
-    const since = new Date(Date.now() - 60 * MIN);
-    const total = await OutboundMessage.count({ where: { createdAt: { [Op.gte]: since }, status: { [Op.notIn]: ['retried', 'blocked'] } } });
-    const failed = await OutboundMessage.count({ where: { createdAt: { [Op.gte]: since }, status: 'failed' } });
-    const stuckQueued = await OutboundMessage.count({ where: { status: 'queued', createdAt: { [Op.lte]: new Date(Date.now() - 15 * MIN), [Op.gte]: new Date(Date.now() - 24 * 60 * MIN) } } });
-    const rate = total ? Math.round((failed / total) * 1000) / 10 : 0;
-    const details = { sentLastHour: total, failedLastHour: failed, failureRate: rate, queuedOver15Min: stuckQueued };
+    const lastHour = { [Op.gte]: new Date(Date.now() - 60 * MIN) };
+    const customer = { createdAt: lastHour, source: { [Op.ne]: 'platform_alert' } };
+    const [attempted, failed, expected, adminAlertsFailed, stuckQueued] = await Promise.all([
+        OutboundMessage.count({ where: { ...customer, status: { [Op.notIn]: ['retried', 'blocked'] } } }),
+        OutboundMessage.count({ where: { ...customer, status: 'failed' } }),
+        OutboundMessage.count({ where: { ...customer, status: 'failed', errorCode: { [Op.in]: EXPECTED_FAILURE_CODES } } }),
+        OutboundMessage.count({ where: { createdAt: lastHour, source: 'platform_alert', status: 'failed' } }),
+        OutboundMessage.count({ where: { status: 'queued', createdAt: { [Op.lte]: new Date(Date.now() - 15 * MIN), [Op.gte]: new Date(Date.now() - 24 * 60 * MIN) } } }),
+    ]);
+    const faults = Math.max(0, failed - expected);
+    const total = Math.max(0, attempted - expected); // messages that could have been delivered
+    const rate = total ? Math.round((faults / total) * 1000) / 10 : 0;
+    const details = {
+        attemptedLastHour: attempted, failedLastHour: failed, badNumbersOrMetaLimits: expected,
+        sendingFaults: faults, faultRate: rate, adminAlertsFailed, queuedOver15Min: stuckQueued,
+    };
     if (total >= 20 && rate > 50) return down(`${rate}% of WhatsApp messages failed (1 hour)`, { details });
     if (total >= 20 && rate > 20) return degraded(`${rate}% of WhatsApp messages failed (1 hour)`, { details });
     if (stuckQueued > 50) return degraded(`${stuckQueued} messages queued for over 15 min`, { details });
-    return ok(`${total} sent · ${rate}% failed (1 hour)`, { details });
+    const note = expected ? ` · ${expected} not delivered (bad number or Meta limit)` : '';
+    return ok(`${attempted} attempted · ${rate}% failed (1 hour)${note}`, { details });
 }
 
 async function checkCampaigns() {
@@ -457,4 +475,4 @@ const CHECKS = [
     { id: 'integrations', needsDb: true, label: 'Optional integrations', group: 'config', affectsOverall: false, intervalMs: 5 * MIN, timeoutMs: 5 * SEC, run: checkIntegrations },
 ];
 
-module.exports = { CHECKS, startLoopMonitor, checkDatabase, checkDbSessions };
+module.exports = { CHECKS, startLoopMonitor, checkDatabase, checkDbSessions, checkOutbound };

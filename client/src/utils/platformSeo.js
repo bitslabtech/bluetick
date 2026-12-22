@@ -130,7 +130,7 @@ export function applyPlatformSeo(seo = {}, brand = {}, publicSettings = {}, { pl
     const keywords = Array.isArray(seo.keywords) ? seo.keywords.join(', ') : (seo.keywords || '');
     const canonical = (seo.canonicalUrl || window.location.origin).replace(/\/+$/, '');
     const currentUrl = `${canonical}${window.location.pathname}`;
-    const ogImage = seo.ogImage || publicSettings?.logoUrl || `${canonical}/og-image.png`;
+    const ogImage = seo.ogImage || `${canonical}/og-default.png`;
     const robots = seo.robots || 'index, follow';
 
     // ── 1. Document Title & Basic Meta ───────────────────────────────────────

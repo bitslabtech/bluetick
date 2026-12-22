@@ -10,6 +10,9 @@
 
 export const SITE_URL = 'https://onedash.cloud';
 export const SITE_NAME = 'OneDash';
+// Picture shown when a page link is shared on Facebook, X, WhatsApp, LinkedIn … (1200x630, public/og-default.png)
+export const OG_IMAGE = `${SITE_URL}/og-default.png`;
+export const OG_IMAGE_ALT = 'OneDash: WhatsApp marketing, automation and online store';
 
 export const PUBLIC_PAGES = {
     '/about': {
