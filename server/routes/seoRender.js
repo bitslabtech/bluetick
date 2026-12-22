@@ -26,6 +26,10 @@ const SITE_URL = (process.env.FRONTEND_URL && !process.env.FRONTEND_URL.includes
     ? process.env.FRONTEND_URL
     : 'https://onedash.cloud').replace(/\/+$/, '');
 
+// Link-preview picture used when a page has none of its own (client/public/og-default.png, 1200x630)
+const DEFAULT_IMAGE = `${SITE_URL}/og-default.png`;
+const DEFAULT_IMAGE_ALT = 'OneDash: WhatsApp marketing, automation and online store';
+
 const _settingsCache = cacheManager.createSimpleCache('seo_render_landing', 60_000);
 const _plansCache = cacheManager.createSimpleCache('seo_render_plans', 300_000);
 
@@ -291,7 +295,11 @@ function featureAt(settings, path) {
     return page ? { page } : { missing: true };
 }
 
-function headTags({ title, description, canonical, robots, image, ogType, extra = [] }) {
+// image: the page's own picture (absolute URL); empty → OneDash's default picture.
+// card: 'summary_large_image' (wide pictures) or 'summary' (square ones, e.g. a profile photo)
+function headTags({ title, description, canonical, robots, image, ogType, card, imageAlt, extra = [] }) {
+    const isDefault = !image;
+    const picture = image || DEFAULT_IMAGE;
     return [
         `<title>${esc(title)}</title>`,
         description ? `<meta name="description" content="${esc(clip(description, 160))}">` : '',
@@ -302,13 +310,25 @@ function headTags({ title, description, canonical, robots, image, ogType, extra 
         `<meta property="og:title" content="${esc(title)}">`,
         description ? `<meta property="og:description" content="${esc(clip(description, 200))}">` : '',
         canonical ? `<meta property="og:url" content="${esc(canonical)}">` : '',
-        image ? `<meta property="og:image" content="${esc(image)}">` : '',
-        `<meta name="twitter:card" content="${image ? 'summary_large_image' : 'summary'}">`,
+        `<meta property="og:image" content="${esc(picture)}">`,
+        // Size and text are only known for our own picture
+        isDefault ? `<meta property="og:image:width" content="1200">` : '',
+        isDefault ? `<meta property="og:image:height" content="630">` : '',
+        isDefault || imageAlt ? `<meta property="og:image:alt" content="${esc(imageAlt || DEFAULT_IMAGE_ALT)}">` : '',
+        `<meta name="twitter:card" content="${esc(card || 'summary_large_image')}">`,
         `<meta name="twitter:title" content="${esc(title)}">`,
         description ? `<meta name="twitter:description" content="${esc(clip(description, 200))}">` : '',
-        image ? `<meta name="twitter:image" content="${esc(image)}">` : '',
+        `<meta name="twitter:image" content="${esc(picture)}">`,
         ...extra,
     ].filter(Boolean).join('\n  ');
+}
+
+// A stored picture as an absolute URL ('' when it isn't one we can link to)
+function absoluteImage(url) {
+    if (!url || typeof url !== 'string') return '';
+    if (/^https?:\/\//i.test(url)) return url;
+    const api = (process.env.VITE_API_URL || process.env.APP_URL || '').replace(/\/+$/, '');
+    return api && url.startsWith('/') ? `${api}${url}` : '';
 }
 
 const notFoundHead = (title) => headTags({ title, robots: 'noindex, follow' });
@@ -378,6 +398,78 @@ async function renderBody(path, s) {
     return '';
 }
 
+// Google's verification code, also when the whole <meta> tag or "google-site-verification=CODE" was
+// pasted in Superadmin (same rule as client/src/utils/platformSeo.js)
+function verificationCode(raw) {
+    const text = String(raw || '').trim();
+    const m = text.match(/content=["']([^"']+)["']/i) || text.match(/google-site-verification=([^\s"'>]+)/i);
+    return m ? m[1] : text;
+}
+
+// Homepage tags from Superadmin → Landing page → SEO (the same fields the app applies in the browser).
+// '' when nothing is saved there: nginx then keeps the tags written at build time.
+function homeHead(settings) {
+    const seo = settings?.seo || {};
+    const brand = settings?.brand || {};
+    const title = seo.title || '';
+    const description = seo.description || '';
+    if (!title && !description && !seo.socialTitle && !seo.socialDescription && !seo.ogImage) return '';
+    const siteName = brand.name || 'OneDash';
+    const canonical = /^https?:\/\//i.test(seo.canonicalUrl || '') ? seo.canonicalUrl.replace(/\/+$/, '') + '/' : `${SITE_URL}/`;
+    const socialTitle = seo.socialTitle || title || siteName;
+    const socialDescription = seo.socialDescription || description;
+    const image = /^https?:\/\//i.test(seo.ogImage || '') ? seo.ogImage : '';
+    const verification = verificationCode(seo.googleSiteVerification || seo.googleVerificationToken);
+    const html = headTags({
+        title: title || socialTitle,
+        description,
+        canonical,
+        robots: seo.robots || 'index, follow',
+        image,
+        card: seo.twitterCard === 'summary' ? 'summary' : 'summary_large_image',
+        extra: [verification && /^[\w-]{10,}$/.test(verification) ? `<meta name="google-site-verification" content="${esc(verification)}">` : ''],
+    });
+    // Social title/description can differ from the search ones
+    return html
+        .replace(/(<meta property="og:title" content=")[^"]*/, (m, a) => `${a}${esc(socialTitle)}`)
+        .replace(/(<meta name="twitter:title" content=")[^"]*/, (m, a) => `${a}${esc(socialTitle)}`)
+        .replace(/(<meta property="og:description" content=")[^"]*/, (m, a) => `${a}${esc(clip(socialDescription, 200))}`)
+        .replace(/(<meta name="twitter:description" content=")[^"]*/, (m, a) => `${a}${esc(clip(socialDescription, 200))}`);
+}
+
+// Link-preview tags for a digital business card (what the card's own page sets in the browser).
+// A password-protected card shows only the name and the OneDash picture: nothing behind the lock.
+async function vcardHead(slug) {
+    const Vcard = require('../models/Vcard');
+    const card = await Vcard.findOne({
+        where: { slug, status: 'active' },
+        attributes: ['slug', 'name', 'designation', 'bio', 'profileImage', 'coverImage', 'seoTitle', 'seoDescription', 'password'],
+        include: [{ model: User, as: 'owner', attributes: ['id', 'plan', 'planStatus'] }],
+    });
+    if (!card) return notFoundHead('Digital business card - OneDash');
+    // Same rule as the card's own API: the owner's plan must be live and include digital cards
+    const owner = card.owner;
+    const live = owner && (owner.planStatus === 'Active' || owner.planStatus === 'Trial');
+    const plan = live ? await require('../services/accountPlan').resolvePlanForUser(owner) : null;
+    if (!plan || !plan.allowVcard) return notFoundHead('Digital business card - OneDash');
+    const url = `${SITE_URL}/vecards/${encodeURIComponent(card.slug)}`;
+    const locked = !!card.password;
+    const profile = locked ? '' : absoluteImage(card.profileImage);
+    const cover = locked ? '' : absoluteImage(card.coverImage);
+    const image = profile || cover;
+    return headTags({
+        title: (!locked && card.seoTitle) || `${card.name} - Digital Business Card`,
+        description: locked ? `${card.name}'s digital business card.` : (card.seoDescription || card.bio || card.designation || `${card.name}'s digital business card.`),
+        canonical: url,
+        robots: 'index, follow',
+        image,
+        ogType: 'profile',
+        // a square profile photo is cropped badly by the wide card
+        card: profile ? 'summary' : 'summary_large_image',
+        imageAlt: image ? card.name : '',
+    });
+}
+
 // @route GET /api/seo-render/body?path=/about
 router.get('/body', async (req, res) => {
     try {
@@ -397,6 +489,11 @@ router.get('/head', async (req, res) => {
             const feature = featureAt(await getSettings(), path);
             return send(res, feature.page ? featureHead(feature.page) : notFoundHead('Page not found - OneDash'));
         }
+
+        if (path === '/') return send(res, homeHead(await getSettings()));
+
+        const card = path.match(/^\/vecards\/([^/]+)$/);
+        if (card) return send(res, await vcardHead(card[1]));
 
         let m = path.match(/^\/blog\/([^/]+)$/);
         if (m) {
@@ -502,4 +599,4 @@ router.get('/exists', async (req, res) => {
 module.exports = router;
 module.exports.renderBody = renderBody;
 module.exports.getSettings = getSettings;
-module.exports._test = { pricingBody, cleanHtml, cleanPath, homeBody, faqHtml, contactBody, blogPostBody, headTags, featureBody, featureHead, featureAt };
+module.exports._test = { homeHead, vcardHead, pricingBody, cleanHtml, cleanPath, homeBody, faqHtml, contactBody, blogPostBody, headTags, featureBody, featureHead, featureAt };

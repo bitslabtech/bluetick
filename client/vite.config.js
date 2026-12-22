@@ -103,7 +103,7 @@ function publicPageHeads() {
     apply: 'build',
     configResolved(config) { outDir = path.resolve(config.root, config.build.outDir) },
     async closeBundle() {
-      const { PUBLIC_PAGES, SITE_URL, SITE_NAME } = await import('./src/seo/publicPages.js')
+      const { PUBLIC_PAGES, SITE_URL, SITE_NAME, OG_IMAGE, OG_IMAGE_ALT } = await import('./src/seo/publicPages.js')
       const base = fs.readFileSync(path.join(outDir, 'index.html'), 'utf8')
       const bodies = await renderBuiltInPages()
       const simple = (title, description) => `<main class="mx-auto max-w-5xl px-4 pt-28 pb-12"><h1 class="mb-4 text-4xl font-extrabold text-slate-900">${esc(title)}</h1><p class="text-lg text-slate-600">${esc(description)}</p></main>`
@@ -120,9 +120,14 @@ function publicPageHeads() {
           `<meta property="og:title" content="${esc(page.title)}" />`,
           `<meta property="og:description" content="${esc(page.description)}" />`,
           `<meta property="og:url" content="${esc(url)}" />`,
-          `<meta name="twitter:card" content="summary" />`,
+          `<meta property="og:image" content="${esc(OG_IMAGE)}" />`,
+          `<meta property="og:image:width" content="1200" />`,
+          `<meta property="og:image:height" content="630" />`,
+          `<meta property="og:image:alt" content="${esc(OG_IMAGE_ALT)}" />`,
+          `<meta name="twitter:card" content="summary_large_image" />`,
           `<meta name="twitter:title" content="${esc(page.title)}" />`,
           `<meta name="twitter:description" content="${esc(page.description)}" />`,
+          `<meta name="twitter:image" content="${esc(OG_IMAGE)}" />`,
         ].join('\n  ')
         let html = stripHead(base).replace('</head>', () => `  ${tags}\n</head>`)
         // Log in / sign up screens are forms; no text worth adding
@@ -132,11 +137,28 @@ function publicPageHeads() {
         fs.writeFileSync(path.join(outDir, `${route.slice(1)}.html`), html)
       }
 
-      // home.html: the homepage (index.html stays the plain shell for the app's own screens)
-      fs.writeFileSync(path.join(outDir, 'home.html'), fillRoot(base, simple(
+      // home.html: the homepage (index.html stays the plain shell for the app's own screens).
+      // Title, description, canonical and the link-preview tags come from the API (Superadmin →
+      // Landing page → SEO) while nginx serves the page; the tags from index.html are the fallback
+      // when the API has nothing or is down. JSON-LD stays as written in index.html.
+      const homeFallback = [
+        /<title>[\s\S]*?<\/title>/i,
+        /<meta\s+name=["']description["'][^>]*>/i,
+        /<link\s+rel=["']canonical["'][^>]*>/i,
+        /<meta\s+(?:property|name)=["'](?:og|twitter):[^"']*["'][^>]*>/gi,
+      ].flatMap((re) => base.match(re) || []).join('\n  ')
+      const home = stripHead(base).replace('</head>', () => `  <!--# block name="head" -->${homeFallback}<!--# endblock --><!--# include virtual="/__ssr?t=head&p=$ssr_path" stub="head" -->\n</head>`)
+      fs.writeFileSync(path.join(outDir, 'home.html'), fillRoot(home, simple(
         'WhatsApp Business API platform for marketing, sales and support',
         'Broadcast campaigns, no-code chatbots, a shared team inbox, Click-to-WhatsApp ads and your own online store, on the official WhatsApp Cloud API.'
       )))
+
+      // vcard.html: digital business cards (/vecards/<slug>). Link-preview tags come from the API
+      // (name, photo, bio of that card) while nginx serves the page; React does the rest.
+      const vcard = stripHead(base)
+        .replace(/<script\s+type=["']application\/ld\+json["']\s*>[\s\S]*?<\/script>/gi, '')
+        .replace('</head>', () => `  <!--# block name="head" --><title>${esc(SITE_NAME)}</title><!--# endblock --><!--# include virtual="/__ssr?t=head&p=$ssr_path" stub="head" -->\n</head>`)
+      fs.writeFileSync(path.join(outDir, 'vcard.html'), vcard)
 
       // dynamic.html: blog posts and /p/ pages. Title, canonical and schema come from the API.
       // If the API can't be reached, the page still loads (without a canonical rather than a wrong one).
