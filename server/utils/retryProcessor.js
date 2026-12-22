@@ -13,6 +13,7 @@
  *   After 3 failures: permanently FAILED
  *
  * On success   : log → SENT, inbox + socket updated, contact → Active
+ * Not sent     : contact opted out or is "Not on WhatsApp" since the first try → FAILED with that reason
  * On 131049    : schedule next retry (if retries remain) or → FAILED
  * On 131026    : contact → "Not on WhatsApp", log → FAILED
  * On other err : → FAILED permanently
@@ -93,6 +94,20 @@ async function failRetry(job, reason) {
     try { require('../services/outbound/campaignLive').notifyCampaign(job.ownerId, job.campaignId); } catch (_) { /* live feed is optional */ }
 }
 
+// Why this retry must not go out, or null. A retry waits hours, and the customer may have opted out (or Meta may have
+// reported the number as not on WhatsApp) since the first try. Also matched by phone: numbers typed into the campaign
+// have no contactId, but an opt-out reply creates or marks the contact with that number.
+async function stopReason(job, userId) {
+    const who = [{ phone: { [Op.in]: phoneVariants(job.phone) } }];
+    if (job.contactId) who.push({ id: job.contactId });
+    const stopped = await Contact.findOne({
+        where: { userId, status: { [Op.in]: ['Opted Out', 'Not on WhatsApp'] }, [Op.or]: who },
+        attributes: ['status'], raw: true
+    });
+    if (!stopped) return null;
+    return stopped.status === 'Opted Out' ? 'Retry cancelled: contact opted out' : 'Retry cancelled: number is not on WhatsApp';
+}
+
 async function processRetries() {
     try {
         const now = new Date();
@@ -132,6 +147,14 @@ async function processRetries() {
 
                 const userId = campaign.userId;
                 const { params } = campaign.targetConfig || {};
+
+                // --- Opted out or not on WhatsApp since the first try: cancel ---
+                const stop = await stopReason(log, userId);
+                if (stop) {
+                    console.log(`[RETRY] Log ${log.id}: ${stop}`);
+                    await failRetry(log, stop);
+                    return;
+                }
 
                 // --- Load settings ---
                 const settings = await require('../services/outbound/credentials').resolveSendSettings(userId); // WhatsappAccounts (Phase 5a.2)
@@ -333,11 +356,12 @@ async function processRetries() {
                     // Bug #4 FIX: Removed Message.increment({ sentCount }) — it was a no-op
                     // because the API calculates sentCount directly from the outbound ledger.
 
-                    // Bug #8 FIX: Mark contact as Active on retry success
+                    // Bug #8 FIX: Mark contact as Active on retry success (only a 'New' one: never undo
+                    // 'Opted Out' or 'Not on WhatsApp', which may have been set since the first try)
                     if (log.contactId) {
                         try {
-                            await Contact.update({ status: 'Active' }, { where: { id: log.contactId } });
-                            console.log(`[RETRY] Contact ${log.contactId} marked Active after retry success.`);
+                            const [marked] = await Contact.update({ status: 'Active' }, { where: { id: log.contactId, status: 'New' } });
+                            if (marked) console.log(`[RETRY] Contact ${log.contactId} marked Active after retry success.`);
                         } catch (contactErr) {
                             console.error(`[RETRY] Failed to mark contact Active:`, contactErr.message);
                         }
