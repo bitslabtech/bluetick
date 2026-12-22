@@ -1,9 +1,10 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Sparkles, Lock, ArrowRight, CheckCircle2, Shield, Zap, TrendingUp, Cpu, Workflow } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import TopHeader from '../components/TopHeader';
+import FlowBotVisual from '../components/lockedFeature/FlowBotVisual';
 
 
 const featureData = {
@@ -39,20 +40,10 @@ const featureData = {
     }
 };
 
-const UpgradeFunnel = () => {
-    const [searchParams] = useSearchParams();
-    const featureName = searchParams.get('feature') || 'Premium Feature';
-    const navigate = useNavigate();
-    const { user } = useAuth();
-    
-    const data = featureData[featureName] || featureData['default'];
+// Generic graphic for features that do not have their own visual yet
+const AnimatedGraphic = ({ data }) => {
     const Icon = data.icon;
-
-    // Redirect admins/owners if they somehow hit this page directly but aren't restricted
-    // Wait, admins are never restricted by plan, so if an admin is here, they might just be testing. Let them stay.
-    
-    // Abstract Animated Graphic Component
-    const AnimatedGraphic = () => (
+    return (
         <div className="relative w-full max-w-sm mx-auto h-64 md:h-80 flex items-center justify-center">
             {/* Background glowing orb */}
             <motion.div 
@@ -96,7 +87,38 @@ const UpgradeFunnel = () => {
             </div>
         </div>
     );
+};
 
+// Features with a dedicated visual. `compact` is the phone-only version used on small screens.
+const featureVisuals = {
+    'FlowBot Builder': FlowBotVisual,
+};
+
+const useIsDesktop = () => {
+    const query = '(min-width: 768px)';
+    const [match, setMatch] = useState(() => (typeof window !== 'undefined' ? window.matchMedia(query).matches : true));
+    useEffect(() => {
+        const mql = window.matchMedia(query);
+        const onChange = (e) => setMatch(e.matches);
+        mql.addEventListener('change', onChange);
+        return () => mql.removeEventListener('change', onChange);
+    }, []);
+    return match;
+};
+
+const UpgradeFunnel = () => {
+    const [searchParams] = useSearchParams();
+    const featureName = searchParams.get('feature') || 'Premium Feature';
+    const navigate = useNavigate();
+    const { user } = useAuth();
+    
+    const data = featureData[featureName] || featureData['default'];
+    const isDesktop = useIsDesktop();
+    const Visual = featureVisuals[featureName];
+
+    // Redirect admins/owners if they somehow hit this page directly but aren't restricted
+    // Wait, admins are never restricted by plan, so if an admin is here, they might just be testing. Let them stay.
+    
     const handleUpgrade = () => {
         const raw = (featureName || '').toLowerCase().replace(/[^a-z0-9]/g, '');
         let slug = '';
@@ -128,12 +150,14 @@ const UpgradeFunnel = () => {
 
 
             <main className="flex-1 flex items-center justify-center p-4 md:p-8">
-                <div className="w-full max-w-5xl grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-16 items-center">
+                <div className="w-full max-w-6xl grid grid-cols-1 md:grid-cols-[1.2fr_1fr] gap-8 md:gap-12 items-center">
                     
                     {/* Left Side: Graphic */}
-                    <div className="order-2 md:order-1 hidden md:block">
-                        <AnimatedGraphic />
-                    </div>
+                    {isDesktop && (
+                        <div className="order-2 md:order-1">
+                            {Visual ? <Visual /> : <AnimatedGraphic data={data} />}
+                        </div>
+                    )}
 
                     {/* Right Side: Copy & CTA */}
                     <div className="order-1 md:order-2 space-y-6">
@@ -150,9 +174,11 @@ const UpgradeFunnel = () => {
                         </motion.p>
                         
                         {/* Mobile graphic representation */}
-                        <div className="md:hidden block py-4">
-                            <AnimatedGraphic />
-                        </div>
+                        {!isDesktop && (
+                            <div className="block py-4">
+                                {Visual ? <Visual compact /> : <AnimatedGraphic data={data} />}
+                            </div>
+                        )}
 
                         {/* Prorated Billing Notice */}
                         <motion.div 
