@@ -1,10 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Sparkles, Lock, ArrowRight, CheckCircle2, Shield, Zap, TrendingUp, Cpu, Workflow } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import TopHeader from '../components/TopHeader';
-import FlowBotVisual from '../components/lockedFeature/FlowBotVisual';
+import FlowBotVisual, { STAGE_W } from '../components/lockedFeature/FlowBotVisual';
 
 
 const featureData = {
@@ -89,21 +89,27 @@ const AnimatedGraphic = ({ data }) => {
     );
 };
 
-// Features with a dedicated visual. `compact` is the phone-only version used on small screens.
+// Features with a dedicated visual. `compact` is the version for phones.
 const featureVisuals = {
     'FlowBot Builder': FlowBotVisual,
 };
 
-const useIsDesktop = () => {
-    const query = '(min-width: 768px)';
-    const [match, setMatch] = useState(() => (typeof window !== 'undefined' ? window.matchMedia(query).matches : true));
-    useEffect(() => {
-        const mql = window.matchMedia(query);
-        const onChange = (e) => setMatch(e.matches);
-        mql.addEventListener('change', onChange);
-        return () => mql.removeEventListener('change', onChange);
+// The visual is STAGE_W px wide on every PC and laptop. The space next to the sidebar decides the layout,
+// not the window width: side by side when the text still gets a readable column, otherwise stacked.
+const SIDE_BY_SIDE_MIN = STAGE_W + 290;
+
+const useWidth = () => {
+    const ref = useRef(null);
+    const [width, setWidth] = useState(0);
+    useLayoutEffect(() => {
+        const el = ref.current;
+        const measure = () => setWidth(el.clientWidth);
+        measure();
+        const ro = new ResizeObserver(measure);
+        ro.observe(el);
+        return () => ro.disconnect();
     }, []);
-    return match;
+    return [ref, width];
 };
 
 const UpgradeFunnel = () => {
@@ -113,8 +119,16 @@ const UpgradeFunnel = () => {
     const { user } = useAuth();
     
     const data = featureData[featureName] || featureData['default'];
-    const isDesktop = useIsDesktop();
+    const [boxRef, boxWidth] = useWidth();
+    const sideBySide = boxWidth >= SIDE_BY_SIDE_MIN;
     const Visual = featureVisuals[featureName];
+
+    let graphic = null;
+    if (boxWidth > 0) {
+        if (!Visual) graphic = <AnimatedGraphic data={data} />;
+        else if (boxWidth >= STAGE_W) graphic = <Visual key="full" />;
+        else graphic = <Visual key="compact" compact width={boxWidth} />;
+    }
 
     // Redirect admins/owners if they somehow hit this page directly but aren't restricted
     // Wait, admins are never restricted by plan, so if an admin is here, they might just be testing. Let them stay.
@@ -149,18 +163,14 @@ const UpgradeFunnel = () => {
             />
 
 
-            <main className="flex-1 flex items-center justify-center p-4 md:p-8">
-                <div className="w-full max-w-6xl grid grid-cols-1 md:grid-cols-[1.2fr_1fr] gap-8 md:gap-12 items-center">
+            <main className="flex-1 flex items-center justify-center px-0 py-4 md:p-8">
+                <div ref={boxRef} className={`w-full max-w-[1160px] flex items-center ${sideBySide ? 'gap-10' : 'flex-col'}`}>
                     
                     {/* Left Side: Graphic */}
-                    {isDesktop && (
-                        <div className="order-2 md:order-1">
-                            {Visual ? <Visual /> : <AnimatedGraphic data={data} />}
-                        </div>
-                    )}
+                    {sideBySide && <div className="shrink-0" style={{ width: STAGE_W }}>{graphic}</div>}
 
                     {/* Right Side: Copy & CTA */}
-                    <div className="order-1 md:order-2 space-y-6">
+                    <div className={`min-w-0 space-y-6 ${sideBySide ? 'flex-1' : 'w-full max-w-[600px]'}`}>
                         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-100 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 text-xs font-bold uppercase tracking-wider border border-amber-200 dark:border-amber-500/20">
                             <Lock className="w-3.5 h-3.5" /> Feature Locked
                         </motion.div>
@@ -173,12 +183,8 @@ const UpgradeFunnel = () => {
                             {data.title}. {data.desc}
                         </motion.p>
                         
-                        {/* Mobile graphic representation */}
-                        {!isDesktop && (
-                            <div className="block py-4">
-                                {Visual ? <Visual compact /> : <AnimatedGraphic data={data} />}
-                            </div>
-                        )}
+                        {/* Stacked layout: the graphic sits under the intro */}
+                        {!sideBySide && <div className="py-2">{graphic}</div>}
 
                         {/* Prorated Billing Notice */}
                         <motion.div 
