@@ -93,6 +93,7 @@ const AnimatedGraphic = ({ data }) => {
 const featureVisuals = {
     'FlowBot Builder': React.lazy(() => import('../components/lockedFeature/FlowBotVisual')),
     'Digital veCard': React.lazy(() => import('../components/lockedFeature/VcardVisual')),
+    'Online Store': React.lazy(() => import('../components/lockedFeature/StoreVisual')),
 };
 
 // The visual is STAGE_W px wide on every PC and laptop. The space next to the sidebar decides the layout,

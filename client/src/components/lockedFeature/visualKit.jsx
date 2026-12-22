@@ -36,7 +36,7 @@ export const Pointer = ({ at, down }) => (
 
 /* ---------------------------------------------------------------- controls */
 
-const PhaseTab = ({ timeline, phase, pos, paused, onClick }) => {
+const PhaseTab = ({ timeline, phase, pos, paused, compact, onClick }) => {
     const { steps, clock } = timeline;
     const on = pos.i >= phase.from && pos.i < phase.to;
     const at = (i) => (clock[i] - clock[phase.from]) / (clock[phase.to] - clock[phase.from]);
@@ -53,12 +53,12 @@ const PhaseTab = ({ timeline, phase, pos, paused, onClick }) => {
                     transition={{ duration: on && !paused ? steps[pos.i].d / 1000 : 0.2, ease: 'linear' }}
                 />
             </span>
-            <span className={`block mt-[8px] text-[13px] leading-[18px] font-medium whitespace-nowrap transition-colors duration-300 ${on ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400 group-hover:text-slate-700 dark:group-hover:text-slate-200'}`}>{phase.label}</span>
+            <span className={`block mt-[8px] text-[13px] leading-[18px] font-medium whitespace-nowrap transition-colors duration-300 ${on ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400 group-hover:text-slate-700 dark:group-hover:text-slate-200'}`}>{(compact && phase.short) || phase.label}</span>
         </button>
     );
 };
 
-/** Plays a timeline: draws `children(state)` with the two progress tabs and a pause button under it. */
+/** Plays a timeline: draws `children(state)` with its progress tabs and a pause button under it. */
 export const VisualPlayer = ({ timeline, label, compact, children }) => {
     const { steps, states, phases } = timeline;
     const reduced = useReducedMotion();
@@ -74,7 +74,7 @@ export const VisualPlayer = ({ timeline, label, compact, children }) => {
         return () => clearTimeout(t);
     }, [pos, still, steps]);
 
-    // With reduced motion the tabs switch between the two finished pictures instead of playing
+    // With reduced motion the tabs switch between the finished pictures instead of playing
     const jump = (k) => {
         setPaused(false);
         setPos(({ run }) => ({ i: reduced ? phases[k].to - 1 : phases[k].from, run: run + 1 }));
@@ -88,7 +88,7 @@ export const VisualPlayer = ({ timeline, label, compact, children }) => {
         >
             <div aria-hidden="true">{children(s)}</div>
             <div className="mt-[14px] flex items-start gap-[14px]">
-                {phases.map((p, k) => <PhaseTab key={p.label} timeline={timeline} phase={p} pos={pos} paused={still} onClick={() => jump(k)} />)}
+                {phases.map((p, k) => <PhaseTab key={p.label} timeline={timeline} phase={p} pos={pos} paused={still} compact={compact} onClick={() => jump(k)} />)}
                 {!reduced && (
                     <button
                         type="button"

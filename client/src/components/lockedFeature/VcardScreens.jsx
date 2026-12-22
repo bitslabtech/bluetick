@@ -4,6 +4,7 @@ import {
     MessageSquareText, MicOff, Pause, Phone, PhoneOff, Play, Search, SendHorizontal, Share2, SlidersHorizontal, Sparkles, Users, Volume2, X,
 } from 'lucide-react';
 import { CHAT_BG, ChatBubble, ChatRow, DateChip, GestureBar, PhoneShell, StatusBar, WhatsAppScreen } from './PhoneFrame';
+import { GLIDE, Layer, Sheet, Tap } from './phoneKit';
 import { GALLERY, LINK, OWNER, READY_MESSAGE } from './vcardSample';
 import { screenHeight, useTyping } from './shared';
 import sofa from '../../assets/locked-feature/sofa.webp';
@@ -21,47 +22,10 @@ const INK = '#3d342b';
 const MUTED = '#85766a';
 const HAIR = '#f0e6dd';
 const SERIF = '"Playfair Display", Georgia, "Times New Roman", serif';
-const GLIDE = 'cubic-bezier(.2,.8,.2,1)';
 
 const Typing = ({ text }) => useTyping(text, 40);
 /** `stage`: 0 = nothing yet, 1 = being typed, 2 = filled in */
 export const Fill = ({ text, stage }) => (stage === 0 ? null : stage === 1 ? <Typing text={text} /> : text);
-
-// The customer's fingertip. Goes inside the button it presses, which has to be `relative`.
-const Tap = ({ on, dark = false }) => (
-    <span
-        className={`absolute left-1/2 top-1/2 w-[42px] h-[42px] -ml-[21px] -mt-[21px] rounded-full pointer-events-none ${dark ? 'bg-white/45' : 'bg-[#2b2f33]/35'}`}
-        style={{ opacity: on ? 1 : 0, transform: `scale(${on ? 1 : 1.5})`, transition: 'opacity .2s ease, transform .2s ease-out' }}
-    />
-);
-
-const Layer = ({ on, from = 'translateY(36px)', className = '', children }) => (
-    <div
-        className={`absolute inset-0 flex flex-col overflow-hidden ${className}`}
-        style={{
-            opacity: on ? 1 : 0,
-            transform: on ? 'none' : from,
-            visibility: on ? 'visible' : 'hidden',
-            transition: on ? `opacity .2s ease, transform .36s ${GLIDE}` : 'opacity .22s ease, transform .28s ease, visibility 0s .28s',
-        }}
-    >
-        {children}
-    </div>
-);
-
-const Sheet = ({ on, children }) => (
-    <div className="absolute inset-0 overflow-hidden" style={{ visibility: on ? 'visible' : 'hidden', transition: on ? 'none' : 'visibility 0s .32s' }}>
-        <div className="absolute inset-0 bg-black" style={{ opacity: on ? 0.42 : 0, transition: 'opacity .3s ease' }} />
-        <div
-            className="absolute inset-x-0 bottom-0 rounded-t-[26px] bg-white dark:bg-[#1f2427] text-[#1f2328] dark:text-[#e8eaed]"
-            style={{ transform: on ? 'none' : 'translateY(102%)', transition: on ? `transform .42s ${GLIDE}` : 'transform .3s ease-in' }}
-        >
-            <span className="block mx-auto mt-[10px] w-[34px] h-[4px] rounded-full bg-black/20 dark:bg-white/25" />
-            {children}
-            <GestureBar />
-        </div>
-    </div>
-);
 
 const Logo = ({ size }) => (
     <span className="rounded-full bg-[#2f4a40] text-[#f3e6d3] flex items-center justify-center shrink-0" style={{ width: size, height: size, fontFamily: SERIF, fontSize: size * 0.32, letterSpacing: '-.01em' }}>O&amp;C</span>

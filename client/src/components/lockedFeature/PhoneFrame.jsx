@@ -59,10 +59,14 @@ export const GestureBar = ({ className = 'bg-[#1f2c34]/70 dark:bg-white/60' }) =
     <div className="h-[16px] shrink-0 flex justify-center pt-[4px]"><span className={`w-[104px] h-[4px] rounded-full ${className}`} /></div>
 );
 
-/** The device itself: body, buttons and a scaled screen. `children` is whatever is on the screen. */
-export const PhoneShell = ({ children, className = '', width = 234, height = 492 }) => {
+/**
+ * The device itself: body, buttons and a scaled screen. `children` is whatever is on the screen.
+ * `morph` is a CSS duration and easing: the phone then glides to a new `height` instead of jumping to it.
+ */
+export const PhoneShell = ({ children, className = '', width = 234, height = 492, morph }) => {
     const scale = scaleOf(width);
     const radius = Math.round(width * 0.155);
+    const glide = morph && { transition: `height ${morph}` };
     return (
         <div
             className="relative bg-[#0c0d0f]"
@@ -70,6 +74,7 @@ export const PhoneShell = ({ children, className = '', width = 234, height = 492
                 '--spacing': '4px', width, height, padding: BEZEL, borderRadius: radius, fontFamily: FONT,
                 border: '1px solid #3d4147',
                 boxShadow: '0 1px 2px rgba(15,23,42,.18), 0 22px 44px -14px rgba(15,23,42,.38)',
+                ...glide,
             }}
         >
             {/* side buttons */}
@@ -79,7 +84,7 @@ export const PhoneShell = ({ children, className = '', width = 234, height = 492
             <div className="relative w-full h-full overflow-hidden" style={{ borderRadius: radius - BEZEL }}>
                 <div
                     className={`flex flex-col ${className}`}
-                    style={{ width: SCREEN_W, height: screenHeight(width, height), transform: `scale(${scale})`, transformOrigin: '0 0' }}
+                    style={{ width: SCREEN_W, height: screenHeight(width, height), transform: `scale(${scale})`, transformOrigin: '0 0', ...glide }}
                 >
                     {children}
                 </div>
@@ -173,9 +178,10 @@ export const DateChip = ({ children }) => (
 
 /**
  * `from`: 'user' (the customer: right, green) or 'bot' (the business: left, white).
- * `buttons` are WhatsApp reply buttons; `pressed` is the index under the customer's finger, if any.
+ * `buttons` are WhatsApp reply buttons (`buttonIcon` for other kinds); `pressed` is the index under the
+ * customer's finger, if any.
  */
-export const ChatBubble = ({ from = 'bot', children, time = '10:42', buttons, pressed, read = true }) => {
+export const ChatBubble = ({ from = 'bot', children, time = '10:42', buttons, buttonIcon = Reply, pressed, read = true }) => {
     const mine = from === 'user';
     const fill = mine ? 'bg-[#d9fdd3] dark:bg-[#005c4b]' : 'bg-white dark:bg-[#1f2c34]';
     return (
@@ -206,7 +212,7 @@ export const ChatBubble = ({ from = 'bot', children, time = '10:42', buttons, pr
                         className="absolute left-1/2 top-1/2 w-[38px] h-[38px] -ml-[19px] -mt-[19px] rounded-full bg-[#54656f]/35 dark:bg-white/30 transition-all duration-200 ease-out"
                         style={{ opacity: pressed === i ? 1 : 0, transform: `scale(${pressed === i ? 1 : 1.5})` }}
                     />
-                    <Reply className="w-[18px] h-[18px]" strokeWidth={2} />
+                    {React.createElement(buttonIcon, { className: 'w-[18px] h-[18px]', strokeWidth: 2 })}
                     {b}
                 </div>
             ))}

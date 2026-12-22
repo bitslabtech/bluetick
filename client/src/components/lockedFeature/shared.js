@@ -32,7 +32,8 @@ export const phoneHeight = (width, screenH) => Math.round(Math.min(width * 1.98,
 
 /**
  * steps: [{ d, p }], each waits `d` ms and then applies `p` to the state.
- * states[i] is what is on screen while waiting for step i. phases are the two tabs.
+ * states[i] is what is on screen while waiting for step i. phases are the tabs; `short` is the
+ * name of a tab on phones, when `label` is too long for it.
  */
 export const makeTimeline = (start, steps, phases) => ({
     steps,
