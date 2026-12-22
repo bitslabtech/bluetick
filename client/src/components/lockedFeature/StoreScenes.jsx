@@ -1,19 +1,19 @@
 import React from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion } from 'framer-motion';
 import {
     ArrowRight, BarChart3, Bell, Boxes, Check, ChevronDown, ClipboardList, CreditCard, FileSpreadsheet, FileText, Globe, HandCoins, House,
     ImagePlus, LayoutTemplate, Package, PanelsTopLeft, Percent, ReceiptText, Ruler, ScanBarcode, Search, ShoppingBag, ShoppingCart, SquarePlay,
     Tags, Truck, Upload, Users,
 } from 'lucide-react';
 import { Logo } from './StoreScreens';
-import { PHOTOS, PRODUCTS, SHIRT, SIZES, STORE, STORE_LINK, rupees } from './storeSample';
+import { BANNER, DRESS, PRODUCTS, SIZES, STORE, rupees } from './storeSample';
 import { EASE, GREEN, cardShell, cardStyle, useTyping } from './shared';
 import { IconTile } from './visualKit';
 import { Tap } from './phoneKit';
 
 /**
- * Everything around the phone in the Online Store visual, in the order it is shown: the opening line, the two
- * setup screens, the confetti, the customer's steps and the list of features.
+ * Everything around the phone in the Online Store visual, in the order it is shown: the opening line, the
+ * setup screens, the store going live, the customer's steps and the list of features.
  * `s` is the state of the whole visual, `compact` the version for phones.
  */
 
@@ -27,12 +27,12 @@ const rise = (on, i = 0) => ({
 
 /* ------------------------------------------------------------ opening line */
 
-const Picture = ({ on, i, src, at, className }) => (
-    <motion.span className={`block rounded-[14px] overflow-hidden ${className}`} {...rise(on, i)}><img src={src} alt="" draggable="false" className="w-full h-full object-cover" style={{ objectPosition: at }} /></motion.span>
+const Picture = ({ on, i, src, className }) => (
+    <motion.span className={`block rounded-[14px] overflow-hidden ${className}`} {...rise(on, i)}><img src={src} alt="" draggable="false" className="w-full h-full object-cover" /></motion.span>
 );
 
 export const Opening = ({ on, compact }) => {
-    const [, , sneakers, backpack] = PRODUCTS;
+    const [dress, shirt, dungarees, jacket] = PRODUCTS;
     return (
         <div className={`absolute inset-0 flex ${compact ? 'flex-col justify-center gap-[34px] px-[22px]' : 'items-center pl-[36px] gap-[22px]'}`}>
             <div className={compact ? '' : 'w-[268px] shrink-0'}>
@@ -42,12 +42,12 @@ export const Opening = ({ on, compact }) => {
             </div>
             <div className={`flex gap-[12px] ${compact ? '' : 'flex-1 self-stretch items-center'}`}>
                 <div className="flex-1 space-y-[12px]">
-                    <Picture on={on} i={2} src={SHIRT.src} at="50% 60%" className={compact ? 'h-[158px]' : 'h-[212px]'} />
-                    <Picture on={on} i={4} src={sneakers.src} className={compact ? 'h-[92px]' : 'h-[124px]'} />
+                    <Picture on={on} i={2} src={dress.src} className={compact ? 'h-[158px]' : 'h-[212px]'} />
+                    <Picture on={on} i={4} src={jacket.src} className={compact ? 'h-[92px]' : 'h-[124px]'} />
                 </div>
                 <div className={`flex-1 space-y-[12px] ${compact ? '' : 'pt-[56px] -mr-[26px]'}`}>
-                    <Picture on={on} i={3} src={backpack.src} className={compact ? 'h-[92px]' : 'h-[124px]'} />
-                    <Picture on={on} i={5} src={PHOTOS.roses} className={compact ? 'h-[158px]' : 'h-[212px]'} />
+                    <Picture on={on} i={3} src={shirt.src} className={compact ? 'h-[92px]' : 'h-[124px]'} />
+                    <Picture on={on} i={5} src={dungarees.src} className={compact ? 'h-[158px]' : 'h-[212px]'} />
                 </div>
             </div>
         </div>
@@ -72,10 +72,11 @@ const Input = ({ label, text, stage, hint, icon, compact }) => (
     </div>
 );
 
-const Drop = ({ on, tap, size, icon, children }) => (
-    <span className="relative shrink-0 rounded-[13px] border border-dashed border-slate-300 dark:border-white/25 text-slate-400 flex items-center justify-center" style={{ width: size, height: size }}>
-        {React.createElement(icon, { size: 20, strokeWidth: 1.9 })}
-        <motion.span className="absolute -inset-px rounded-[13px] overflow-hidden flex items-center justify-center bg-white dark:bg-[#22313f] border border-slate-200 dark:border-white/12" initial={false} animate={on ? { opacity: 1, scale: 1 } : { opacity: 0, scale: 0.85 }} transition={{ duration: 0.4, ease: EASE }}>{children}</motion.span>
+// `className` sets the size
+const Drop = ({ on, tap, className, icon, hint, children }) => (
+    <span className={`relative rounded-[12px] border border-dashed border-slate-300 dark:border-white/25 text-slate-400 flex items-center justify-center gap-[8px] text-[13px] ${className}`}>
+        {React.createElement(icon, { size: 20, strokeWidth: 1.9 })}{hint}
+        <motion.span className="absolute -inset-px rounded-[12px] overflow-hidden flex items-center justify-center bg-white dark:bg-[#22313f] border border-slate-200 dark:border-white/12" initial={false} animate={on ? { opacity: 1, scale: 1 } : { opacity: 0, scale: 0.85 }} transition={{ duration: 0.4, ease: EASE }}>{children}</motion.span>
         <Tap on={tap} />
     </span>
 );
@@ -84,101 +85,122 @@ const Button = ({ children, tap, compact }) => (
     <div className={`relative ${compact ? 'h-[42px] text-[14.5px]' : 'h-[46px] text-[15px]'} rounded-[10px] bg-[#0079b8] text-white font-semibold flex items-center justify-center gap-[7px] overflow-hidden`}>{children}<Tap on={tap} dark /></div>
 );
 
+const Label = ({ children }) => <div className={`text-[12.5px] leading-[16px] font-medium whitespace-nowrap ${MUTED}`}>{children}</div>;
+const PICKED = 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-400/15 dark:text-indigo-200';
+const UNPICKED = `border-slate-200 dark:border-white/12 ${MUTED}`;
+const image = 'w-full h-full object-cover';
+const stack = (compact) => (compact ? 'space-y-[16px]' : 'h-full flex flex-col justify-between');
+
 const StoreDetails = ({ s, compact }) => (
-    <div className={compact ? 'space-y-[18px]' : 'h-full flex flex-col justify-between'}>
+    <div className={stack(compact)}>
         <div className="flex"><Input compact={compact} label="Store Name" text={STORE.name} stage={s.name} hint="Your store name" /></div>
-        <div>
-            <div className={`text-[12.5px] leading-[16px] font-medium ${MUTED}`}>Store Logo</div>
-            <div className="mt-[6px] flex items-center gap-[14px]">
-                <Drop on={s.logo} tap={compact && s.tap === 'logo'} size={compact ? 64 : 76} icon={Upload}><Logo size={compact ? 46 : 54} /></Drop>
-                <span className="relative h-[20px] flex-1 text-[13px] leading-[20px]">
-                    <span className={`absolute inset-0 transition-opacity duration-300 ${MUTED}`} style={{ opacity: s.logo ? 0 : 1 }}>Upload your logo</span>
-                    <span className="absolute inset-0 flex items-center gap-[6px] font-medium text-emerald-700 dark:text-emerald-400 transition-opacity duration-300" style={{ opacity: s.logo ? 1 : 0 }}><Check size={15} strokeWidth={3} />Logo added</span>
-                </span>
-            </div>
+        <div className="flex gap-[12px]">
+            <div className="shrink-0"><Label>Store Logo</Label><Drop on={s.logo} tap={compact && s.tap === 'logo'} className={`mt-[6px] ${compact ? 'w-[70px] h-[70px]' : 'w-[84px] h-[84px]'}`} icon={Upload}><Logo size={compact ? 52 : 62} /></Drop></div>
+            <div className="flex-1 min-w-0"><Label>Store Banner</Label><Drop on={s.banner} tap={compact && s.tap === 'banner'} className={`mt-[6px] ${compact ? 'h-[70px]' : 'h-[84px]'}`} icon={ImagePlus} hint="Add banner"><img src={BANNER} alt="" draggable="false" className={image} /></Drop></div>
         </div>
         <div className="flex"><Input compact={compact} label="Store Address" text={STORE.address} stage={s.address} hint="Street, city" /></div>
         <Button compact={compact} tap={compact && s.tap === 'next'}>Next<ArrowRight size={16} strokeWidth={2.4} /></Button>
     </div>
 );
 
-const PAYMENTS = [['manual', 'Manual', HandCoins], ['online', 'Online', CreditCard]];
-
 const FirstProduct = ({ s, compact }) => (
-    <div className={compact ? 'space-y-[14px]' : 'h-full flex flex-col justify-between'}>
-        <div className="flex items-end gap-[12px]"><Drop on={s.photo} tap={compact && s.tap === 'photo'} size={compact ? 62 : 68} icon={ImagePlus}><img src={SHIRT.src} alt="" draggable="false" className="w-full h-full object-cover" style={{ objectPosition: SHIRT.at }} /></Drop><Input compact={compact} label="Product Name" text={SHIRT.name} stage={s.product} hint="Product name" /></div>
-        <div className="flex gap-[12px]"><Input compact={compact} label="Price" text={rupees(SHIRT.price)} stage={s.price} hint="₹0" /><Input compact={compact} label="Category" text={SHIRT.category} stage={s.category} hint="Select" icon={ChevronDown} /></div>
-        <div>
-            <div className={`text-[12.5px] leading-[16px] font-medium ${MUTED}`}>Sizes</div>
-            <div className="mt-[6px] flex gap-[8px]">{SIZES.map((x, i) => <span key={x} className={`flex-1 ${compact ? 'h-[34px]' : 'h-[38px]'} rounded-[9px] border text-[13.5px] font-medium flex items-center justify-center ${s.sizes ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-400/15 dark:text-indigo-200' : `border-slate-200 dark:border-white/12 ${MUTED}`}`} style={{ transition: `all .3s ease ${s.sizes ? i * 0.07 : 0}s` }}>{x}</span>)}</div>
-        </div>
-        <div>
-            <div className={`text-[12.5px] leading-[16px] font-medium ${MUTED}`}>Payment Type</div>
-            <div className="mt-[6px] flex gap-[8px]">
-                {PAYMENTS.map(([id, label, icon]) => {
-                    const on = s.payment === id;
-                    return <span key={id} className={`relative flex-1 ${compact ? 'h-[40px]' : 'h-[46px]'} rounded-[9px] border text-[14px] font-medium flex items-center justify-center gap-[8px] overflow-hidden transition-colors duration-300 ${on ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-400/15 dark:text-indigo-200' : `border-slate-200 dark:border-white/12 ${MUTED}`}`}>{React.createElement(icon, { size: 17, strokeWidth: 2 })}{label}{id === 'online' && <Tap on={compact && s.tap === 'online'} />}</span>;
-                })}
+    <div className={stack(compact)}>
+        <div className="flex gap-[12px]">
+            <div className="shrink-0"><Label>Photo</Label><Drop on={s.photo} tap={compact && s.tap === 'photo'} className={`mt-[6px] ${compact ? 'w-[112px] h-[112px]' : 'w-[128px] h-[128px]'}`} icon={ImagePlus}><img src={DRESS.src} alt="" draggable="false" className={image} /></Drop></div>
+            <div className={`flex-1 min-w-0 flex flex-col ${compact ? 'gap-[10px]' : 'justify-between'}`}>
+                <div className="flex-none flex"><Input compact={compact} label="Product Name" text={DRESS.name} stage={s.product} hint="Product name" /></div>
+                <div className="flex-none flex"><Input compact={compact} label="Price" text={rupees(DRESS.price)} stage={s.price} hint="₹0" /></div>
             </div>
         </div>
-        <Button compact={compact} tap={compact && s.tap === 'create'}>Create store</Button>
+        <div className="flex"><Input compact={compact} label="Category" text={DRESS.category} stage={s.category} hint="Select" icon={ChevronDown} /></div>
+        <div>
+            <Label>Sizes</Label>
+            <div className="mt-[6px] flex gap-[8px]">{SIZES.map((x, i) => <span key={x} className={`flex-1 ${compact ? 'h-[36px]' : 'h-[40px]'} rounded-[9px] border text-[13.5px] font-medium flex items-center justify-center ${s.sizes ? PICKED : UNPICKED}`} style={{ transition: `all .3s ease ${s.sizes ? i * 0.07 : 0}s` }}>{x}</span>)}</div>
+        </div>
+        <Button compact={compact} tap={compact && s.tap === 'add'}>Add product</Button>
     </div>
 );
 
-export const SetupTitle = ({ s, compact }) => (
-    <div className="h-full px-[18px] flex items-center justify-between">
-        <span className={`text-[15px] font-semibold whitespace-nowrap ${STRONG}`}>{s.step === 1 ? 'Store details' : 'Add your first product'}</span>
-        <span className="flex items-center gap-[9px]">
-            <span className={`text-[12.5px] whitespace-nowrap ${MUTED}`}>{compact ? '' : 'Step '}{s.step} of 2</span>
-            <span className={`relative ${compact ? 'w-[34px]' : 'w-[46px]'} h-[4px] rounded-full bg-slate-200 dark:bg-white/15 overflow-hidden`}><span className="absolute inset-0 rounded-full" style={{ background: GREEN, transformOrigin: '0 0', transform: `scaleX(${s.step / 2})`, transition: 'transform .5s cubic-bezier(.32,.72,0,1)' }} /></span>
-        </span>
+const ProductList = ({ s, compact }) => (
+    <div className={stack(compact)}>
+        <div className={compact ? 'space-y-[5px]' : 'space-y-[7px]'}>
+            {PRODUCTS.map((p, i) => (
+                <div
+                    key={p.id}
+                    className={`${compact ? 'h-[42px]' : 'h-[48px]'} pl-[5px] pr-[13px] rounded-[10px] bg-white dark:bg-white/5 border border-slate-200 dark:border-white/12 flex items-center gap-[11px]`}
+                    style={{ opacity: i < s.list ? 1 : 0, transform: i < s.list ? 'none' : 'translateY(14px)', transition: 'opacity .25s ease, transform .4s cubic-bezier(.2,.8,.2,1)' }}
+                >
+                    <img src={p.src} alt="" draggable="false" className={`${compact ? 'w-[32px] h-[32px]' : 'w-[37px] h-[37px]'} rounded-[7px] object-cover`} />
+                    <span className={`flex-1 text-[14px] font-medium whitespace-nowrap ${STRONG}`}>{p.name}</span>
+                    <span className={`text-[14px] font-semibold ${STRONG}`}>{rupees(p.price)}</span>
+                    <Check size={16} strokeWidth={3} color={GREEN} />
+                </div>
+            ))}
+        </div>
+        <Button compact={compact} tap={compact && s.tap === 'next2'}>Next<ArrowRight size={16} strokeWidth={2.4} /></Button>
     </div>
 );
 
-/** The two forms side by side; the second slides in. */
+const PAYMENTS = [
+    { id: 'manual', title: 'Manual payment', text: 'Customers order on WhatsApp and pay you directly', icon: HandCoins },
+    { id: 'online', title: 'Online payment', text: 'UPI, cards, netbanking and wallets on your store', icon: CreditCard },
+];
+
+const PaymentMode = ({ s, compact }) => (
+    <div className={compact ? 'space-y-[14px]' : 'h-full flex flex-col gap-[16px]'}>
+        <div className={`text-[14px] leading-[18px] font-medium ${STRONG}`}>How will customers pay?</div>
+        {PAYMENTS.map(({ id, title, text, icon }) => {
+            const on = s.payment === id;
+            return (
+                <div key={id} className={`relative ${compact ? 'h-[104px] px-[14px]' : 'flex-1 px-[18px]'} rounded-[13px] border flex items-center gap-[14px] overflow-hidden transition-colors duration-300 ${on ? PICKED : `bg-white dark:bg-white/5 ${UNPICKED}`}`}>
+                    <span className={`w-[44px] h-[44px] rounded-[12px] flex items-center justify-center shrink-0 transition-colors duration-300 ${on ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-white/10'}`}>{React.createElement(icon, { size: 22, strokeWidth: 2 })}</span>
+                    <span className="flex-1 min-w-0"><span className={`block text-[15px] leading-[20px] font-semibold ${STRONG}`}>{title}</span><span className="block mt-[2px] text-[13px] leading-[18px] text-slate-600 dark:text-slate-300">{text}</span></span>
+                    <span className={`w-[20px] h-[20px] rounded-full border-2 flex items-center justify-center shrink-0 transition-colors duration-300 ${on ? 'border-indigo-600 dark:border-indigo-300' : 'border-slate-300 dark:border-white/30'}`}><span className="w-[10px] h-[10px] rounded-full bg-indigo-600 dark:bg-indigo-300" style={{ transform: `scale(${on ? 1 : 0})`, transition: 'transform .25s ease' }} /></span>
+                    {id === 'online' && <Tap on={compact && s.tap === 'online'} />}
+                </div>
+            );
+        })}
+        <Button compact={compact} tap={compact && s.tap === 'launch'}>Launch store</Button>
+    </div>
+);
+
+// The form slides from one to the next; the products take two of them
+const FORMS = [
+    { form: StoreDetails, step: 1, title: 'Store details' },
+    { form: FirstProduct, step: 2, title: 'Add products' },
+    { form: ProductList, step: 2, title: 'Add products' },
+    { form: PaymentMode, step: 3, title: 'Payment mode' },
+];
+const SETUP_STEPS = 3;
+
+export const SetupTitle = ({ s, compact }) => {
+    const { step, title } = FORMS[s.pane];
+    return (
+        <div className="h-full px-[18px] flex items-center justify-between">
+            <span className={`text-[15px] font-semibold whitespace-nowrap ${STRONG}`}>{title}</span>
+            <span className="flex items-center gap-[9px]">
+                <span className={`text-[12.5px] whitespace-nowrap ${MUTED}`}>{compact ? '' : 'Step '}{step} of {SETUP_STEPS}</span>
+                <span className="relative w-[46px] h-[4px] rounded-full bg-slate-200 dark:bg-white/15 overflow-hidden"><span className="absolute inset-0 rounded-full" style={{ background: GREEN, transformOrigin: '0 0', transform: `scaleX(${step / SETUP_STEPS})`, transition: 'transform .5s cubic-bezier(.32,.72,0,1)' }} /></span>
+            </span>
+        </div>
+    );
+};
+
 export const SetupForms = ({ s, compact }) => (
     <div className="absolute inset-0 overflow-hidden">
-        <motion.div className="absolute inset-0 flex" initial={false} animate={{ x: s.step === 1 ? '0%' : '-100%' }} transition={{ duration: 0.55, ease: EASE }}>
-            {[StoreDetails, FirstProduct].map((form, i) => <div key={i} className={`w-full shrink-0 px-[18px] ${compact ? 'pt-[16px]' : 'h-full pt-[26px] pb-[26px]'}`}>{React.createElement(form, { s, compact })}</div>)}
+        <motion.div className="absolute inset-0 flex" initial={false} animate={{ x: `${-100 * s.pane}%` }} transition={{ duration: 0.5, ease: EASE }}>
+            {FORMS.map(({ form }, i) => <div key={i} className={`w-full shrink-0 px-[18px] ${compact ? 'pt-[14px]' : 'h-full pt-[24px] pb-[24px]'}`}>{React.createElement(form, { s, compact })}</div>)}
         </motion.div>
     </div>
 );
 
 /* ----------------------------------------------------------- store is live */
 
-const COLORS = ['#059669', '#f59e0b', '#ec4899', '#3b82f6', '#8b5cf6', '#ef4444'];
-const spread = (i, n) => { const x = Math.sin(i * 127.1 + n * 311.7) * 43758.5453; return x - Math.floor(x); }; // same "random" numbers on every run
-const PIECES = Array.from({ length: 72 }, (_, i) => {
-    const left = i % 2 === 0;
-    return {
-        left, color: COLORS[i % COLORS.length], round: i % 5 === 0, w: 6 + spread(i, 1) * 5, h: 9 + spread(i, 2) * 7,
-        dx: (left ? 1 : -1) * (0.06 + spread(i, 3) * 0.72), up: 0.42 + spread(i, 4) * 0.55, spin: 300 + spread(i, 5) * 700, delay: spread(i, 6) * 0.28, time: 2.1 + spread(i, 7) * 0.9,
-    };
-});
-
-/** Two bursts from the bottom corners. */
-export const Confetti = ({ on, width, height }) => {
-    const reduced = useReducedMotion();
-    if (!on || reduced) return null;
-    return (
-        <div className="absolute inset-0 z-20 overflow-hidden pointer-events-none">
-            {PIECES.map((p, i) => (
-                <motion.span
-                    key={i} className="absolute" style={{ left: p.left ? -10 : width, top: height, width: p.w, height: p.round ? p.w : p.h, background: p.color, borderRadius: p.round ? '50%' : 1.5 }}
-                    initial={{ x: 0, y: 0, rotate: 0, rotateX: 0, opacity: 1 }}
-                    animate={{ x: [0, p.dx * width, p.dx * width * 1.2], y: [0, -p.up * height, 40], rotate: p.spin, rotateX: p.spin * 1.4, opacity: [1, 1, 0.9] }}
-                    transition={{ duration: p.time, delay: p.delay, times: [0, 0.36, 1], x: { duration: p.time, delay: p.delay, times: [0, 0.36, 1], ease: ['easeOut', 'linear'] }, y: { duration: p.time, delay: p.delay, times: [0, 0.36, 1], ease: ['easeOut', 'easeIn'] }, rotate: { duration: p.time, delay: p.delay, ease: 'linear' }, rotateX: { duration: p.time, delay: p.delay, ease: 'linear' } }}
-                />
-            ))}
-        </div>
-    );
-};
-
 export const LiveTitle = ({ on }) => (
     <div className="absolute inset-0 flex flex-col justify-center items-start">
         <motion.span className="w-[58px] h-[58px] rounded-full text-white flex items-center justify-center" style={{ background: GREEN }} initial={false} animate={{ scale: on ? 1 : 0.4, opacity: on ? 1 : 0 }} transition={on ? { type: 'spring', stiffness: 260, damping: 15, delay: 0.25 } : { duration: 0.2 }}><Check size={32} strokeWidth={3} /></motion.span>
         <motion.div className={`mt-[20px] text-[38px] leading-[43px] font-extrabold tracking-[-.03em] ${STRONG}`} {...rise(on, 3)}>Your store<br />is live</motion.div>
-        <motion.div className="mt-[14px] h-[34px] px-[14px] rounded-full bg-emerald-50 dark:bg-emerald-400/12 text-emerald-800 dark:text-emerald-300 text-[14px] font-medium flex items-center gap-[8px] max-w-full" {...rise(on, 5)}><Globe size={15} className="shrink-0" /><span className="truncate">{STORE_LINK}</span></motion.div>
+        <motion.div className="mt-[14px] h-[34px] px-[14px] rounded-full bg-emerald-50 dark:bg-emerald-400/12 text-emerald-800 dark:text-emerald-300 text-[14px] font-medium flex items-center gap-[8px] max-w-full" {...rise(on, 5)}><Globe size={15} className="shrink-0" /><span className="truncate">{STORE.domain}</span></motion.div>
     </div>
 );
 
@@ -188,7 +210,7 @@ const JOURNEY = [
     { id: 'browse', title: 'Opens your store', icon: House, tint: '#4f46e5' },
     { id: 'size', title: 'Picks a size', icon: Ruler, tint: '#db2777' },
     { id: 'product', title: 'Adds to cart', icon: ShoppingCart, tint: '#d97706' },
-    { id: 'pay', title: 'Pays online', icon: CreditCard, tint: '#2563eb' },
+    { id: 'pay', title: 'Pays by UPI', icon: CreditCard, tint: '#2563eb' },
     { id: 'invoice', title: 'Gets the invoice on WhatsApp', short: 'Gets the invoice', icon: FileText, tint: '#0d9488' },
 ];
 const stepOf = (s) => JOURNEY.findIndex((x) => x.id === s.lit);

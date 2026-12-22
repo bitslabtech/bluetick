@@ -2,15 +2,16 @@ import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import { Check } from 'lucide-react';
 import { StorePhone } from './StoreScreens';
-import { Confetti, Features, Journey, JourneyLine, LiveTitle, Opening, SetupForms, SetupTitle } from './StoreScenes';
+import Confetti from './Confetti';
+import { Features, Journey, JourneyLine, LiveTitle, Opening, SetupForms, SetupTitle } from './StoreScenes';
 import { PRODUCTS } from './storeSample';
 import { EASE, GREEN, PHONE_W, RUN_W, STAGE_H, STAGE_W, makeTimeline, phoneHeight, windowShadow, windowShell } from './shared';
 import { Pointer, VisualPlayer } from './visualKit';
 
 /**
  * Locked-feature visual for Online Store, one simple line from start to end:
- *  1) "Launch in 30 minutes", two short setup screens next to a live preview, then confetti;
- *  2) a customer picks a size, opens a product, pays with Razorpay and gets the invoice on WhatsApp;
+ *  1) "Launch in 30 minutes", then the setup next to a live preview: details, products, payment, confetti;
+ *  2) a customer picks a size, opens a product, pays by UPI and gets the invoice on WhatsApp;
  *  3) all the features of the store.
  *
  * Desktop is a fixed STAGE_W x STAGE_H in px on every screen; `compact` is the phone layout.
@@ -23,95 +24,122 @@ const HEADER_H = 54;
 // Where the pointer goes, in px on the desktop stage
 const AT = {
     rest: { x: 300, y: 300 },
-    name: { x: 240, y: 131 },
-    logo: { x: 62, y: 248 },
-    address: { x: 290, y: 366 },
-    next: { x: 222, y: 446 },
-    photo: { x: 57, y: 118 },
-    product: { x: 250, y: 131 },
-    price: { x: 125, y: 218 },
-    category: { x: 285, y: 218 },
-    sizes: { x: 292, y: 300 },
-    online: { x: 296, y: 384 },
-    create: { x: 238, y: 446 },
+    name: { x: 240, y: 130 },
+    logo: { x: 66, y: 248 },
+    banner: { x: 236, y: 250 },
+    address: { x: 296, y: 370 },
+    next: { x: 222, y: 448 },
+    photo: { x: 88, y: 170 },
+    product: { x: 290, y: 130 },
+    price: { x: 290, y: 212 },
+    category: { x: 292, y: 300 },
+    sizes: { x: 296, y: 384 },
+    add: { x: 238, y: 448 },
+    online: { x: 290, y: 360 },
+    launch: { x: 238, y: 448 },
 };
 
 // What the phone shows. The preview starts empty and fills up as the store is set up.
 const PHONE = {
-    app: 'store', live: false, name: false, logo: false, items: 0, tap: null, page: 'home', sheet: false, size: false, count: 0,
-    cart: false, pay: false, method: false, banner: false, msgs: 0, time: '6:12',
+    app: 'store', live: false, name: false, logo: false, hero: false, items: 0, scroll: 0, tap: null, page: 'home', sheet: false, size: false, count: 0,
+    cart: false, pay: false, method: false, upi: false, pin: 0, party: false, banner: false, msgs: 0, time: '6:12',
 };
 const START = {
-    scene: 'opening', step: 1, pointer: null, press: false, tap: null,
-    name: 0, logo: false, address: 0, photo: false, product: 0, price: 0, category: 0, sizes: false, payment: 'manual',
+    scene: 'opening', pane: 0, pointer: null, press: false, tap: null,
+    name: 0, logo: false, banner: false, address: 0, photo: false, product: 0, price: 0, category: 0, sizes: false, list: 1, payment: 'manual',
     f: PHONE, lit: 'browse',
 };
 
 // Each step waits `d` ms and then applies `p`, and `f` to the phone. A press or a tap lasts for one step.
 const SCRIPT = [
-    // Set up the store
+    // Store details
     { d: 3000, p: { scene: 'setup', pointer: AT.rest } },
-    { d: 700, p: { pointer: AT.name } },
-    { d: 550, p: { press: true, name: 1 } },
-    { d: 800, p: { name: 2, pointer: AT.logo }, f: { name: true } },
-    { d: 650, p: { press: true, tap: 'logo' } },
-    { d: 220, p: { logo: true }, f: { logo: true } },
-    { d: 750, p: { pointer: AT.address } },
-    { d: 550, p: { press: true, address: 1 } },
-    { d: 1750, p: { address: 2, pointer: AT.next } },
-    { d: 700, p: { press: true, tap: 'next' } },
-    { d: 260, p: { step: 2 } },
-    { d: 700, p: { pointer: AT.photo } },
-    { d: 600, p: { press: true, tap: 'photo' } },
-    { d: 220, p: { photo: true } },
-    { d: 500, p: { pointer: AT.product } },
-    { d: 500, p: { press: true, product: 1 } },
-    { d: 850, p: { product: 2, pointer: AT.price } },
-    { d: 500, p: { press: true, price: 1 } },
-    { d: 550, p: { price: 2, pointer: AT.category } },
-    { d: 550, p: { press: true, category: 2 }, f: { items: 1 } },
-    { d: 450, p: { pointer: AT.sizes } },
-    { d: 550, p: { press: true, sizes: true } },
-    { d: 650, p: { pointer: AT.online } },
-    { d: 600, p: { press: true, tap: 'online' } },
-    { d: 220, p: { payment: 'online' } },
-    { d: 700, p: { pointer: AT.create } },
-    { d: 700, p: { press: true, tap: 'create' } },
-    { d: 300, p: { scene: 'live', pointer: null }, f: { items: PRODUCTS.length, live: true } },
+    { d: 600, p: { pointer: AT.name } },
+    { d: 500, p: { press: true, name: 1 } },
+    { d: 950, p: { name: 2, pointer: AT.logo }, f: { name: true } },
+    { d: 550, p: { press: true, tap: 'logo' } },
+    { d: 200, p: { logo: true }, f: { logo: true } },
+    { d: 450, p: { pointer: AT.banner } },
+    { d: 550, p: { press: true, tap: 'banner' } },
+    { d: 200, p: { banner: true }, f: { hero: true } },
+    { d: 900, p: { pointer: AT.address } },
+    { d: 500, p: { press: true, address: 1 } },
+    { d: 1650, p: { address: 2, pointer: AT.next } },
+    { d: 600, p: { press: true, tap: 'next' } },
 
-    // A customer looks at the sizes on the home page
-    { d: 3300, p: { scene: 'order' } },
-    { d: 1500, f: { tap: 'selectSize' } },
-    { d: 320, p: { lit: 'size' }, f: { sheet: true } },
-    { d: 1100, f: { tap: 'size' } },
+    // The first product with all its details, then the others in one go
+    { d: 240, p: { pane: 1 } },
+    { d: 550, p: { pointer: AT.photo } },
+    { d: 550, p: { press: true, tap: 'photo' } },
+    { d: 200, p: { photo: true } },
+    { d: 350, p: { pointer: AT.product } },
+    { d: 450, p: { press: true, product: 1 } },
+    { d: 800, p: { product: 2, pointer: AT.price } },
+    { d: 400, p: { press: true, price: 1 } },
+    { d: 400, p: { price: 2, pointer: AT.category } },
+    { d: 450, p: { press: true, category: 2 } },
+    { d: 350, p: { pointer: AT.sizes } },
+    { d: 450, p: { press: true, sizes: true } },
+    { d: 600, p: { pointer: AT.add } },
+    { d: 550, p: { press: true, tap: 'add' } },
+    { d: 240, p: { pane: 2, pointer: null }, f: { items: 1 } },
+    { d: 750, p: { list: 2 }, f: { items: 2 } },
+    { d: 280, p: { list: 3 }, f: { items: 3, scroll: 250 } },
+    { d: 280, p: { list: 4 }, f: { items: 4 } },
+    { d: 280, p: { list: 5 }, f: { items: 5, scroll: 345 } },
+    { d: 280, p: { list: 6 }, f: { items: 6 } },
+    { d: 900, p: { pointer: AT.next } },
+    { d: 650, p: { press: true, tap: 'next2' } },
+
+    // How customers pay
+    { d: 240, p: { pane: 3 }, f: { scroll: 0 } },
+    { d: 800, p: { pointer: AT.online } },
+    { d: 600, p: { press: true, tap: 'online' } },
+    { d: 200, p: { payment: 'online' } },
+    { d: 900, p: { pointer: AT.launch } },
+    { d: 600, p: { press: true, tap: 'launch' } },
+    { d: 260, p: { scene: 'live', pointer: null }, f: { live: true } },
+
+    // A customer picks a size on the home page
+    { d: 3200, p: { scene: 'order' } },
+    { d: 1400, f: { tap: 'selectSize' } },
+    { d: 300, p: { lit: 'size' }, f: { sheet: true } },
+    { d: 1000, f: { tap: 'size' } },
     { d: 240, f: { size: true } },
-    { d: 750, f: { tap: 'sheetAdd' } },
-    { d: 320, f: { sheet: false, count: 1 } },
+    { d: 700, f: { tap: 'sheetAdd' } },
+    { d: 300, f: { sheet: false, count: 1 } },
 
     // Opens another product
-    { d: 900, p: { lit: 'product' }, f: { tap: 'bag' } },
-    { d: 320, f: { page: 'product' } },
-    { d: 1300, f: { tap: 'add' } },
-    { d: 320, f: { count: 2, cart: true } },
-    { d: 1500, f: { tap: 'checkout' } },
+    { d: 850, p: { lit: 'product' }, f: { tap: 'shirt' } },
+    { d: 300, f: { page: 'product' } },
+    { d: 1200, f: { tap: 'add' } },
+    { d: 300, f: { count: 2, cart: true } },
+    { d: 1300, f: { tap: 'checkout' } },
 
-    // Pays
-    { d: 320, p: { lit: 'pay' }, f: { cart: false, page: 'checkout' } },
-    { d: 1400, f: { tap: 'place' } },
-    { d: 320, f: { pay: true, time: '6:18' } },
-    { d: 1000, f: { tap: 'upi' } },
+    // Pays: Razorpay, then the PIN in the UPI app
+    { d: 300, p: { lit: 'pay' }, f: { cart: false, page: 'checkout' } },
+    { d: 1200, f: { tap: 'place' } },
+    { d: 300, f: { pay: true, time: '6:18' } },
+    { d: 900, f: { tap: 'upi' } },
     { d: 240, f: { method: true } },
-    { d: 700, f: { tap: 'payNow' } },
-    { d: 380, f: { pay: false, page: 'done' } },
+    { d: 600, f: { tap: 'payNow' } },
+    { d: 300, f: { upi: true } },
+    { d: 1100, f: { tap: 'key2', pin: 1 } },
+    { d: 260, f: { tap: 'key8', pin: 2 } },
+    { d: 260, f: { tap: 'key5', pin: 3 } },
+    { d: 260, f: { tap: 'key0', pin: 4 } },
+    { d: 420, f: { tap: 'keyok' } },
+    { d: 420, f: { pay: false, page: 'done' } },
+    { d: 60, f: { upi: false, party: true } },
 
     // Gets the thank-you message and the invoice
-    { d: 1400, p: { lit: 'invoice' }, f: { banner: true, time: '6:19' } },
-    { d: 1500, f: { tap: 'banner' } },
-    { d: 320, f: { banner: false, app: 'chat', msgs: 1 } },
-    { d: 1400, f: { msgs: 2 } },
+    { d: 2700, p: { lit: 'invoice' }, f: { banner: true, time: '6:19' } },
+    { d: 1400, f: { tap: 'banner' } },
+    { d: 300, f: { banner: false, party: false, app: 'chat', msgs: 1 } },
+    { d: 1300, f: { msgs: 2 } },
 
     // Everything else
-    { d: 3000, p: { scene: 'features' } },
+    { d: 2800, p: { scene: 'features' } },
     { d: 6000, p: {} }, // hold, then start again
 ];
 
@@ -217,7 +245,7 @@ const StoreVisual = ({ compact = false, width = 340 }) => (
     <VisualPlayer
         timeline={TIMELINE}
         compact={compact}
-        label="Launch your online store in 30 minutes. A shop owner enters the store name, logo and address, adds a product with sizes, a category and online payment, and the store goes live. A customer picks a size, adds a second product to the cart, pays with Razorpay and gets a thank-you message with the invoice as a PDF on WhatsApp. At the end, all features of the store are listed."
+        label="Launch your online store in 30 minutes. A shop owner of kids clothing enters the store name, logo, banner and address, adds products with photo, price and sizes, picks online payment, and the store goes live on its own domain. A customer picks a size, adds a second product to the cart, pays by UPI and gets a thank-you message with the invoice as a PDF on WhatsApp. At the end, all features of the store are listed."
     >
         {(s) => (compact ? <CompactStage s={s} width={width} /> : <DesktopStage s={s} />)}
     </VisualPlayer>

@@ -23,8 +23,8 @@ const featureData = {
     'Online Store': {
         icon: TrendingUp,
         color: 'from-amber-400 to-orange-500',
-        title: 'Sell Directly on WhatsApp',
-        desc: 'Launch a fully featured e-commerce catalog natively integrated into your messaging flows.'
+        title: 'Open your own online store',
+        desc: 'Sell under your own brand and domain, take payments by UPI or card, and manage products, orders, stock and invoices in one place. No coding needed.'
     },
     'Integrations & API': {
         icon: Cpu,
