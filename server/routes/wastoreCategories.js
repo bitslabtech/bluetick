@@ -15,6 +15,7 @@
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const auth = require('../middleware/auth');
+const { requireStoreAccess } = require('../middleware/storeAccess');
 const edits = require('../services/storeCategoryEdits');
 
 const router = express.Router({ mergeParams: true });
@@ -53,10 +54,10 @@ const handle = (fn) => async (req, res) => {
     }
 };
 
-router.get('/', checkIds, auth, handle((req) => edits.readCategories(req.params.storeId, req.user.id)));
-router.post('/', checkIds, auth, editLimiter, handle((req) => edits.createCategory(req.params.storeId, req.user.id, req.body || {})));
-router.put('/order', checkIds, auth, editLimiter, handle((req) => edits.reorderCategories(req.params.storeId, req.user.id, req.body || {})));
-router.patch('/:categoryId', checkIds, auth, editLimiter, handle((req) => edits.updateCategory(req.params.storeId, req.user.id, req.params.categoryId, req.body || {})));
-router.delete('/:categoryId', checkIds, auth, editLimiter, handle((req) => edits.deleteCategory(req.params.storeId, req.user.id, req.params.categoryId)));
+router.get('/', checkIds, auth, requireStoreAccess, handle((req) => edits.readCategories(req.params.storeId, req.user.id)));
+router.post('/', checkIds, auth, requireStoreAccess, editLimiter, handle((req) => edits.createCategory(req.params.storeId, req.user.id, req.body || {})));
+router.put('/order', checkIds, auth, requireStoreAccess, editLimiter, handle((req) => edits.reorderCategories(req.params.storeId, req.user.id, req.body || {})));
+router.patch('/:categoryId', checkIds, auth, requireStoreAccess, editLimiter, handle((req) => edits.updateCategory(req.params.storeId, req.user.id, req.params.categoryId, req.body || {})));
+router.delete('/:categoryId', checkIds, auth, requireStoreAccess, editLimiter, handle((req) => edits.deleteCategory(req.params.storeId, req.user.id, req.params.categoryId)));
 
 module.exports = router;

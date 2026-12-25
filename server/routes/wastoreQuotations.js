@@ -10,6 +10,7 @@ const express = require('express');
 const { Op } = require('sequelize');
 const { sequelize } = require('../config/database');
 const auth = require('../middleware/auth');
+const { canUseStore, NO_ACCESS } = require('../middleware/storeAccess');
 const WaStore = require('../models/WaStore');
 const WaQuotation = require('../models/WaQuotation');
 const { calculateQuotation } = require('../utils/quotationTotals');
@@ -241,10 +242,7 @@ router.use(auth);
 router.use(async (req, res, next) => {
     try {
         const u = req.user;
-        const isCustomMember = u.parentUserId && u.teamRole === 'custom' && !u.isAdmin;
-        if (isCustomMember && !(u.teamPermissions || []).includes('menu_wastore')) {
-            return res.status(403).json({ error: 'You do not have access to the Online store.' });
-        }
+        if (!canUseStore(u)) return res.status(403).json(NO_ACCESS);
         const { storeId } = req.params;
         if (!UUID_RE.test(storeId || '')) return res.status(404).json({ error: 'Store not found' });
         // req.user.id is the workspace owner for team members (see middleware/auth.js).

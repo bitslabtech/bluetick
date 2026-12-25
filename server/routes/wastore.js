@@ -13,6 +13,7 @@ const Settings = require('../models/Settings');
 const SystemNotification = require('../models/SystemNotification');
 const StoreCustomer = require('../models/StoreCustomer');
 const auth = require('../middleware/auth');
+const { canUseStore, requireStoreAccess } = require('../middleware/storeAccess');
 const axios = require('axios');
 const storageProvider = require('../utils/storageProvider');
 const slugDomainCache = require('../utils/slugDomainCache'); // audit #36 — invalidate store redirect cache on domain change
@@ -866,6 +867,9 @@ async function dispatchInAppNotifications(store, storeUser, order, validatedCust
         } catch (socketErr) {
             console.warn('[InAppNotif] Socket emit failed (non-fatal):', socketErr.message);
         }
+
+        // 4. Phone push (mobile app) — best-effort, never throws
+        await require('../services/storeOrderPush').pushNewOrder(store, order);
     } catch (notifErr) {
         console.error('[InAppNotif] Error creating notifications:', notifErr);
     }
@@ -1041,7 +1045,7 @@ async function sendOwnerOrderAlert(store, user, order) {
 }
 
 // POST /api/wastore/:storeId/orders/pos — Create Offline POS Order & Send Invoice
-router.post('/:storeId/orders/pos', auth, async (req, res) => {
+router.post('/:storeId/orders/pos', auth, requireStoreAccess, async (req, res) => {
     try {
         // #25 — Added coupon/discount fields to POS orders
         const { customerName, customerPhone, items, subtotal, taxAmount, total, taxRate, taxName, sendInvoice,
@@ -1422,6 +1426,14 @@ router.post('/public/:slug/validate-coupon', async (req, res) => {
 // PROTECTED USER ROUTES
 // ==========================================
 router.use(auth);
+
+// Team members without Online store access (custom role, no menu_wastore) are stopped here.
+// The web sidebar polls the unread count for everyone, so that one answers zeros instead of 403.
+router.use((req, res, next) => {
+    if (canUseStore(req.user)) return next();
+    if (req.method === 'GET' && req.path === '/unread-count') return res.json({ orders: 0, customers: 0, abandonedCarts: 0, total: 0 });
+    return requireStoreAccess(req, res, next);
+});
 
 // POST /api/wastore/ai-description — Generate AI product description
 router.post('/ai-description', async (req, res) => {
@@ -2648,15 +2660,59 @@ router.get('/:storeId/products', auth, async (req, res) => {
         const store = await WaStore.findOne({ where: { id: req.params.storeId, userId: req.user.id }});
         if (!store) return res.status(404).json({ error: 'Store not found' });
 
-        const products = await WaProduct.findAll({
-            where: { storeId: req.params.storeId },
-            order: [['createdAt', 'DESC']]
-        });
         // The category and subCategories names on each product: from its row's id, not the
         // stored name (database plan, step 2 of retiring the old category name fields)
         const idx = await loadCategoryIndex(store);
-        res.json(idx ? products.map((p) => projectProductCategories(p.toJSON(), idx)) : products);
+        const withNames = (products) => (idx ? products.map((p) => projectProductCategories(p.toJSON(), idx)) : products);
+
+        // No paging params: the full list as a bare array (what the web expects).
+        // With any of ?page&limit&search&category: one page as { products, total, page, totalPages, limit }.
+        const q = req.query;
+        const paged = ['page', 'limit', 'search', 'category'].some((k) => q[k] !== undefined);
+        if (!paged) {
+            const products = await WaProduct.findAll({
+                where: { storeId: req.params.storeId },
+                order: [['createdAt', 'DESC']]
+            });
+            return res.json(withNames(products));
+        }
+
+        const page   = Math.max(1, parseInt(q.page) || 1);
+        const limit  = Math.min(200, Math.max(1, parseInt(q.limit) || 50)); // default 50, cap 200
+        const where  = { storeId: req.params.storeId };
+        const empty  = () => res.json({ products: [], total: 0, page, totalPages: 0, limit });
+        const search = typeof q.search === 'string' ? q.search.trim() : '';
+        if (search) {
+            // Products link to categories by id only (the name columns are gone): match the
+            // product name, or a category whose name contains the text.
+            const like = `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+            const text = search.toLowerCase();
+            const catIds = idx ? idx.rows.filter((r) => !r.parentId && String(r.name).toLowerCase().includes(text)).map((r) => r.id) : [];
+            where[Op.or] = [
+                { name: { [Op.like]: like } },
+                ...(catIds.length ? [{ categoryId: { [Op.in]: catIds } }] : []),
+            ];
+        }
+        if (typeof q.category === 'string' && q.category) {
+            // 'Uncategorized' matches products with no category, the same label the web shows.
+            if (q.category === 'Uncategorized') {
+                where.categoryId = null;
+            } else {
+                const cat = idx && idx.find(q.category);
+                if (!cat) return empty();
+                where.categoryId = cat.id;
+            }
+        }
+
+        const { count, rows: products } = await WaProduct.findAndCountAll({
+            where,
+            order: [['createdAt', 'DESC']],
+            limit,
+            offset: (page - 1) * limit
+        });
+        res.json({ products: withNames(products), total: count, page, totalPages: Math.ceil(count / limit), limit });
     } catch (error) {
+        console.error('Fetch products error:', error);
         res.status(500).json({ error: 'Failed to fetch products' });
     }
 });
