@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { Package, CheckCircle, Zap, Star, ShieldCheck, ShoppingCart, Settings, Tag, LayoutGrid, Layers, Search, List } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { Link } from 'react-router-dom';
+import { addonManagePath } from '../utils/addonRoutes';
 import TopHeader from '../components/TopHeader';
 
 const getCurrencySymbol = (c) => ({ USD: '$', INR: '₹', EUR: '€', GBP: '£', AUD: 'A$', SGD: 'S$' }[c] || c || '₹');
@@ -245,11 +246,11 @@ const Marketplace = () => {
 
                                         {owned ? (
                                             <Link
-                                                to={`/addons/${addon.module_key}`}
+                                                to={addonManagePath(addon.module_key) || `/marketplace/${addon.slug || addon.id}`}
                                                 className="flex-shrink-0 px-3 py-2 bg-gray-200/60 hover:bg-gray-300/60 dark:bg-gray-700 hover:dark:bg-gray-600 text-gray-700 dark:text-gray-200 text-xs font-bold rounded-xl flex justify-center items-center gap-1.5 transition-colors"
                                             >
                                                 <Settings className="w-3.5 h-3.5" />
-                                                <span className={isMobileGridView ? 'hidden sm:inline' : 'inline'}>Manage</span>
+                                                <span className={isMobileGridView ? 'hidden sm:inline' : 'inline'}>{addonManagePath(addon.module_key) ? 'Manage' : 'Details'}</span>
                                             </Link>
                                         ) : (
                                             <Link

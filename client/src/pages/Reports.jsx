@@ -9,7 +9,7 @@ import {
     Calendar, Download, ChevronDown, Send, CheckCircle2, Eye, AlertCircle,
     BarChart3, X, Loader2, Search, Check, Menu, TrendingUp, TrendingDown,
     Clock, Users, FileText, Target, Zap, Activity, Award, Filter,
-    Sparkles, Megaphone, GitMerge, MousePointerClick, DollarSign,
+    Sparkles, Megaphone, GitMerge, MousePointerClick, IndianRupee,
     Play, Pause, ArrowRight, Bot, Hash, Layers, BarChart2
 } from 'lucide-react';
 import {
@@ -428,7 +428,12 @@ const MetaAdsTab = ({ ads, onCreate }) => {
     );
 
     const fmtNum = (n) => n !== null && n !== undefined ? Number(n).toLocaleString() : '—';
-    const fmtCurrency = (n) => n !== null && n !== undefined ? `$${Number(n).toFixed(2)}` : '—';
+    // Ad money is in rupees, as on the Ads Command Center and campaign pages
+    const fmtCurrency = (n) => n !== null && n !== undefined && n !== '' ? `₹${Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—';
+    const fmtBudget = (ad) => {
+        if (ad.budgetType === 'lifetime' && ad.lifetimeBudget) return `${fmtCurrency(ad.lifetimeBudget)} fixed`;
+        return ad.dailyBudget !== null && ad.dailyBudget !== undefined && ad.dailyBudget !== '' ? `${fmtCurrency(ad.dailyBudget)} / day` : '—';
+    };
 
     return (
         <div className="space-y-6">
@@ -441,7 +446,7 @@ const MetaAdsTab = ({ ads, onCreate }) => {
                     icon: MousePointerClick, label: 'Total Clicks', value: fmtNum(summary.totalClicks), color: 'emerald',
                     bgClass: 'bg-emerald-50 dark:bg-emerald-500/10', iconClass: 'text-emerald-500'
                 }, {
-                    icon: DollarSign, label: 'Total Spend', value: fmtCurrency(summary.totalSpend), color: 'rose',
+                    icon: IndianRupee, label: 'Total Spend', value: fmtCurrency(summary.totalSpend), color: 'rose',
                     bgClass: 'bg-rose-50 dark:bg-rose-500/10', iconClass: 'text-rose-500'
                 }, {
                     icon: Target, label: 'Avg CTR', value: summary.avgCtr ? `${summary.avgCtr}%` : '—', color: 'amber',
@@ -477,7 +482,7 @@ const MetaAdsTab = ({ ads, onCreate }) => {
                             <tr>
                                 <th className="px-5 py-3">Campaign Name</th>
                                 <th className="px-4 py-3">Status</th>
-                                <th className="px-4 py-3 text-right">Budget/day</th>
+                                <th className="px-4 py-3 text-right">Budget</th>
                                 <th className="px-4 py-3 text-right">Impressions</th>
                                 <th className="px-4 py-3 text-right">Reach</th>
                                 <th className="px-4 py-3 text-right">Clicks</th>
@@ -507,7 +512,7 @@ const MetaAdsTab = ({ ads, onCreate }) => {
                                             {ad.status}
                                         </span>
                                     </td>
-                                    <td className="px-4 py-4 text-right text-slate-600 dark:text-slate-300">${ad.dailyBudget}</td>
+                                    <td className="px-4 py-4 text-right text-slate-600 dark:text-slate-300 whitespace-nowrap">{fmtBudget(ad)}</td>
                                     <td className="px-4 py-4 text-right text-slate-700 dark:text-slate-200 font-medium">{fmtNum(ad.impressions)}</td>
                                     <td className="px-4 py-4 text-right text-slate-700 dark:text-slate-200 font-medium">{fmtNum(ad.reach)}</td>
                                     <td className="px-4 py-4 text-right text-slate-700 dark:text-slate-200 font-medium">{fmtNum(ad.clicks)}</td>
@@ -851,9 +856,11 @@ const Reports = () => {
         } else if (activeTab === 'meta-ads' && metaAds?.campaigns) {
             filename = `meta_ads_report_${timeRange}.csv`;
             rows = [
-                ['Campaign', 'Status', 'Budget/Day', 'Impressions', 'Reach', 'Clicks', 'Spend', 'CTR %', 'CPC'],
+                ['Campaign', 'Status', 'Budget/Day (INR)', 'Fixed Budget (INR)', 'Impressions', 'Reach', 'Clicks', 'Spend (INR)', 'CTR %', 'CPC (INR)'],
                 ...metaAds.campaigns.map(a => [
-                    a.campaignName, a.status, a.dailyBudget,
+                    a.campaignName, a.status,
+                    a.budgetType === 'lifetime' ? '' : (a.dailyBudget ?? ''),
+                    a.budgetType === 'lifetime' ? (a.lifetimeBudget ?? '') : '',
                     a.impressions ?? '', a.reach ?? '', a.clicks ?? '',
                     a.spend ?? '', a.ctr ?? '', a.cpc ?? ''
                 ])

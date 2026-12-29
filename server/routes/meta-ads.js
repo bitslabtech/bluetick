@@ -523,6 +523,9 @@ router.get('/insights', async (req, res) => {
                 campaignName:    plain.campaignName,
                 objective:       plain.objective,
                 dailyBudget:     plain.dailyBudget,
+                // Fixed (lifetime) budget campaigns have no daily budget: Reports shows the fixed amount instead
+                budgetType:      plain.creatives?.budgetType || 'daily',
+                lifetimeBudget:  plain.creatives?.lifetimeBudget ?? null,
                 status:          plain.status,
                 metaCampaignId:  plain.metaCampaignId,
                 createdAt:       plain.createdAt,

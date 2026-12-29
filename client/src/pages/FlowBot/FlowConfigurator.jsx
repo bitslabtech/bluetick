@@ -34,7 +34,7 @@ const FlowConfigurator = ({ node, updateNodeData, onClose, onDelete }) => {
         if (node.type === 'templateNode') fetchTemplates();
         if (node.type === 'customFieldNode') fetchCustomFields();
         if (node.type === 'jumpNode') fetchFlows();
-        if (node.type === 'handoffNode' || node.type === 'aiNode') fetchTeamMembers();
+        if (node.type === 'handoffNode' || node.type === 'aiNode' || node.type === 'notifyNode') fetchTeamMembers();
     }, [node.id, node.type]);
 
     const fetchTeamMembers = async () => {
@@ -612,19 +612,44 @@ const FlowConfigurator = ({ node, updateNodeData, onClose, onDelete }) => {
                     </div>
                 );
 
-            case 'notifyNode':
+            case 'notifyNode': {
+                // Alerts the account's own team only: see server/services/flowNotify.js.
+                // recipientIds empty = the whole team. `recipient` = typed emails from blocks made before this list.
+                const chosen = Array.isArray(localData.recipientIds) ? localData.recipientIds : [];
+                const legacy = !chosen.length && localData.recipient && String(localData.recipient).trim().toLowerCase() !== 'all users'
+                    ? String(localData.recipient) : '';
+                const setChosen = (ids) => handleChanges({
+                    recipientIds: ids,
+                    recipientNames: teamMembers.filter(t => ids.includes(t.id)).map(t => t.name || t.email),
+                    recipient: '',
+                });
+                const toggleMember = (id) => setChosen(chosen.includes(id) ? chosen.filter(x => x !== id) : [...chosen, id]);
                 return (
                     <div className="space-y-4">
                         <div>
-                            <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Recipient Email(s)</label>
-                            <input
-                                type="text"
-                                value={localData.recipient || ''}
-                                onChange={(e) => handleChange('recipient', e.target.value)}
-                                className="w-full px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
-                                placeholder="e.g. admin@company.com, sales@company.com"
-                            />
-                            <p className="text-[10px] text-slate-500 mt-1">Separate multiple emails with commas. Leave blank for "All Users".</p>
+                            <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Send To</label>
+                            <div className="border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800 max-h-56 overflow-y-auto">
+                                <label className="flex items-center gap-2 px-3 py-2 text-sm cursor-pointer text-slate-800 dark:text-slate-200">
+                                    <input type="checkbox" checked={!chosen.length && !legacy} onChange={() => setChosen([])} className="rounded border-slate-300 text-indigo-600" />
+                                    <span className="font-medium">Whole team</span>
+                                </label>
+                                {isLoadingTeam && <p className="px-3 py-2 text-xs text-slate-500">Loading team…</p>}
+                                {teamMembers.map(member => (
+                                    <label key={member.id} className="flex items-center gap-2 px-3 py-2 text-sm cursor-pointer text-slate-800 dark:text-slate-200">
+                                        <input type="checkbox" checked={chosen.includes(member.id)} onChange={() => toggleMember(member.id)} className="rounded border-slate-300 text-indigo-600" />
+                                        <span className="min-w-0">
+                                            <span className="block truncate">{member.name || member.email}</span>
+                                            <span className="block truncate text-[10px] text-slate-500">{member.email}</span>
+                                        </span>
+                                    </label>
+                                ))}
+                            </div>
+                            <p className="text-[10px] text-slate-500 mt-1">Each person gets a notification in OneDash (the bell) and on the OneDash mobile app. When Email SMTP is set up in Settings, they also get an email.</p>
+                            {legacy && (
+                                <p className="text-[10px] text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1.5 mt-2">
+                                    This block was set up with typed emails ({legacy}). Only the ones that belong to your team get the alert. Pick team members above to replace them.
+                                </p>
+                            )}
                         </div>
                         <div>
                             <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Subject / Title</label>
@@ -649,6 +674,7 @@ const FlowConfigurator = ({ node, updateNodeData, onClose, onDelete }) => {
                         </div>
                     </div>
                 );
+            }
 
             case 'listNode': {
                 const sections = localData.sections || [{ rows: [] }];

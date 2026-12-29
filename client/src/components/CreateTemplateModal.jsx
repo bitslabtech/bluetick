@@ -682,10 +682,11 @@ const CreateTemplateModal = ({ isOpen, onClose, onSuccess, showToast, initialDra
                 </div>
 
                 {/* Content Area */}
-                <div className="flex-1 overflow-hidden flex flex-col md:flex-row bg-slate-50 dark:bg-background-dark/30">
+                {/* Phones: one scrolling column (form, then the preview below it); wider screens: two side-by-side panes */}
+                <div className="flex-1 min-h-0 overflow-y-auto md:overflow-hidden flex flex-col md:flex-row bg-slate-50 dark:bg-background-dark/30">
 
                     {/* Left/Middle Pane (Configuration) */}
-                    <div className="flex-1 h-full overflow-y-auto custom-scrollbar p-5 md:p-6 lg:p-8">
+                    <div className="md:flex-1 md:h-full md:overflow-y-auto custom-scrollbar p-5 md:p-6 lg:p-8">
                         {step === 1 && (
                             <div className="max-w-5xl mx-auto space-y-6">
                                 <div className="text-center mb-8">
@@ -1582,7 +1583,7 @@ const CreateTemplateModal = ({ isOpen, onClose, onSuccess, showToast, initialDra
 
                     {/* Right Pane (Live Preview) - Sticky */}
                     {step === 2 && (
-                        <div className="w-full md:w-[340px] lg:w-[380px] max-w-full shrink-0 border-l border-slate-200 dark:border-white/5 bg-slate-100 dark:bg-[#111B21] flex flex-col items-center py-6 px-4 h-full overflow-y-auto">
+                        <div className="w-full md:w-[340px] lg:w-[380px] max-w-full shrink-0 border-t md:border-t-0 md:border-l border-slate-200 dark:border-white/5 bg-slate-100 dark:bg-[#111B21] flex flex-col items-center py-6 px-4 md:h-full md:overflow-y-auto">
                             <h3 className="text-sm font-bold text-slate-500 dark:text-text-secondary uppercase tracking-wider mb-6 flex items-center gap-2">
                                 Live Preview
                             </h3>

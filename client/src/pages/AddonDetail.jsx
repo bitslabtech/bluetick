@@ -6,6 +6,7 @@ import { CheckCircle, Zap, ShieldCheck, ArrowLeft, Settings, ShoppingCart, Tag, 
 import { toast } from 'react-hot-toast';
 import { usePayment } from '../hooks/usePayment';
 import { formatDate } from '../utils/dateFormat';
+import { addonManagePath } from '../utils/addonRoutes';
 
 const getCurrencySymbol = (c) => ({ USD: '$', INR: '₹', EUR: '€', GBP: '£', AUD: 'A$', SGD: 'S$' }[c] || c || '₹');
 // The exact price charged (no rounding down): 499 -> "499", 499.5 -> "499.50"
@@ -92,6 +93,7 @@ const AddonDetail = () => {
 
     const priceLabel = addon.price > 0 ? `${getCurrencySymbol(addon.currency)}${fmtPrice(addon.price)}` : 'Free';
     const fromPlan = userAddon?.source === 'plan';
+    const managePath = addonManagePath(addon.module_key); // null: no page of its own, so no Manage link
     // Renewal opens in the last 14 days of a bought period (the server enforces the same rule)
     const canRenewEarly = owned && !fromPlan && !!userAddon?.renewFrom && new Date(userAddon.renewFrom) <= new Date();
 
@@ -278,12 +280,18 @@ const AddonDetail = () => {
                             <div className="pt-2 hidden md:block">
                                 {owned ? (
                                     <div className="space-y-4">
-                                        <Link
-                                            to={`/addons/${addon.module_key}`}
-                                            className="w-full py-4 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white text-base font-bold rounded-xl flex justify-center items-center gap-2 transition-all shadow-lg hover:shadow-indigo-500/25 hover:-translate-y-0.5"
-                                        >
-                                            <Settings className="w-5 h-5" /> Manage This Module
-                                        </Link>
+                                        {managePath ? (
+                                            <Link
+                                                to={managePath}
+                                                className="w-full py-4 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white text-base font-bold rounded-xl flex justify-center items-center gap-2 transition-all shadow-lg hover:shadow-indigo-500/25 hover:-translate-y-0.5"
+                                            >
+                                                <Settings className="w-5 h-5" /> Manage This Module
+                                            </Link>
+                                        ) : (
+                                            <div className="w-full py-4 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 text-base font-bold rounded-xl flex justify-center items-center gap-2">
+                                                <CheckCircle className="w-5 h-5" /> Installed & Active
+                                            </div>
+                                        )}
                                         {fromPlan ? (
                                             <p className="text-center text-xs font-medium text-gray-500 dark:text-gray-400">Included in your plan{userAddon?.currentPeriodEnd ? ` until ${formatDate(userAddon.currentPeriodEnd)}` : ''}.</p>
                                         ) : canRenewEarly ? (
@@ -390,9 +398,13 @@ const AddonDetail = () => {
                         >
                             {purchasing ? <Loader2 className="w-4 h-4 animate-spin" /> : <><Zap className="w-4 h-4" /> Renew now</>}
                         </button>
+                    ) : owned && !managePath ? (
+                        <div className="w-full py-3.5 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 text-sm font-bold rounded-xl flex justify-center items-center gap-2">
+                            <CheckCircle className="w-4 h-4" /> Installed & Active
+                        </div>
                     ) : owned ? (
                         <Link
-                            to={`/addons/${addon.module_key}`}
+                            to={managePath}
                             className="w-full py-3.5 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white text-sm font-bold rounded-xl flex justify-center items-center gap-2 shadow-lg shadow-indigo-500/25 transition-all"
                         >
                             <Settings className="w-4 h-4" /> Manage Addon

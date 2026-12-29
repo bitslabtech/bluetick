@@ -942,7 +942,7 @@ const navigate = useNavigate();
         if (file.size > 4 * 1024 * 1024) return toast.error('Image must be under 4MB.');
         const reader = new FileReader();
         reader.onload = (ev) => {
-            const img = new Image();
+            const img = new window.Image(); // the lucide `Image` icon import shadows the browser Image
             img.onload = () => {
                 if (img.width < 600 || img.height < 600) {
                     return toast.error('Image dimensions must be at least 600x600 pixels (Meta requirement).');
@@ -962,7 +962,7 @@ const navigate = useNavigate();
         if (file.size > 4 * 1024 * 1024) return toast.error('Image must be under 4MB.');
         const reader = new FileReader();
         reader.onload = (ev) => {
-            const img = new Image();
+            const img = new window.Image(); // the lucide `Image` icon import shadows the browser Image
             img.onload = () => {
                 if (img.width < 600 || img.height < 600) {
                     return toast.error('Image dimensions must be at least 600x600 pixels (Meta requirement).');

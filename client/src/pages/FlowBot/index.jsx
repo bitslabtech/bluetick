@@ -197,7 +197,7 @@ const FlowBotBuilder = () => {
         if (type === 'actionNode') newNodeData = { action: 'Add Tag / Set Variable' };
         if (type === 'customFieldNode') newNodeData = { field: '', action: 'SET', value: '' };
         if (type === 'webhookNode') newNodeData = { url: '', method: 'GET', headers: '{}', body: '{}' };
-        if (type === 'notifyNode') newNodeData = { emails: '', message: 'Hot lead waiting in WhatsApp!' };
+        if (type === 'notifyNode') newNodeData = { recipientIds: [], message: 'Hot lead waiting in WhatsApp!' };
         if (type === 'paymentNode') newNodeData = { itemName: 'Product', amount: '10.00', currency: 'INR' };
         if (type === 'aiNode') newNodeData = { prompt: 'You are a helpful assistant. Reply concisely.' };
         if (type === 'handoffNode') newNodeData = { message: 'Pause bot & assign to agent' };
@@ -266,7 +266,7 @@ const FlowBotBuilder = () => {
             if (type === 'actionNode') newNodeData = { action: 'Add Tag / Set Variable' };
             if (type === 'customFieldNode') newNodeData = { field: '', action: 'SET', value: '' };
             if (type === 'webhookNode') newNodeData = { url: '', method: 'GET', headers: '{}', body: '{}' };
-            if (type === 'notifyNode') newNodeData = { emails: '', message: 'Hot lead waiting in WhatsApp!' };
+            if (type === 'notifyNode') newNodeData = { recipientIds: [], message: 'Hot lead waiting in WhatsApp!' };
             if (type === 'paymentNode') newNodeData = { itemName: 'Product', amount: '10.00', currency: 'INR' };
             if (type === 'aiNode') newNodeData = { prompt: 'You are a helpful assistant. Reply concisely.' };
             if (type === 'handoffNode') newNodeData = { message: 'Pause bot & assign to agent' };

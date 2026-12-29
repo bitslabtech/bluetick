@@ -250,9 +250,17 @@ const CustomFieldNode = ({ data }) => (
     </BaseNode>
 );
 
+const notifyTo = (data) => {
+    if (Array.isArray(data.recipientIds) && data.recipientIds.length) {
+        return (data.recipientNames && data.recipientNames.length ? data.recipientNames.join(', ') : `${data.recipientIds.length} team member(s)`);
+    }
+    const typed = String(data.recipient || '').trim();
+    return typed && typed.toLowerCase() !== 'all users' ? typed : 'Whole team';
+};
+
 const NotifyNode = ({ data }) => (
-    <BaseNode data={data} title="Notify Team" icon="🔔" color="red" tooltip="Sends an internal email or dashboard notification to your team.">
-        <p className="text-xs text-slate-500 font-medium whitespace-nowrap overflow-hidden text-overflow-ellipsis">To: {data.emails || 'admin@example.com'}</p>
+    <BaseNode data={data} title="Notify Team" icon="🔔" color="red" tooltip="Alerts your team in OneDash and on the mobile app, and by email when Email SMTP is set up.">
+        <p className="text-xs text-slate-500 font-medium whitespace-nowrap overflow-hidden text-ellipsis max-w-[220px]">To: {notifyTo(data)}</p>
     </BaseNode>
 );
 
@@ -406,7 +414,8 @@ const FlowCanvas = ({ nodes, edges, setNodes, setEdges, onInit, onDrop, onDragOv
             elementsSelectable={!isLocked}
         >
             <Background color="#94a3b8" gap={20} size={1.5} />
-            <MiniMap 
+            {/* On phones the minimap covers much of the board: desktop only */}
+            {!isMobile && <MiniMap 
                 position="bottom-right"
                 style={{ bottom: 0, right: 0, margin: 0 }}
                 nodeStrokeColor="#cbd5e1"
@@ -421,7 +430,7 @@ const FlowCanvas = ({ nodes, edges, setNodes, setEdges, onInit, onDrop, onDragOv
                 }}
                 maskColor="rgba(15, 23, 42, 0.1)"
                 className="bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 shadow-md !m-0"
-            />
+            />}
         </ReactFlow>
     );
 };

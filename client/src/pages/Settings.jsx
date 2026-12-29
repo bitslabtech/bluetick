@@ -4,7 +4,7 @@ import axios from 'axios';
 import { useLocation } from 'react-router-dom';
 import {
     Save, Monitor, Moon, Sun, Globe, Clock, Calendar,
-    Layout, Type, Palette, Image as ImageIcon, Check, RefreshCw,
+    Layout, Type, Palette, Check, RefreshCw,
     Bell, Mail, MessageCircle, UserPlus, CreditCard, AlertTriangle, BarChart, Zap,
     Server, Smartphone, Send, Terminal, Shield, Key, Search, User, Sparkles,
     FileText, Download, CheckCircle2, TrendingUp, Menu, Users, Database, HardDrive, Cloud, ServerCog, Globe2, Loader2, Link2, EyeOff, Eye, Settings2, ArrowRight, ListOrdered, ShieldAlert, Banknote
@@ -1287,9 +1287,7 @@ const Settings = () => {
                                                 <div className="w-24 h-24 rounded-full bg-indigo-500 flex items-center justify-center text-white text-3xl font-bold border-4 border-slate-100 dark:border-surface-dark shadow-lg overflow-hidden">
                                                     {user?.name?.[0]}
                                                 </div>
-                                                <button className="absolute bottom-0 right-0 p-2 bg-white dark:bg-slate-700 rounded-full shadow-md border border-slate-200 dark:border-white/10 text-slate-500 hover:text-indigo-600 dark:text-slate-300 transition-colors">
-                                                    <ImageIcon className="w-4 h-4" />
-                                                </button>
+                                                {/* No photo button: accounts have no profile photo to upload (the old button did nothing) */}
                                             </div>
                                             <div className="text-center md:text-left">
                                                 <h2 className="text-2xl font-bold text-slate-900 dark:text-white">{user?.name}</h2>

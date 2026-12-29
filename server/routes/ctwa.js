@@ -301,7 +301,8 @@ router.get('/dashboard', async (req, res) => {
 
         // ── Step 1: Aggregate local CTWA leads from Contacts ──
         const { sequelize } = require('../config/database');
-        const [localLeads] = await sequelize.query(`
+        // QueryTypes.SELECT returns the rows themselves (not [rows, meta]): no destructuring
+        const localLeads = await sequelize.query(`
             SELECT 
                 "ctwaSource"->>'source_id' AS ad_id,
                 "ctwaSource"->>'headline' AS headline,

@@ -297,40 +297,16 @@ class FlowRunner {
             }
 
             case 'notifyNode': {
-                const recipientEmail = node.data?.recipient || 'All Users';
-                let subject = node.data?.subject || 'FlowBot Notification';
-                let messageStr = node.data?.message || 'A flow node was triggered.';
-
-                const state = await ContactFlowState.findOne({ where: { contactId } });
-                
-                // Interpolate variables
-                const replaceVars = (str) => {
-                    if (!str || !state || !state.variables) return str;
-                    return str.replace(/\{\{vars\.([a-zA-Z0-9_]+)\}\}/g, (match, varName) => {
-                        return state.variables[varName] !== undefined ? state.variables[varName] : match;
-                    });
-                };
-
-                subject = replaceVars(subject);
-                messageStr = replaceVars(messageStr);
-
-                const SystemNotification = require('../models/SystemNotification');
-                
+                // Alerts the account's own team only (bell + mobile push + email when Email SMTP is set);
+                // see services/flowNotify.js. Typed emails from older blocks only count when they are a team member's.
                 try {
-                    await SystemNotification.create({
-                        recipient: recipientEmail === 'All Users' ? null : recipientEmail,
-                        type: 'Info',
-                        title: subject,
-                        message: messageStr,
-                        target: recipientEmail === 'All Users' ? 'All Users' : `User: ${recipientEmail}`,
-                        status: 'Sent'
+                    const subject = await this.interpolate(node.data?.subject || 'FlowBot Notification', contactId);
+                    const message = await this.interpolate(node.data?.message || 'A flow node was triggered.', contactId);
+                    await require('./flowNotify').notifyTeam(this.userId, node.data || {}, {
+                        subject, message, conversationId: this.conversation?.id || null,
                     });
-                    
-                    // Emit socket to update UI instantly
-                    getIo().to(this.userId).emit('notification_update');
-                    console.log(`[FLOW RUNNER] Sent Team Notification: ${subject}`);
                 } catch (err) {
-                    console.error('[FLOW RUNNER] Failed to create System Notification:', err);
+                    console.error('[FLOW RUNNER] Notify Team failed:', err);
                 }
                 break;
             }
