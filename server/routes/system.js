@@ -783,8 +783,8 @@ router.post('/actions/:action', superAdmin, async (req, res) => {
                 });
 
                 const prompt = 
-                    `You are writing WhatsApp Business API message template bodies for a SaaS platform called Bluetick.\n` +
-                    `Bluetick is a WhatsApp marketing, CRM, and store automation tool used by businesses.\n` +
+                    `You are writing WhatsApp Business API message template bodies for a SaaS platform called OneDash.\n` +
+                    `OneDash is a WhatsApp marketing, CRM, and store automation tool used by businesses.\n` +
                     `You need to generate templates for ${events.length} different admin notification events.\n\n` +
                     `Here is the list of events and their required variables:\n` +
                     `${eventListStr}\n\n` +
@@ -792,7 +792,8 @@ router.post('/actions/:action', superAdmin, async (req, res) => {
                     `1. Use EXACTLY the variable placeholders requested (e.g. {{1}}, {{2}}). Do not add extras, do not skip any.\n` +
                     `2. Output ONLY the raw message body text for each event. No markdown, no buttons, no explanations.\n` +
                     `3. Start each template with one relevant emoji.\n` +
-                    `4. Write in a professional, concise tone. Max 200 characters per template.\n\n` +
+                    `4. Write in a professional, concise tone. Max 200 characters per template.\n` +
+                    `5. Never start or end a body with a variable, and never put two variables side by side (Meta rejects these).\n\n` +
                     `OUTPUT FORMAT:\n` +
                     `You MUST return your response as a valid JSON array of objects. Do NOT wrap it in markdown code blocks like \`\`\`json. Return ONLY the raw JSON array. Example format:\n` +
                     `[\n` +
@@ -809,7 +810,10 @@ router.post('/actions/:action', superAdmin, async (req, res) => {
                 while (attempts < maxAttempts) {
                     attempts++;
                     try {
-                        const result = await runAi(config, null, prompt, { temperature: 0.2, maxOutputTokens: 2000 });
+                        const result = await runAi(config, null, prompt, { temperature: 0.2, maxOutputTokens: 4096 }, {
+                            thinking: 'low', label: 'admin_templates_batch',
+                            jsonSchema: { type: 'array', items: { type: 'object', properties: { eventKey: { type: 'string' }, body: { type: 'string' } }, required: ['eventKey', 'body'] } },
+                        });
                         aiText = result.text.trim();
                         
                         // Clean up potential markdown formatting if AI still added it
@@ -897,8 +901,8 @@ router.post('/actions/:action', superAdmin, async (req, res) => {
 
                 // Rich, contextual prompt with example to anchor the AI
                 const prompt =
-                    `You are writing a WhatsApp Business API message template body for a SaaS platform called Bluetick.\n` +
-                    `Bluetick is a WhatsApp marketing, CRM, and store automation tool used by businesses.\n` +
+                    `You are writing a WhatsApp Business API message template body for a SaaS platform called OneDash.\n` +
+                    `OneDash is a WhatsApp marketing, CRM, and store automation tool used by businesses.\n` +
                     `This specific template is an admin notification sent to the platform's super-admin.\n\n` +
                     `EVENT THIS TEMPLATE IS FOR: "${eventDescription}"\n\n` +
                     `VARIABLES (${varCount} total — use ALL of them, in order, EXACTLY ONCE each):\n${varList}\n\n` +
@@ -908,7 +912,8 @@ router.post('/actions/:action', superAdmin, async (req, res) => {
                     `3. Do NOT add extra variables beyond what is listed. Do NOT skip any listed variable.\n` +
                     `4. Output ONLY the raw message body text. No explanation, no quotes, no markdown, no buttons.\n` +
                     `5. Start with one relevant emoji.\n` +
-                    `6. Write in a professional, concise tone relevant to the event. Max 200 characters.\n\n` +
+                    `6. Write in a professional, concise tone relevant to the event. Max 200 characters.\n` +
+                    `7. Never start or end the body with a variable, and never put two variables side by side.\n\n` +
                     `GOOD EXAMPLE (event: "user signs up", variables: {{1}}=name, {{2}}=plan):\n` +
                     `👤 New signup: {{1}} has registered and selected the {{2}} plan.\n\n` +
                     `BAD EXAMPLE (wrong — invented extra variable {{3}} not in the list):\n` +
@@ -928,7 +933,7 @@ router.post('/actions/:action', superAdmin, async (req, res) => {
 
                 while (attempts < maxAttempts) {
                     attempts++;
-                    const result = await runAi(config, null, prompt, { temperature: 0.1, maxOutputTokens: 300 });
+                    const result = await runAi(config, null, prompt, { temperature: 0.1, maxOutputTokens: 1024 }, { thinking: 'minimal', label: 'admin_template' });
                     aiText = result.text.trim();
                     aiModelUsed = result.modelUsed;
 

@@ -572,7 +572,11 @@ export default function WaProductList() {
         try {
             const res = await axios.post(`${import.meta.env.VITE_API_URL}/api/wastore/ai-description`, {
                 productName: form.name,
-                keywords: aiKeywords
+                keywords: aiKeywords,
+                storeId,
+                category: form.category,
+                price: form.salePrice || form.regularPrice,
+                details: form.description
             });
             setForm(f => ({ ...f, description: res.data.description }));
             toast.success(`Generated! (${res.data.tokensDeducted} tokens used)`);
@@ -604,7 +608,9 @@ export default function WaProductList() {
                 productName: form.name,
                 description: form.description,
                 category: form.category,
-                price: form.regularPrice
+                price: form.salePrice || form.regularPrice,
+                storeId,
+                productId: editingProduct?.id
             });
 
             setForm(f => ({

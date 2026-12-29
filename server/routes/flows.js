@@ -181,46 +181,22 @@ router.post('/generate-ai', auth, async (req, res) => {
 
         const { runAi } = require('../utils/aiRunner');
 
-        const systemInstruction = `You are an expert conversational AI designer. Your task is to generate a fully connected WhatsApp chatbot flow (nodes and edges) based on the user's prompt.
-The output MUST be valid JSON strictly matching this schema:
-{
-  "nodes": [
-    { "id": "string", "type": "string", "position": { "x": number, "y": number }, "data": { ... } }
-  ],
-  "edges": [
-    { "id": "string", "source": "nodeId", "target": "nodeId", "sourceHandle": "string" }
-  ]
-}
+        const { tag, parseJsonLoose } = require('../utils/aiPrompts');
+        const { FLOW_SYSTEM_PROMPT, FLOW_SCHEMA, cleanFlowDraft } = require('../utils/aiFlowDraft');
 
-Available Node Types & their "data" schema:
-1. triggerNode: { isAny: boolean, keyword: string } (Always include exactly ONE triggerNode as the entry point)
-2. messageNode: { text: string }
-3. interactiveNode: { text: string, buttons: ["Btn1", "Btn2"] } (max 3 buttons. sourceHandle for edges MUST be "btn-0", "btn-1", "btn-2")
-4. listNode: { title: string, sections: [{ rows: ["Opt1", "Opt2"] }] } (sourceHandle MUST be "row-0", "row-1", etc.)
-5. mediaNode: { text: string }
-6. conditionNode: { variable: string, operator: string ("==", "!=", ">", "<"), value: string } (sourceHandles MUST be "true" or "false")
-7. inputTextNode: { text: string, variable: string }
-8. inputNumberNode: { text: string, variable: string }
-9. customFieldNode: { field: string, action: string ("SET"), value: string }
-10. handoffNode: {}
-11. endNode: {}
+        const { text: replyRaw } = await runAi(sysConfig, FLOW_SYSTEM_PROMPT, tag('request', String(prompt).slice(0, 3000)),
+            { temperature: 0.3, maxOutputTokens: 6144 }, { thinking: 'medium', jsonSchema: FLOW_SCHEMA, label: 'flow_builder' });
 
-Rules:
-- The flow MUST start with a triggerNode (e.g. id: "node-1", data: { isAny: true }).
-- Distribute nodes carefully on the canvas (x, y). Start at x: 250, y: 100 and increase y by 200 for each downstream node. For branches (if/else or buttons), spread them across x (e.g. x: 50, x: 450).
-- NEVER output markdown wrappers (\`\`\`json). Output raw JSON.
-- Ensure every edge has a valid "sourceHandle" if required by the node type (e.g., buttons, list, condition).
-- Be creative. Invent logical custom fields and variables if the prompt implies saving user data or branching.`;
-
-        const { text: replyRaw, modelUsed: flowModel } = await runAi(sysConfig, systemInstruction, prompt, { temperature: 0.7, maxOutputTokens: 4096, responseMimeType: 'application/json' });
-        console.log(`[Flows AI] build used model: ${flowModel}`);
-        
         let flowData;
         try {
-            flowData = JSON.parse(replyRaw);
+            // Node fields matched to what FlowRunner reads, links checked, nodes laid out (utils/aiFlowDraft.js)
+            const cleaned = cleanFlowDraft(parseJsonLoose(replyRaw));
+            if (cleaned.dropped.length) console.warn('[Flows AI] dropped from the draft:', cleaned.dropped.join(', '));
+            if (cleaned.nodes.length < 2) throw new Error('Draft has no steps');
+            flowData = { nodes: cleaned.nodes, edges: cleaned.edges };
         } catch(e) {
-            console.error("Failed to parse Gemini output:", replyRaw);
-            return res.status(500).json({ error: 'AI generated invalid structure.' });
+            console.error("Failed to use Gemini output:", e.message, replyRaw);
+            return res.status(500).json({ error: 'AI generated invalid structure. Please try again with more detail.' });
         }
 
         // Calculate Cost (fixed estimate since we use REST API, not SDK token counter)

@@ -478,8 +478,8 @@ export const advancedFeatures = [
         gradientIcon: 'from-purple-500 to-indigo-600',
         tagText: 'AI-Powered',
         title: 'Generative AI that Sells & Supports',
-        desc: 'Train your own GPT-powered bot on product knowledge, FAQs, pricing and policies. It answers, qualifies and converts leads — 24/7, autonomously.',
-        stats: ['GPT-4 Powered', 'Custom Training', 'Zero Hallucination'], preview: 'aibot', category: 'whatsapp'
+        desc: 'Train your own AI bot (Google Gemini) on product knowledge, FAQs, pricing and policies. It answers, qualifies and converts leads — 24/7, autonomously.',
+        stats: ['Google Gemini', 'Custom Training', 'Answers from Your Data'], preview: 'aibot', category: 'whatsapp'
     },
     {
         id: 'analytics_wa', label: 'WhatsApp Reports', icon: BarChart,
@@ -973,7 +973,7 @@ function FeaturePreview({ feature }) {
                     </motion.div>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-1.5">
-                    {[['🧠', 'GPT-4'], ['⚡', '< 1s reply'], ['🔒', 'No Halluc.']].map(([ic, lb]) => (
+                    {[['🧠', 'Gemini'], ['⚡', '24/7 replies'], ['🔒', 'Your data']].map(([ic, lb]) => (
                         <div key={lb} className="bg-white/60 rounded-lg p-1.5 text-center"><div className="text-base">{ic}</div><div className="text-[8px] font-bold text-slate-500">{lb}</div></div>
                     ))}
                 </div>

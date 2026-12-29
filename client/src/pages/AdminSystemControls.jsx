@@ -52,7 +52,7 @@ const AdminSystemControls = () => {
     const [versionSaving, setVersionSaving] = useState(false);
 
     // AI Model State
-    const [aiModel, setAiModel] = useState('gemini-2.5-flash');
+    const [aiModel, setAiModel] = useState('gemini-3.5-flash-lite');
     const [aiFallbackModel, setAiFallbackModel] = useState('gemini-2.5-flash-lite');
     const [aiRetryAttempts, setAiRetryAttempts] = useState(3);
     const [savingAiModel, setSavingAiModel] = useState(false);
@@ -85,7 +85,7 @@ const AdminSystemControls = () => {
             setLogs(diagRes.data.logs);
             setDynamicAiModels(modelsRes.data.models || []);
             // Load AI model settings from system config
-            setAiModel(configRes.data?.settings?.aiModel || 'gemini-2.5-flash');
+            setAiModel(configRes.data?.settings?.aiModel || 'gemini-3.5-flash-lite');
             setAiFallbackModel(configRes.data?.settings?.aiFallbackModel || 'gemini-2.5-flash-lite');
             setAiRetryAttempts(configRes.data?.settings?.aiRetryAttempts || 3);
 
@@ -258,7 +258,7 @@ const AdminSystemControls = () => {
         return { model: m, label, desc, color, border };
     }) : [
         { model: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite', desc: 'Loading/Fallback...', color: 'text-emerald-500', border: 'border-emerald-400' },
-        { model: 'gemini-2.5-flash',      label: 'Gemini 2.5 Flash',      desc: 'Loading/Fallback...', color: 'text-blue-500',    border: 'border-blue-400' }
+        { model: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite', desc: 'Loading/Fallback...', color: 'text-blue-500',    border: 'border-blue-400' }
     ];
 
     const saveAiModel = async (model) => {
@@ -267,7 +267,7 @@ const AdminSystemControls = () => {
             const newSettings = { ...config?.settings, aiModel: model };
             // Ensure fallback is not the same as new primary
             if (newSettings.aiFallbackModel === model) {
-                const others = (dynamicAiModels.length > 0 ? dynamicAiModels : ['gemini-2.5-flash-lite', 'gemini-2.5-flash']).filter(m => m !== model);
+                const others = (dynamicAiModels.length > 0 ? dynamicAiModels : ['gemini-2.5-flash-lite', 'gemini-3.5-flash-lite']).filter(m => m !== model);
                 newSettings.aiFallbackModel = others[0] || model;
                 setAiFallbackModel(newSettings.aiFallbackModel);
             }
