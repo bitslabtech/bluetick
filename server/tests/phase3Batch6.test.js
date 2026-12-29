@@ -63,7 +63,7 @@ test('plan resolver reads plans from the cache', () => {
 test('read-only config readers use the cached copy; admin saves keep a fresh read', () => {
     const cached = {
         'routes/system.js': 1, 'routes/settings.js': 1, 'routes/meta-ads.js': 3, 'routes/templates.js': 2, 'routes/chat.js': 2,
-        'routes/flows.js': 1, 'routes/forms.js': 1, 'routes/landing.js': 3, 'routes/contact.js': 1, 'routes/addons.js': 1,
+        'routes/flows.js': 1, 'routes/forms.js': 1, 'routes/landing.js': 2, 'routes/contact.js': 1, 'routes/addons.js': 1,
         'routes/contacts.js': 2, 'utils/waUsage.js': 1, 'routes/plans.js': 1, 'services/FlowRunner.js': 1,
     };
     for (const [f, n] of Object.entries(cached)) {

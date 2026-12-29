@@ -182,11 +182,15 @@ const CreateTemplateModal = ({ isOpen, onClose, onSuccess, showToast, initialDra
         setEnhancingSection(sectionId);
         try {
             const res = await axios.post(`${import.meta.env.VITE_API_URL}/api/templates/enhance-ai`,
-                { text: textToEnhance }
+                { text: textToEnhance, category: formData.category }
             );
 
             const enhancedText = res.data.enhancedText;
-            showToast({ type: 'success', title: 'AI Enhancement', message: `Text optimized! Used ${res.data.tokensDeducted} AI Tokens.` });
+            if (res.data.keptOriginal) {
+                showToast({ type: 'warning', title: 'AI Enhancement', message: res.data.message || 'The AI changed your {{1}} placeholders, so your text was kept.' });
+            } else {
+                showToast({ type: 'success', title: 'AI Enhancement', message: `Text optimized! Used ${res.data.tokensDeducted} AI Tokens.` });
+            }
 
             if (type === 'content') {
                 setFormData(prev => ({ ...prev, content: enhancedText }));
